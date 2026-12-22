@@ -15,6 +15,8 @@ import 'package:playlist_app/features/library/data/library_rescan_service.dart';
 import 'package:playlist_app/features/settings/presentation/legal_screen.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../support/app_fonts.dart';
+
 class _FakeNotifications implements LocalNotificationService {
   final List<bool> requestedIOSPermission = [];
 
@@ -63,6 +65,8 @@ class _FakeRescan implements LibraryRescanService {
 }
 
 void main() {
+  setUpAll(loadAppFonts);
+
   late List<String> permissionCalls;
   late _FakeNotifications notifications;
   late _FakeCoverTrigger coverTrigger;

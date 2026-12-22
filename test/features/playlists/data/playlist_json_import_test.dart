@@ -125,6 +125,20 @@ void main() {
     expect(reordered.map((e) => e.title), ['Midnight City', 'Intro', 'Digital Love']);
   });
 
+  test('a manifest naming a retired vibe (or none) is imported as OLED', () async {
+    for (final String? vibe in ['minimal', 'glassmorphism', null]) {
+      final PlaylistManifest old = PlaylistManifest.fromJson({
+        'title': 'Ancien $vibe',
+        if (vibe != null) 'vibeStyle': vibe,
+      });
+
+      final Playlist imported = await service.importAsNewPlaylist(old, const []);
+
+      expect(imported.vibeStyle, VibePreset.newOled, reason: '$vibe');
+    }
+    expect(PlaylistManifest.fromJson(const {'title': 'x'}).vibeStyle, 'newOled');
+  });
+
   test('export carries the author, the title and every track (greyed ones included)', () async {
     await addTrack('Digital Love', 'Daft Punk');
     final Playlist imported = await importManifest();
@@ -308,7 +322,7 @@ void main() {
     });
 
     test('a playlist created in the app (id "local-<ts>") is found by its own id', () async {
-      final Playlist local = await playlists.createEmpty(title: 'Ma playlist', vibeStyle: VibePreset.minimal);
+      final Playlist local = await playlists.createEmpty(title: 'Ma playlist', vibeStyle: VibePreset.newOled);
 
       expect((await playlists.findImportTarget(local.id))?.id, local.id);
     });

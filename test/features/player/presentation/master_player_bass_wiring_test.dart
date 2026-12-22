@@ -1,7 +1,7 @@
 import 'dart:typed_data';
 
 import 'package:drift/native.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:playlist_app/core/audio_analysis/track_audio_analysis_provider.dart';
@@ -38,6 +38,7 @@ final Track _track = Track(
   enrichmentStatus: EnrichmentStatus.pending,
   identityLocked: false,
   overwriteOnEnrich: false,
+  releaseDate: '',
 );
 
 class _PausedPlayerController extends PlayerController {
@@ -68,6 +69,9 @@ Playlist _playlist(VibePreset preset) => Playlist(
       customEffect: VibeCustomEffect.animatedGradient,
       customBackgroundVideoPath: '',
       showCoverImage: false,
+      manualOrder: false,
+      windowAnimation: WindowAnimation.neon,
+      windowRain: true,
     );
 
 void main() {
@@ -115,7 +119,7 @@ void main() {
   });
 
   testWidgets('any other Vibe never starts an analysis and keeps the tag BPM, without bass level', (tester) async {
-    final result = await pumpPlayer(tester, VibePreset.minimal);
+    final result = await pumpPlayer(tester, VibePreset.newOled);
 
     expect(result.requested, isEmpty);
     expect(result.background.tempoController.bpm, 120);

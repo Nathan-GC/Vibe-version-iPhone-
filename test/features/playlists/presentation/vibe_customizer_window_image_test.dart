@@ -3,7 +3,7 @@ import 'dart:io';
 import 'package:disk_space_plus/disk_space_plus.dart';
 import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
@@ -68,7 +68,7 @@ void main() {
       (await tester.runAsync(() => db.select(db.playlists).getSingle()))!;
 
   testWidgets('the image button only appears on the active neon card', (tester) async {
-    await insertPlaylist(style: VibePreset.minimal);
+    await insertPlaylist(style: VibePreset.newOled);
     await pumpScreen(tester);
     expect(find.text("Choisir l'image"), findsNothing);
     await teardownTree(tester);

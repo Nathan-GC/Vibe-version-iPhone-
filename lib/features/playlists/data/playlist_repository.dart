@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../../../core/storage/database/app_database.dart';
 import '../../../core/theme/vibe_engine/vibe_engine.dart';
@@ -16,12 +16,16 @@ const String kLikedPlaylistId = 'liked-tracks';
 abstract class PlaylistRepository {
   Stream<List<Playlist>> watchAll();
 
-  /// Playlists du carrousel de "Mon espace" (toutes, y compris "Tous les titres
-  /// importés", rangée dans la famille auto) : triées par `carouselPosition`
-  /// puis (jamais ordonnées) par création.
+  /// Playlists du carrousel « Mes playlists » ([kMyPlaylistsCarouselId]) de
+  /// "Mon espace", y compris "Tous les titres importés" et toute playlist rangée
+  /// dans aucun carrousel ; jamais les playlists d'artiste. Ordre des
+  /// `carousel_items`, puis (sans position) par création, les deux playlists
+  /// système passant alors en tête.
   Stream<List<Playlist>> watchCarousel();
 
-  /// Persiste le nouvel ordre du carrousel (positions 0..n-1) en une transaction.
+  /// Réordonne les playlists [orderedIds] entre elles, aux emplacements qu'elles
+  /// occupent déjà dans « Mes playlists » (les autres ne bougent pas), et écrit
+  /// toutes les positions 0..n-1 en une transaction.
   Future<void> reorderCarousel(List<String> orderedIds);
 
   Stream<Playlist?> watchPlaylist(String playlistId);
@@ -112,8 +116,8 @@ abstract class PlaylistRepository {
   /// de la politique d'affichage.
   Future<void> renamePlaylist(String playlistId, String title);
 
-  /// Supprime une playlist locale ainsi que ses liaisons `playlist_tracks` et
-  /// ses titres grisés —
+  /// Supprime une playlist locale ainsi que ses liaisons `playlist_tracks`, ses
+  /// titres grisés et sa place dans les carrousels —
   /// les morceaux eux-mêmes ne sont jamais supprimés (ils restent rattachés
   /// à [kAllImportedPlaylistId] et à leurs autres playlists). Même remarque
   /// que [renamePlaylist] sur les playlists système : à bloquer côté UI.

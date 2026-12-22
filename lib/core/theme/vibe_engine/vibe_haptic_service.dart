@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -41,8 +41,6 @@ class VibeHapticService {
       case VibePreset.organic:
         // Nature/Rétro : micro-déclic léger.
         HapticFeedback.selectionClick();
-      case VibePreset.minimal:
-      case VibePreset.glassmorphism:
       case VibePreset.custom:
       case VibePreset.newOled:
       case null:

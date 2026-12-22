@@ -1,6 +1,6 @@
 import 'package:drift/drift.dart' show OrderingTerm;
 import 'package:drift/native.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:playlist_app/core/shared/widgets/add_to_playlist_sheet.dart';

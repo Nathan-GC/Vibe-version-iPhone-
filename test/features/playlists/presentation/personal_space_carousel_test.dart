@@ -1,6 +1,6 @@
 import 'package:drift/native.dart';
 import 'package:flutter/gestures.dart' show kLongPressTimeout;
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
@@ -87,10 +87,11 @@ void main() {
     await gesture.up();
     await settle(tester);
 
-    final List<Playlist> stored = (await tester.runAsync(() => (db.select(db.playlists)).get()))!;
-    final Map<String, int?> positions = {for (final Playlist p in stored) p.id: p.carouselPosition};
-    expect(positions['a'], isNot(0), reason: 'Alpha doit avoir quitté la première place');
-    expect(positions['a'], isNotNull);
+    final List<CarouselItem> stored = (await tester.runAsync(() => (db.select(db.carouselItems)).get()))!;
+    final Map<String, int> positions = {for (final CarouselItem i in stored) i.playlistId: i.position};
+    expect(positions.keys, unorderedEquals([kAllImportedPlaylistId, 'a', 'b', 'c']));
+    expect(positions[kAllImportedPlaylistId], 0, reason: 'une autre famille ne bouge pas');
+    expect(positions['a'], greaterThan(1), reason: 'Alpha doit avoir quitté la première place de sa famille');
     expect(find.text('EDITEUR'), findsNothing);
 
     await teardownTree(tester);

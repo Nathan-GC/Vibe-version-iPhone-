@@ -1,13 +1,17 @@
 import 'dart:async';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:playlist_app/features/onboarding/presentation/legal_consent.dart';
 import 'package:playlist_app/features/settings/presentation/legal_screen.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../support/app_fonts.dart';
+
 void main() {
+  setUpAll(loadAppFonts);
+
   late ProviderContainer container;
 
   setUp(() => container = ProviderContainer());

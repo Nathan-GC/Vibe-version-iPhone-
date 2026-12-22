@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:playlist_app/core/playlist_manifest/manifest_track_ref.dart';
 import 'package:playlist_app/features/diff/domain/diff_result.dart';

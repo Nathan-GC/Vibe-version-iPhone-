@@ -1,7 +1,8 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:playlist_app/app/app.dart';
+import 'package:playlist_app/app/router.dart';
 import 'package:playlist_app/core/audio_engine/player_controller.dart';
 import 'package:playlist_app/core/purge/local_notification_service.dart';
 import 'package:playlist_app/core/purge/purge_providers.dart';
@@ -11,6 +12,8 @@ import 'package:playlist_app/core/theme/vibe_engine/vibe_engine.dart';
 import 'package:playlist_app/features/playlists/data/playlist_providers.dart';
 import 'package:playlist_app/features/settings/presentation/legal_screen.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+import '../support/app_fonts.dart';
 
 class _FakeNotifications implements LocalNotificationService {
   @override
@@ -45,9 +48,14 @@ Playlist _playlist(String id, {required VibePreset preset, String accentHex = ''
       customEffect: VibeCustomEffect.fluid,
       customBackgroundVideoPath: '',
       showCoverImage: true,
+      manualOrder: false,
+      windowAnimation: WindowAnimation.neon,
+      windowRain: true,
     );
 
 void main() {
+  setUpAll(loadAppFonts);
+
   late _SwitchablePlayerController player;
 
   Future<ProviderContainer> pumpApp(WidgetTester tester) async {
@@ -105,5 +113,19 @@ void main() {
       expect(materialApp(tester).theme!.colorScheme, before, reason: 'playlist $id (clair)');
       expect(materialApp(tester).darkTheme!.colorScheme, beforeDark, reason: 'playlist $id (sombre)');
     }
+  });
+
+  // go_router choisit ses pages d'après le `MaterialApp` qu'il reconnaît. Avec
+  // celui de `flutter/material.dart` (abandonné au profit de `material_ui`), il
+  // n'en trouvait plus : pages sans aucune transition, sans la moindre erreur.
+  testWidgets('a page opened from the app slides in instead of appearing at once', (tester) async {
+    await pumpApp(tester);
+
+    appRouter.push('/settings/legal');
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+
+    final ModalRoute<Object?> route = ModalRoute.of(tester.element(find.byType(LegalScreen)))!;
+    expect(route.transitionDuration, greaterThan(Duration.zero));
   });
 }

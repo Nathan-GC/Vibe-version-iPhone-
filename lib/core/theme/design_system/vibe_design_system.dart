@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// Rayons d'arrondi standard du Design System (charte graphique inspirée de
 /// Spotify) : formes douces et modernes pour les cartes/modales, et une

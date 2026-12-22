@@ -1,12 +1,14 @@
 import 'dart:async';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../core/platform/app_platform.dart';
 import '../core/purge/purge_providers.dart';
 import '../core/shared/onboarding_storage.dart';
 import '../core/storage/cover_art/remote_cover_auto_trigger.dart';
+import '../core/storage/database/database_backup.dart';
+import '../core/storage/database/database_provider.dart';
 import '../core/storage/metadata_extractor/embedded_cover_backfill.dart';
 import '../core/theme/global_theme/global_theme.dart';
 import '../features/library/data/library_rescan_providers.dart';
@@ -70,6 +72,11 @@ class _PlaylistAppState extends ConsumerState<PlaylistApp> {
         // Rattrapage des pochettes intégrées aux fichiers déjà importés (local, sans réseau).
         unawaited(ref.read(embeddedCoverBackfillProvider).runOnce());
       }
+
+      // Copies d'avant mise à jour de la base : déposées là où l'utilisateur
+      // peut les récupérer (dossier externe de l'app). La base est ouverte ici
+      // exprès : la vérification qui suit s'en passe si la précédente est récente.
+      unawaited(publishDatabaseBackups(ref.read(appDatabaseProvider).customSelect('SELECT 1').get()));
 
       await ref.read(purgeCheckOnLaunchProvider.future);
     });

@@ -1,6 +1,6 @@
 import 'dart:async';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:google_fonts/google_fonts.dart';
 
@@ -76,12 +76,36 @@ class UserAccentColor extends Notifier<Color> {
 final NotifierProvider<UserAccentColor, Color> userAccentColorProvider =
     NotifierProvider<UserAccentColor, Color>(UserAccentColor.new);
 
+/// Outfit appliquée à chaque style de Material. `GoogleFonts.outfitTextTheme()`
+/// ferait la même chose, mais rend encore le `TextTheme` de
+/// `flutter/material.dart`, un autre type que celui de `material_ui`.
+TextTheme _outfitBase() {
+  final TextTheme base = ThemeData.light().textTheme;
+  return TextTheme(
+    displayLarge: GoogleFonts.outfit(textStyle: base.displayLarge),
+    displayMedium: GoogleFonts.outfit(textStyle: base.displayMedium),
+    displaySmall: GoogleFonts.outfit(textStyle: base.displaySmall),
+    headlineLarge: GoogleFonts.outfit(textStyle: base.headlineLarge),
+    headlineMedium: GoogleFonts.outfit(textStyle: base.headlineMedium),
+    headlineSmall: GoogleFonts.outfit(textStyle: base.headlineSmall),
+    titleLarge: GoogleFonts.outfit(textStyle: base.titleLarge),
+    titleMedium: GoogleFonts.outfit(textStyle: base.titleMedium),
+    titleSmall: GoogleFonts.outfit(textStyle: base.titleSmall),
+    bodyLarge: GoogleFonts.outfit(textStyle: base.bodyLarge),
+    bodyMedium: GoogleFonts.outfit(textStyle: base.bodyMedium),
+    bodySmall: GoogleFonts.outfit(textStyle: base.bodySmall),
+    labelLarge: GoogleFonts.outfit(textStyle: base.labelLarge),
+    labelMedium: GoogleFonts.outfit(textStyle: base.labelMedium),
+    labelSmall: GoogleFonts.outfit(textStyle: base.labelSmall),
+  );
+}
+
 /// Hiérarchie typographique du Design System — Outfit (Google Fonts),
 /// sans-serif moderne et lisible, avec des poids marqués pour distinguer
 /// clairement titres/corps/légendes (charte inspirée de Spotify).
 TextTheme _buildTextTheme(Brightness brightness) {
   final Color baseColor = brightness == Brightness.dark ? Colors.white : Colors.black87;
-  final TextTheme theme = GoogleFonts.outfitTextTheme().apply(bodyColor: baseColor, displayColor: baseColor).copyWith(
+  final TextTheme theme = _outfitBase().apply(bodyColor: baseColor, displayColor: baseColor).copyWith(
         headlineSmall: GoogleFonts.outfit(fontSize: 24, fontWeight: FontWeight.w700, color: baseColor),
         titleLarge: GoogleFonts.outfit(fontSize: 20, fontWeight: FontWeight.w700, color: baseColor),
         titleMedium: GoogleFonts.outfit(fontSize: 16, fontWeight: FontWeight.w600, color: baseColor),

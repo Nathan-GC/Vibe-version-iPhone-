@@ -6,9 +6,12 @@ import 'package:path_provider/path_provider.dart' show getApplicationSupportDire
 import 'package:sqlite3/common.dart' show CommonDatabase;
 
 import '../../platform/app_platform.dart';
+import '../../../features/playlists/data/playlist_repository.dart' show kLikedPlaylistId;
 import '../../identity/track_key.dart';
 import '../../identity/track_match_key.dart';
 import '../../theme/vibe_engine/vibe_engine.dart';
+import 'database_backup.dart';
+import 'track_repository.dart' show kAllImportedPlaylistId;
 
 part 'app_database.g.dart';
 
@@ -26,17 +29,28 @@ class StringListConverter extends TypeConverter<List<String>, String> {
   String toSql(List<String> value) => jsonEncode(value);
 }
 
-/// Mappe `playlists.vibe_style` ('minimal' | 'neon' (Behind the window) | 'glassmorphism' | 'retro' | 'organic' | 'oled').
+/// Mappe `playlists.vibe_style` ('neon' (Behind the window) | 'retro' | 'organic' | 'oled' | 'custom' | 'newOled').
 class VibePresetConverter extends TypeConverter<VibePreset, String> {
   const VibePresetConverter();
 
   @override
-  VibePreset fromSql(String fromDb) {
-    return VibePreset.values.firstWhere((preset) => preset.name == fromDb, orElse: () => VibePreset.minimal);
-  }
+  VibePreset fromSql(String fromDb) => vibePresetFromName(fromDb);
 
   @override
   String toSql(VibePreset value) => value.name;
+}
+
+/// Mappe `playlists.window_animation` — voir [WindowAnimation]. Tolérant comme
+/// [VibeCustomEffectConverter] : un nom inconnu donne l'animation par défaut
+/// plutôt que de rendre la playlist illisible.
+class WindowAnimationConverter extends TypeConverter<WindowAnimation, String> {
+  const WindowAnimationConverter();
+
+  @override
+  WindowAnimation fromSql(String fromDb) => WindowAnimation.values.asNameMap()[fromDb] ?? WindowAnimation.neon;
+
+  @override
+  String toSql(WindowAnimation value) => value.name;
 }
 
 /// Mappe `playlists.custom_effect` — voir [VibeCustomEffect].
@@ -159,6 +173,10 @@ class Tracks extends Table {
   // au lieu de ne combler que les champs vides, puis remet ce drapeau à false.
   // Un échec (correspondance non fiable) le laisse en place.
   BoolColumn get overwriteOnEnrich => boolean().withDefault(const Constant(false))();
+  // Date de publication complète (v23), ISO `AAAA-MM-JJ`, vide si inconnue :
+  // `releaseYear` seul ne suffit pas à ranger la discographie d'un artiste du
+  // plus ancien au plus récent.
+  TextColumn get releaseDate => text().withDefault(const Constant(''))();
 
   @override
   Set<Column> get primaryKey => {id};
@@ -209,7 +227,10 @@ class Playlists extends Table {
   TextColumn get sourceManifestId => text().nullable()();
   IntColumn get version => integer().withDefault(const Constant(1))();
   TextColumn get tags => text().map(const StringListConverter()).withDefault(const Constant('[]'))();
-  TextColumn get vibeStyle => text().map(const VibePresetConverter()).withDefault(const Constant('minimal'))();
+  // Défaut 'newOled' pour les bases neuves ; les bases migrées gardent l'ancien
+  // défaut SQL 'minimal' (SQLite ne sait pas le changer), que
+  // [VibePresetConverter] relit en OLED.
+  TextColumn get vibeStyle => text().map(const VibePresetConverter()).withDefault(const Constant('newOled'))();
   // Pour `vibeStyle == VibePreset.custom` : couleurs choisies dans le Vibe
   // Creator (format hex ARGB, ex. "FFFF00E5"), voir PlaylistVibeResolver.
   TextColumn get bgColors => text().map(const StringListConverter()).withDefault(const Constant('[]'))();
@@ -240,10 +261,6 @@ class Playlists extends Table {
   // toutes les Vibes depuis la v1.2 — voir VibeCustomizerScreen) : visible
   // par défaut (`true`).
   BoolColumn get showCoverImage => boolean().withDefault(const Constant(true))();
-  // Ordre des cartes dans le carrousel de l'Espace Personnel (v1.3.7). Null :
-  // pas encore ordonnée — affichée après les playlists ordonnées, dans l'ordre
-  // de création.
-  IntColumn get carouselPosition => integer().nullable()();
   // Image de la Vibe "Behind the window" (`vibeStyle == neon`) importée depuis
   // la galerie : chemin local sous Music/AppFolder/window_backgrounds/, vide si
   // aucune. Volontairement distincte de `customBackgroundImagePath` (Vibe
@@ -251,14 +268,58 @@ class Playlists extends Table {
   // l'autre, et la couche plein écran du Player ne la lit pas (c'est
   // FluidBackground qui l'affiche derrière la vitre).
   TextColumn get windowBackgroundImagePath => text().withDefault(const Constant(''))();
+  // Playlist d'un artiste (v23) : clé de l'artiste, null pour une playlist
+  // ordinaire. Une vraie ligne de cette table, pour que sa Vibe, sa pochette et
+  // son ordre réutilisent tout l'existant.
+  TextColumn get artistKey => text().nullable()();
+  // L'utilisateur a réordonné lui-même les titres (v23) : l'ordre
+  // chronologique ne doit plus écraser son choix.
+  BoolColumn get manualOrder => boolean().withDefault(const Constant(false))();
+  // Animation et pluie de "Behind the window" (v23), choisies par playlist.
+  TextColumn get windowAnimation =>
+      text().map(const WindowAnimationConverter()).withDefault(const Constant('neon'))();
+  BoolColumn get windowRain => boolean().withDefault(const Constant(true))();
 
   @override
   Set<Column> get primaryKey => {id};
 }
 
+/// Nature d'un carrousel : les playlists (Espace) ou les artistes (Découverte).
+enum CarouselKind { playlists, artists }
+
+/// Id fixe du carrousel « Mes playlists », créé d'office : il recueille toute
+/// playlist qui n'est rangée nulle part, et ne se supprime jamais.
+const String kMyPlaylistsCarouselId = 'my-playlists';
+
+/// Carrousels créés par l'utilisateur (v23), affichés dans l'ordre de
+/// [position].
+class Carousels extends Table {
+  TextColumn get id => text()();
+  TextColumn get kind => textEnum<CarouselKind>()();
+  TextColumn get title => text()();
+  IntColumn get position => integer()();
+
+  @override
+  Set<Column> get primaryKey => {id};
+}
+
+/// Playlists d'un carrousel (v23). Table de liaison plutôt qu'une colonne de
+/// [Playlists] : une même playlist peut figurer dans plusieurs carrousels.
+class CarouselItems extends Table {
+  TextColumn get carouselId => text().references(Carousels, #id)();
+  TextColumn get playlistId => text().references(Playlists, #id)();
+  IntColumn get position => integer()();
+
+  @override
+  Set<Column> get primaryKey => {carouselId, playlistId};
+}
+
 /// `is_pending_placement` : true tant qu'un morceau ajouté (import, fork, suggestion)
 /// n'a pas encore été positionné manuellement dans l'éditeur drag-and-drop (Étape 5).
 @DataClassName('PlaylistTrack')
+// Index (v23) : « dans quelles playlists est ce morceau ? » parcourait toute la
+// table, la clé primaire commençant par `playlist_id`.
+@TableIndex(name: 'idx_playlist_tracks_track_id', columns: {#trackId})
 class PlaylistTracks extends Table {
   TextColumn get playlistId => text().references(Playlists, #id)();
   TextColumn get trackId => text().references(Tracks, #id)();
@@ -267,6 +328,9 @@ class PlaylistTracks extends Table {
   // True pour un morceau ajouté à la playlist depuis la dernière sauvegarde de
   // l'éditeur (v1.3.7) — remis à false par une sauvegarde, complète ou partielle.
   BoolColumn get addedSinceSave => boolean().withDefault(const Constant(false))();
+  // Titre masqué dans CETTE playlist seulement (v23) : sauté à la lecture mais
+  // gardé à sa place, pour pouvoir le réafficher.
+  BoolColumn get hidden => boolean().withDefault(const Constant(false))();
 
   @override
   Set<Column> get primaryKey => {playlistId, trackId};
@@ -330,19 +394,40 @@ class BlacklistedTracks extends Table {
   Set<Column> get primaryKey => {filePath};
 }
 
-@DriftDatabase(tables: [Tracks, Playlists, PlaylistTracks, TrackArtists, PlaylistMissingTracks, BlacklistedTracks, TrackBassEnvelopes])
+@DriftDatabase(tables: [
+  Tracks,
+  Playlists,
+  PlaylistTracks,
+  TrackArtists,
+  PlaylistMissingTracks,
+  BlacklistedTracks,
+  TrackBassEnvelopes,
+  Carousels,
+  CarouselItems,
+])
 class AppDatabase extends _$AppDatabase {
   AppDatabase() : super(_openConnection());
 
   AppDatabase.forTesting(super.executor);
 
+  /// Version courante du schéma — aussi celle à partir de laquelle
+  /// [configureConnection] ne fait plus de copie avant mise à jour.
+  static const int latestSchemaVersion = 23;
+
   @override
-  int get schemaVersion => 22;
+  int get schemaVersion => latestSchemaVersion;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
-        onCreate: (Migrator m) => m.createAll(),
-        onUpgrade: (Migrator m, int from, int to) async {
+        onCreate: (Migrator m) => _atomically((_) async {
+          await m.createAll();
+          await _createMyPlaylistsCarousel();
+        }),
+        // Le `from` de Drift est ignoré (lu avant le verrou, il peut être
+        // périmé) : les étapes partent de la version relue par [_atomically].
+        // Jamais de `batch()` dans une étape : il ouvrirait une transaction
+        // imbriquée.
+        onUpgrade: (Migrator m, int _, int __) => _atomically((int from) async {
           if (from < 2) {
             await m.addColumn(playlists, playlists.sourceManifestId);
           }
@@ -482,7 +567,9 @@ class AppDatabase extends _$AppDatabase {
           if (from < 19) {
             // Carrousel ordonné et ajouts non sauvegardés (v1.3.7) : deux
             // colonnes additives, les lignes existantes gardent null / false.
-            await m.addColumn(playlists, playlists.carouselPosition);
+            // En SQL brut : la colonne n'existe plus côté Dart, mais l'étape 23
+            // la lit avant de la supprimer.
+            await customStatement('ALTER TABLE playlists ADD COLUMN carousel_position INTEGER');
             await m.addColumn(playlistTracks, playlistTracks.addedSinceSave);
           }
           if (from < 20) {
@@ -545,7 +632,77 @@ class AppDatabase extends _$AppDatabase {
             await m.addColumn(tracks, tracks.identityLocked);
             await m.addColumn(tracks, tracks.overwriteOnEnrich);
           }
-        },
+          if (from < 23) {
+            // Carrousels, playlists d'artiste, titres masqués et dates de
+            // publication : une seule étape pour tout le lot.
+            await m.createTable(carousels);
+            await m.createTable(carouselItems);
+            await m.addColumn(playlists, playlists.artistKey);
+            await m.addColumn(playlists, playlists.manualOrder);
+            await m.addColumn(playlists, playlists.windowAnimation);
+            await m.addColumn(playlists, playlists.windowRain);
+            await m.addColumn(playlistTracks, playlistTracks.hidden);
+            await m.addColumn(tracks, tracks.releaseDate);
+            await m.createIndex(idxPlaylistTracksTrackId);
+            // Vibes Minimal et Glassmorphism retirées : leurs playlists passent
+            // en OLED.
+            await customStatement(
+              "UPDATE playlists SET vibe_style = 'newOled' WHERE vibe_style IN ('minimal', 'glassmorphism')",
+            );
+            await _createMyPlaylistsCarousel();
+            // « Mes playlists » reçoit tout, dans l'ordre que l'utilisateur
+            // voyait : les deux playlists système, les créées puis les
+            // importées, chaque famille dans son ordre de carrousel (jamais
+            // ordonnées : en dernier, par création).
+            await customStatement(
+              'INSERT INTO carousel_items (carousel_id, playlist_id, position) '
+              'SELECT ?1, id, ROW_NUMBER() OVER (ORDER BY '
+              'CASE WHEN id IN (?2, ?3) THEN 0 '
+              'WHEN source_manifest_id IS NULL AND original_creator IS NULL THEN 1 ELSE 2 END, '
+              'carousel_position IS NULL, carousel_position, id <> ?2, rowid) - 1 '
+              'FROM playlists',
+              [kMyPlaylistsCarouselId, kLikedPlaylistId, kAllImportedPlaylistId],
+            );
+            // Son ordre vit désormais dans `carousel_items`.
+            await customStatement('ALTER TABLE playlists DROP COLUMN carousel_position');
+          }
+        }),
+      );
+
+  /// Création ou mise à jour d'un seul bloc. Drift n'écrit `user_version`
+  /// qu'après coup, hors transaction : une app tuée au milieu laissait les
+  /// colonnes créées avec l'ancienne version, et la base ne se rouvrait plus
+  /// ("duplicate column"). La tâche de purge (WorkManager) peut en outre migrer
+  /// le même fichier en même temps : `BEGIN IMMEDIATE` la fait attendre, et
+  /// [steps] reçoit la version relue une fois le verrou obtenu — rien à faire
+  /// si l'autre connexion a déjà tout mis à jour.
+  Future<void> _atomically(Future<void> Function(int from) steps) async {
+    await customStatement('BEGIN IMMEDIATE');
+    try {
+      final int from = (await customSelect('PRAGMA user_version').getSingle()).read<int>('user_version');
+      if (from < latestSchemaVersion) {
+        await steps(from);
+        await customStatement('PRAGMA user_version = $latestSchemaVersion');
+      }
+      await customStatement('COMMIT');
+    } catch (_) {
+      // Certaines erreurs (disque plein) ont déjà annulé la transaction : le
+      // ROLLBACK échoue alors, sans devoir masquer la vraie cause.
+      try {
+        await customStatement('ROLLBACK');
+      } catch (_) {}
+      rethrow;
+    }
+  }
+
+  Future<void> _createMyPlaylistsCarousel() => into(carousels).insert(
+        CarouselsCompanion.insert(
+          id: kMyPlaylistsCarouselId,
+          kind: CarouselKind.playlists,
+          title: 'Mes playlists',
+          position: 0,
+        ),
+        mode: InsertMode.insertOrIgnore,
       );
 
   /// Chaque connexion attend (jusqu'à 5 s) le verrou tenu par l'autre au
@@ -557,9 +714,13 @@ class AppDatabase extends _$AppDatabase {
   /// l'autre connexion (ni l'inverse) — seuls deux rédacteurs simultanés
   /// patientent encore, via le délai ci-dessus. Réglage du fichier, sans
   /// incidence sur le schéma (v16 inchangée) ; sans effet en mémoire (tests).
+  ///
+  /// Copie avant mise à jour ici : seul point par lequel passe TOUTE ouverture,
+  /// avant que Drift ne migre quoi que ce soit.
   static void configureConnection(CommonDatabase database) {
     database.execute('PRAGMA busy_timeout = 5000');
     database.execute('PRAGMA journal_mode = WAL');
+    backupBeforeUpgrade(database, targetVersion: latestSchemaVersion);
   }
 
   /// Android : emplacement par défaut de drift_flutter (inchangé).

@@ -1,11 +1,10 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:playlist_app/core/theme/vibe_engine/vibe_engine.dart';
 
 void main() {
   test('ignoresCoverPalette is true for the presets with a fixed identity (Section 3)', () {
     for (final preset in [
-      VibePreset.minimal,
       VibePreset.neon,
       VibePreset.retro,
       VibePreset.organic,
@@ -16,9 +15,30 @@ void main() {
     }
   });
 
-  test('ignoresCoverPalette is false for Space (oled) and Glassmorphism', () {
+  test('ignoresCoverPalette is false for Space (oled)', () {
     expect(VibePreset.oled.ignoresCoverPalette, isFalse, reason: "Space's nebula is built from the cover palette");
-    expect(VibePreset.glassmorphism.ignoresCoverPalette, isFalse);
+  });
+
+  test('Minimal and Glassmorphism are gone', () {
+    expect(VibePreset.values.map((p) => p.name), ['neon', 'retro', 'organic', 'oled', 'custom', 'newOled']);
+  });
+
+  test('vibePresetFromName reads every current name, and OLED for a retired, unknown or missing one', () {
+    for (final VibePreset preset in VibePreset.values) {
+      expect(vibePresetFromName(preset.name), preset);
+    }
+    for (final String? name in ['minimal', 'glassmorphism', 'whatever', '', null]) {
+      expect(vibePresetFromName(name), VibePreset.newOled, reason: '$name');
+    }
+  });
+
+  test('the window animations carry their user labels', () {
+    expect(WindowAnimation.values.map((a) => (a.name, a.label)), [
+      ('discret', 'Discret'),
+      ('neon', 'Néon'),
+      ('intense', 'Intense'),
+      ('nightCity', 'Night City'),
+    ]);
   });
 
   test('Space (oled) keeps its stored name for backward compatibility despite the "Space" label', () {

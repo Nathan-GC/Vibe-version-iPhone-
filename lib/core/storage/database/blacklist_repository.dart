@@ -172,15 +172,13 @@ class _Snapshot {
   factory _Snapshot.decode(String raw) {
     final Map<String, dynamic> json = jsonDecode(raw) as Map<String, dynamic>;
     if (json['version'] != _version) {
-      final Track track = Track.fromJson(json, serializer: const _TrackSnapshotSerializer());
+      final Track track = _trackFromJson(json);
       return _Snapshot(trackKey: track.id, track: track);
     }
     final Object? track = json['track'];
     return _Snapshot(
       trackKey: json['trackKey'] as String,
-      track: track == null
-          ? null
-          : Track.fromJson(track as Map<String, dynamic>, serializer: const _TrackSnapshotSerializer()),
+      track: track == null ? null : _trackFromJson(track as Map<String, dynamic>),
       playlists: [
         for (final Object? link in json['playlists'] as List<dynamic>)
           (
@@ -193,6 +191,13 @@ class _Snapshot {
   }
 
   static const int _version = 2;
+
+  /// Les instantanés écrits avant la v23 n'ont pas `releaseDate` : sans la
+  /// valeur par défaut du schéma, [BlacklistRepository.trackKeyOf] lèverait à
+  /// chaque scan. Seul ce champ récent est complété — l'absence d'un champ qui
+  /// a toujours existé reste une erreur.
+  static Track _trackFromJson(Map<String, dynamic> json) =>
+      Track.fromJson({'releaseDate': '', ...json}, serializer: const _TrackSnapshotSerializer());
 
   final String trackKey;
   final Track? track;

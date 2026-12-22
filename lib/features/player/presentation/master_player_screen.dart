@@ -1,7 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -217,7 +217,7 @@ class _MasterPlayerScreenState extends ConsumerState<MasterPlayerScreen> with Si
                     coverKey: _coverKey,
                     playlistCoverImagePath: playlistCoverImagePath,
                   ),
-                  const QueueScreen(),
+                  QueueScreen(color: animatedVibe.accentColor),
                 ],
               ),
             );
@@ -269,7 +269,7 @@ const SystemUiOverlayStyle _kDarkStatusBarIcons = SystemUiOverlayStyle(
 /// Space/New OLED (noir pur) et Behind the window (image nocturne) sont toujours sombres ;
 /// les autres Vibes sont jugées sur la moyenne de leurs couleurs de fond,
 /// composées sur [underlay] (le fond du Scaffold, visible sous les couleurs
-/// semi-transparentes de Glassmorphism par exemple).
+/// semi-transparentes d'une Vibe personnalisée par exemple).
 SystemUiOverlayStyle _statusBarStyleFor(VibeVisual vibe, Color underlay) {
   final bool darkBackground = switch (vibe.preset) {
     VibePreset.oled || VibePreset.newOled || VibePreset.neon => true,
@@ -870,7 +870,7 @@ class _ImmersiveCaption extends StatelessWidget {
 }
 
 /// Bouton en overlay translucide : garde l'écran immersif lisible sur un
-/// preset sombre (OLED) comme sur un dégradé clair (Minimal), sans AppBar.
+/// preset sombre (OLED) comme sur un dégradé clair (Vibe personnalisée), sans AppBar.
 class _OverlayIconButton extends StatelessWidget {
   const _OverlayIconButton({required this.icon, required this.color, required this.tooltip, required this.onPressed});
 

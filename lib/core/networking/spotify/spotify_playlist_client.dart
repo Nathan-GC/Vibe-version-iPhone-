@@ -39,7 +39,7 @@ class SpotifyPlaylistClient {
           'Importé depuis Spotify sans identifiants API — configure-les pour récupérer la liste complète des morceaux.',
       version: 1,
       tags: const [],
-      vibeStyle: 'minimal',
+      vibeStyle: 'newOled',
       creatorHandle: 'spotify',
       tracks: const [],
     );
@@ -67,7 +67,7 @@ class SpotifyPlaylistClient {
       description: '',
       version: 1,
       tags: const [],
-      vibeStyle: 'minimal',
+      vibeStyle: 'newOled',
       creatorHandle: ownerHandle,
       tracks: tracks,
     );

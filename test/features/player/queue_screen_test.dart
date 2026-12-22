@@ -1,4 +1,5 @@
-import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show RenderParagraph;
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:playlist_app/core/audio_engine/player_controller.dart';
@@ -45,6 +46,7 @@ Track _track(int i) => Track(
       enrichmentStatus: EnrichmentStatus.pending,
       identityLocked: false,
       overwriteOnEnrich: false,
+      releaseDate: '',
     );
 
 void main() {
@@ -57,7 +59,7 @@ void main() {
         queueTracksProvider.overrideWith((ref) async => tracks),
         playerControllerProvider.overrideWith(_CurrentPlayerController.new),
       ],
-      child: const MaterialApp(home: Scaffold(body: QueueScreen())),
+      child: const MaterialApp(home: Scaffold(body: QueueScreen(color: Colors.white))),
     ));
     await tester.pump(); // résout la file : pas d'animation à attendre
     await tester.pump();
@@ -81,6 +83,22 @@ void main() {
     expect(tester.getTopLeft(find.text('Track 99')).dy, lessThan(tester.getTopLeft(find.text('Track 100')).dy));
     expect(find.text('Track 98'), findsNothing);
     expect(tester.getTopLeft(find.text('Track 99')).dy, lessThan(kQueueItemExtent));
+    await teardown(tester);
+  });
+
+  testWidgets('texts and scrollbar wear the colour of the player buttons, the current track in bold', (tester) async {
+    await pumpQueue(tester, 1);
+    TextStyle styleOf(String text) => tester.renderObject<RenderParagraph>(find.text(text)).text.style!;
+
+    for (final String text in ['Track 0', 'Track 1']) {
+      expect(styleOf(text).color, Colors.white, reason: text);
+    }
+    final Iterable<RenderParagraph> artists = tester.renderObjectList(find.text('A'));
+    expect(artists.map((p) => p.text.style!.color).toSet(), {Colors.white});
+    expect(tester.widget<RawScrollbar>(find.byType(RawScrollbar)).thumbColor, Colors.white.withValues(alpha: 0.5));
+    // Tout a la même couleur : le titre en cours se repère à sa graisse, même en pause.
+    expect(styleOf('Track 1').fontWeight, FontWeight.bold);
+    expect(styleOf('Track 0').fontWeight, isNot(FontWeight.bold));
     await teardown(tester);
   });
 
@@ -144,7 +162,7 @@ void main() {
         queueTracksProvider.overrideWith((ref) async => tracks),
         playerControllerProvider.overrideWith(_IdlePlayerController.new),
       ],
-      child: const MaterialApp(home: Scaffold(body: QueueScreen())),
+      child: const MaterialApp(home: Scaffold(body: QueueScreen(color: Colors.white))),
     ));
     await tester.pumpAndSettle();
 
@@ -169,7 +187,7 @@ void main() {
         queueTracksProvider.overrideWith((ref) async => tracks),
         playerControllerProvider.overrideWith(_IdlePlayerController.new),
       ],
-      child: const MaterialApp(home: Scaffold(body: QueueScreen())),
+      child: const MaterialApp(home: Scaffold(body: QueueScreen(color: Colors.white))),
     ));
     await tester.pumpAndSettle();
 

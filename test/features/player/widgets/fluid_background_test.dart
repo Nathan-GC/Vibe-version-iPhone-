@@ -2,7 +2,7 @@ import 'dart:io';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:playlist_app/core/animation/tempo_sync/tempo_sync_controller.dart';
 import 'package:playlist_app/core/theme/vibe_engine/vibe_engine.dart';
@@ -16,7 +16,7 @@ void main() {
     expect(program!.fragmentShader(), isNotNull);
   });
 
-  testWidgets('custom+fluid then minimal backgrounds build and paint without error', (tester) async {
+  testWidgets('custom+fluid then plain preset backgrounds build and paint without error', (tester) async {
     final TempoSyncController tempo = TempoSyncController(vsync: const TestVSync());
     addTearDown(tempo.dispose);
 
@@ -41,9 +41,9 @@ void main() {
     expect(tester.takeException(), isNull);
 
     await tester.pumpWidget(background(VibeVisual(
-      gradientColors: VibePreset.minimal.gradientColors,
-      accentColor: VibePreset.minimal.accentColor,
-      preset: VibePreset.minimal,
+      gradientColors: VibePreset.newOled.gradientColors,
+      accentColor: VibePreset.newOled.accentColor,
+      preset: VibePreset.newOled,
     )));
     await tester.pump(const Duration(milliseconds: 16));
     expect(tester.takeException(), isNull);

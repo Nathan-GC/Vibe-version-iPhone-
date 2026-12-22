@@ -35,7 +35,7 @@ void main() {
     final Playlist empty = await insertPlaylist(
         PlaylistsCompanion.insert(id: 'e', title: 'E', vibeStyle: const Value(VibePreset.neon)));
     final Playlist other = await insertPlaylist(PlaylistsCompanion.insert(
-        id: 'o', title: 'O', vibeStyle: const Value(VibePreset.minimal), windowBackgroundImagePath: const Value(path)));
+        id: 'o', title: 'O', vibeStyle: const Value(VibePreset.newOled), windowBackgroundImagePath: const Value(path)));
     final Playlist custom = await insertPlaylist(PlaylistsCompanion.insert(
         id: 'c', title: 'C', vibeStyle: const Value(VibePreset.custom), windowBackgroundImagePath: const Value(path)));
 
@@ -112,7 +112,7 @@ void main() {
   });
 
   test('"Cacher la cover" applies to every preset, including those that previously had no toggle', () async {
-    // Minimal/Glassmorphism/Organic/Space n'exposaient pas le bouton avant
+    // Plusieurs presets (Organic, Space...) n'exposaient pas le bouton avant
     // la v1.2 : la valeur stockée y était ignorée. Chaque Vibe propose
     // désormais le réglage, qui doit donc être respecté partout.
     for (final VibePreset preset in VibePreset.values) {

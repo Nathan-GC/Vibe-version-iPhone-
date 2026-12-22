@@ -1,5 +1,5 @@
 import 'package:drift/drift.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../../../core/storage/database/app_database.dart';
 import '../../../core/storage/database/coalesced_watch.dart';
@@ -17,25 +17,47 @@ class DriftPlaylistRepository implements PlaylistRepository {
   @override
   Stream<List<Playlist>> watchAll() => _db.select(_db.playlists).watch();
 
-  /// Tri en SQL (le `List.sort` de Dart n'est pas stable) : positions
-  /// explicites d'abord, puis les jamais ordonnées (NULL) en ordre de création.
-  @override
-  Stream<List<Playlist>> watchCarousel() {
-    return (_db.select(_db.playlists)
-          ..orderBy([
-            (p) => OrderingTerm.asc(p.carouselPosition.isNull()),
-            (p) => OrderingTerm.asc(p.carouselPosition),
-            (p) => OrderingTerm.asc(const CustomExpression<int>('rowid')),
-          ]))
-        .watch();
+  /// « Mes playlists » : ses playlists, plus celles qu'aucun carrousel ne range
+  /// (règle assurée ici, à la lecture, pour qu'aucun chemin de création ou de
+  /// suppression ne puisse l'oublier), jamais les playlists d'artiste. Ordre :
+  /// les positions enregistrées ; les playlists sans position à la fin, par
+  /// création — sauf les deux playlists système, qui passent en tête.
+  /// Tri en SQL (le `List.sort` de Dart n'est pas stable).
+  Selectable<Playlist> _myPlaylists() {
+    return _db.customSelect(
+      'SELECT p.* FROM playlists p '
+      'LEFT JOIN carousel_items i ON i.playlist_id = p.id AND i.carousel_id = ?1 '
+      'WHERE p.artist_key IS NULL AND (i.playlist_id IS NOT NULL OR NOT EXISTS ('
+      'SELECT 1 FROM carousel_items o JOIN carousels c ON c.id = o.carousel_id WHERE o.playlist_id = p.id)) '
+      'ORDER BY CASE WHEN i.position IS NOT NULL THEN 1 WHEN p.id IN (?2, ?3) THEN 0 ELSE 2 END, '
+      'i.position, p.id <> ?2, p.rowid',
+      variables: [
+        Variable.withString(kMyPlaylistsCarouselId),
+        Variable.withString(kLikedPlaylistId),
+        Variable.withString(kAllImportedPlaylistId),
+      ],
+      readsFrom: {_db.playlists, _db.carousels, _db.carouselItems},
+    ).map((row) => _db.playlists.map(row.data));
   }
+
+  @override
+  Stream<List<Playlist>> watchCarousel() => _myPlaylists().watch();
 
   @override
   Future<void> reorderCarousel(List<String> orderedIds) {
     return _db.transaction(() async {
-      for (int i = 0; i < orderedIds.length; i++) {
-        await (_db.update(_db.playlists)..where((p) => p.id.equals(orderedIds[i])))
-            .write(PlaylistsCompanion(carouselPosition: Value(i)));
+      final List<String> current = [for (final Playlist p in await _myPlaylists().get()) p.id];
+      // L'écran ne donne que les ids d'une famille : ils échangent entre eux les
+      // emplacements qu'ils occupent, les autres playlists ne bougent pas.
+      final Set<String> moved = orderedIds.where(current.contains).toSet();
+      final Iterator<String> next = moved.iterator;
+      final List<String> order = [
+        for (final String id in current) moved.contains(id) ? (next..moveNext()).current : id,
+      ];
+      for (int i = 0; i < order.length; i++) {
+        await _db.into(_db.carouselItems).insertOnConflictUpdate(
+              CarouselItemsCompanion.insert(carouselId: kMyPlaylistsCarouselId, playlistId: order[i], position: i),
+            );
       }
     });
   }
@@ -291,6 +313,7 @@ class DriftPlaylistRepository implements PlaylistRepository {
     return _db.transaction(() async {
       await (_db.delete(_db.playlistTracks)..where((t) => t.playlistId.equals(playlistId))).go();
       await (_db.delete(_db.playlistMissingTracks)..where((m) => m.playlistId.equals(playlistId))).go();
+      await (_db.delete(_db.carouselItems)..where((i) => i.playlistId.equals(playlistId))).go();
       await (_db.delete(_db.playlists)..where((p) => p.id.equals(playlistId))).go();
     });
   }

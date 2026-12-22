@@ -1,7 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart' show ScrollDirection;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -29,20 +29,27 @@ const Duration kQueueFollowDuration = Duration(milliseconds: 300);
 /// de la source (pas de drag-and-drop), tap-to-play, équaliseur 4 barres animé
 /// sur la piste en cours de lecture.
 class QueueScreen extends ConsumerWidget {
-  const QueueScreen({super.key});
+  const QueueScreen({super.key, required this.color});
+
+  /// Couleur des boutons du Lecteur : la file s'affiche sur le même fond, où le
+  /// texte du thème de l'app peut être illisible (noir sur noir en OLED).
+  final Color color;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final AsyncValue<List<Track>> tracks = ref.watch(queueTracksProvider);
 
-    return SafeArea(
-      child: tracks.when(
-        data: (data) {
-          if (data.isEmpty) return const Center(child: Text("File d'attente vide."));
-          return _QueueList(tracks: data);
-        },
-        loading: () => const Center(child: CircularProgressIndicator()),
-        error: (error, _) => Center(child: Text('Erreur : $error')),
+    return DefaultTextStyle.merge(
+      style: TextStyle(color: color),
+      child: SafeArea(
+        child: tracks.when(
+          data: (data) {
+            if (data.isEmpty) return const Center(child: Text("File d'attente vide."));
+            return _QueueList(tracks: data, color: color);
+          },
+          loading: () => Center(child: CircularProgressIndicator(color: color)),
+          error: (error, _) => Center(child: Text('Erreur : $error')),
+        ),
       ),
     );
   }
@@ -52,9 +59,10 @@ class QueueScreen extends ConsumerWidget {
 /// contrôleur démarre ainsi directement au bon décalage (titre en cours en 2e
 /// ligne), sans flash en haut de liste ni animation.
 class _QueueList extends ConsumerStatefulWidget {
-  const _QueueList({required this.tracks});
+  const _QueueList({required this.tracks, required this.color});
 
   final List<Track> tracks;
+  final Color color;
 
   @override
   ConsumerState<_QueueList> createState() => _QueueListState();
@@ -149,7 +157,7 @@ class _QueueListState extends ConsumerState<_QueueList> {
           thickness: 8,
           minThumbLength: 48,
           radius: const Radius.circular(4),
-          thumbColor: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.5),
+          thumbColor: widget.color.withValues(alpha: 0.5),
           child: NotificationListener<ScrollNotification>(
             onNotification: _onScroll,
             child: ListView.builder(
@@ -164,11 +172,19 @@ class _QueueListState extends ConsumerState<_QueueList> {
                 return ListTile(
                   key: ValueKey(track.id),
                   selected: isCurrent,
+                  textColor: widget.color,
+                  selectedColor: widget.color,
                   leading: SizedBox(
                     width: 24,
-                    child: WaveformIndicator(isPlaying: isPlayingThis),
+                    child: WaveformIndicator(isPlaying: isPlayingThis, color: widget.color),
                   ),
-                  title: Text(track.title, maxLines: 1, overflow: TextOverflow.ellipsis),
+                  title: Text(
+                    track.title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    // Repère aussi le titre en pause, quand l'égaliseur est éteint.
+                    style: isCurrent ? const TextStyle(fontWeight: FontWeight.bold) : null,
+                  ),
                   subtitle: Text(track.artists.join(', '), maxLines: 1, overflow: TextOverflow.ellipsis),
                   onTap: () => ref.read(playerControllerProvider.notifier).playTrackAt(index),
                 );

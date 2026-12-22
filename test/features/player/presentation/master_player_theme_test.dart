@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:playlist_app/core/audio_engine/player_controller.dart';
@@ -12,6 +12,8 @@ import 'package:playlist_app/features/playlists/data/playlist_providers.dart';
 import 'package:playlist_app/features/player/presentation/master_player_screen.dart';
 import 'package:playlist_app/features/player/presentation/queue_screen.dart';
 import 'package:playlist_app/features/player/widgets/progress_slider.dart';
+
+import '../../../support/app_fonts.dart';
 
 class _PlayingPlayerController extends PlayerController {
   @override
@@ -40,9 +42,14 @@ Playlist _playlist({required String accentHex}) => Playlist(
       customEffect: VibeCustomEffect.animatedGradient,
       customBackgroundVideoPath: '',
       showCoverImage: false,
+      manualOrder: false,
+      windowAnimation: WindowAnimation.neon,
+      windowRain: true,
     );
 
 void main() {
+  setUpAll(loadAppFonts);
+
   testWidgets('the player and its queue wear the playlist Vibe while the rest of the app keeps the identity', (
     tester,
   ) async {
@@ -76,5 +83,7 @@ void main() {
     await tester.drag(find.byType(PageView), const Offset(-600, 0));
     await tester.pump(const Duration(seconds: 1));
     expect(Theme.of(tester.element(find.byType(QueueScreen))).colorScheme.primary, expected.primary);
+    // Ses textes ont la couleur des boutons du Lecteur, pas une nuance dérivée.
+    expect(tester.widget<QueueScreen>(find.byType(QueueScreen)).color, vibeAccent);
   });
 }

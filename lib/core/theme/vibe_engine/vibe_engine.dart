@@ -1,5 +1,5 @@
 import 'package:flutter/foundation.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// Layer B : presets visuels appliqués par playlist, indépendants du thème global.
 /// Les noms correspondent exactement aux valeurs stockées en base (`playlists.vibe_style`).
@@ -12,7 +12,26 @@ import 'package:flutter/material.dart';
 /// ont désormais des rendus différents (nébuleuse animée vs noir pur figé).
 /// De même `neon` reste ce nom en base malgré son libellé "Behind the window" :
 /// un manifeste exporté doit rester lisible par une version plus ancienne de l'app.
-enum VibePreset { minimal, neon, glassmorphism, retro, organic, oled, custom, newOled }
+enum VibePreset { neon, retro, organic, oled, custom, newOled }
+
+/// Preset d'un nom lu en base ou dans un manifeste. Les Vibes retirées
+/// (Minimal, Glassmorphism) vivent encore dans d'anciennes bases, d'anciens
+/// JSON et d'anciens instantanés : comme un nom inconnu ou absent, elles
+/// donnent OLED, la Vibe de toute nouvelle playlist.
+VibePreset vibePresetFromName(String? name) => VibePreset.values.asNameMap()[name] ?? VibePreset.newOled;
+
+/// Animation de "Behind the window", choisie par playlist
+/// (`playlists.window_animation`) — les noms sont les valeurs stockées en base.
+enum WindowAnimation {
+  discret('Discret'),
+  neon('Néon'),
+  intense('Intense'),
+  nightCity('Night City');
+
+  const WindowAnimation(this.label);
+
+  final String label;
+}
 
 class VibeTheme extends ThemeExtension<VibeTheme> {
   const VibeTheme({required this.preset, required this.gradientColors, required this.accentColor});
@@ -41,22 +60,11 @@ class VibeTheme extends ThemeExtension<VibeTheme> {
 /// d'accent des contrôles de lecture (Étape 5).
 extension VibePresetStyle on VibePreset {
   List<Color> get gradientColors => switch (this) {
-        VibePreset.minimal => const [Color(0xFFF5F5F5), Color(0xFFE0E0E0)],
         // "Behind the window" : nuit bleu-cyan très sombre et moite en base
         // (voir `_FluidPainter.paint`, `colors.first` remplit tout le canvas),
         // derrière la vitre pluvieuse posée sur l'image importée par
         // l'utilisateur ; magenta/rose et cyan fluo gardés pour l'accent.
         VibePreset.neon => const [Color(0xFF050D1A), Color(0xFFFF007F), Color(0xFF00F3FF)],
-        // Verre teinté plutôt que blanc quasi-transparent : l'app n'a pas de
-        // flou d'arrière-plan (BackdropFilter) pour donner du relief à un
-        // vrai glassmorphism, donc un dégradé presque invisible laissait les
-        // contrôles (accentColor blanc) illisibles quel que soit le fond
-        // sous-jacent — bug réel repéré en testant la vibe en conditions
-        // réelles sur le lecteur.
-        VibePreset.glassmorphism => [
-            Colors.indigo.shade200.withValues(alpha: 0.65),
-            Colors.indigo.shade400.withValues(alpha: 0.45)
-          ],
         // Synthwave 80s (Feuille de route Vibe v2) : violet nuit profond en
         // haut vers magenta intense — le shader (styleIndex 1) peint
         // lui-même un dégradé vertical marqué + soleil strié + grille par-
@@ -82,9 +90,7 @@ extension VibePresetStyle on VibePreset {
       };
 
   Color get accentColor => switch (this) {
-        VibePreset.minimal => Colors.black87,
         VibePreset.neon => const Color(0xFF00F3FF),
-        VibePreset.glassmorphism => Colors.black87,
         // Doré/orangé issu du soleil couchant plutôt que le magenta de la
         // grille : les boutons/contrôles de lecture en magenta sur fond nuit
         // violette étaient illisibles (contraste insuffisant) — bug réel
@@ -99,9 +105,7 @@ extension VibePresetStyle on VibePreset {
   // "Space" (Section 3) : renommage utilisateur de l'ancien "OLED" — le nom
   // Dart/la valeur stockée en base restent `oled` (voir doc de [VibePreset]).
   String get label => switch (this) {
-        VibePreset.minimal => 'Minimal',
         VibePreset.neon => 'Behind the window',
-        VibePreset.glassmorphism => 'Glassmorphism',
         VibePreset.retro => 'Retro',
         VibePreset.organic => 'Organic',
         VibePreset.oled => 'Space',
@@ -116,20 +120,13 @@ extension VibePresetStyle on VibePreset {
 /// Custom savamment choisi se faisait recouvrir par la pochette dès qu'elle
 /// avait une couleur dominante). `oled` (Space) est l'exception volontaire :
 /// sa nébuleuse EST construite à partir de la pochette (voir
-/// FluidBackground._maybeExtractPalette/._paintNebula). `glassmorphism` garde
-/// son comportement historique (non concerné par cette section) ; `newOled`
-/// suit les presets figés : son identité noir pur ne dépend jamais non plus
-/// de la pochette.
+/// FluidBackground._maybeExtractPalette/._paintNebula). `newOled` suit les
+/// presets figés : son identité noir pur ne dépend jamais non plus de la
+/// pochette.
 extension VibeCoverPaletteUsage on VibePreset {
   bool get ignoresCoverPalette => switch (this) {
-        VibePreset.minimal ||
-        VibePreset.neon ||
-        VibePreset.retro ||
-        VibePreset.organic ||
-        VibePreset.custom ||
-        VibePreset.newOled =>
-          true,
-        VibePreset.glassmorphism || VibePreset.oled => false,
+        VibePreset.neon || VibePreset.retro || VibePreset.organic || VibePreset.custom || VibePreset.newOled => true,
+        VibePreset.oled => false,
       };
 }
 
@@ -150,7 +147,7 @@ extension VibeParticleStyle on VibePreset {
         // volontairement dans ce groupe : son identité "noir pur" (Section 3)
         // n'a besoin ni de particules ni de nébuleuse, contrairement à `oled`
         // (Space), qui en garde une.
-        VibePreset.minimal || VibePreset.glassmorphism || VibePreset.custom || VibePreset.newOled => null,
+        VibePreset.custom || VibePreset.newOled => null,
       };
 }
 
@@ -158,7 +155,7 @@ extension VibeParticleStyle on VibePreset {
 /// 4.2) — voir `FluidBackground`/`_FluidPainter` pour le rendu de chacun :
 ///  - [fluid] : pour `custom`, turbulence de fluide bicolore texturée
 ///    (shader assets/shaders/fluid_turbulence.frag, halos en repli). Valeur
-///    aussi portée par tous les presets figés (`minimal`, `neon`, ...) qui
+///    aussi portée par tous les presets figés (`neon`, `retro`, ...) qui
 ///    n'exposent pas ce choix : eux gardent le rendu historique (halos flous
 ///    qui dérivent).
 ///  - [animatedGradient] : dégradé plein écran dont l'angle tourne en continu,

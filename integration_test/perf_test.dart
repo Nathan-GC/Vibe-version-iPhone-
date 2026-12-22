@@ -4,7 +4,7 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
@@ -181,11 +181,11 @@ void main() {
     _log('END ZAP');
 
     _vibe.value = VibeVisual(
-      gradientColors: VibePreset.minimal.gradientColors,
-      accentColor: VibePreset.minimal.accentColor,
-      preset: VibePreset.minimal,
+      gradientColors: VibePreset.newOled.gradientColors,
+      accentColor: VibePreset.newOled.accentColor,
+      preset: VibePreset.newOled,
     );
-    await phase('IDLE_MINIMAL', const Duration(seconds: 60));
+    await phase('IDLE_OLED', const Duration(seconds: 60));
 
     SchedulerBinding.instance.removeTimingsCallback(frames.add);
     await player.stop();

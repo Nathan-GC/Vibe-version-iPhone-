@@ -40,6 +40,7 @@ Track _track(
     enrichmentStatus: status,
     identityLocked: false,
     overwriteOnEnrich: false,
+    releaseDate: '',
   );
 }
 

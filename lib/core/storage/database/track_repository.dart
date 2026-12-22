@@ -433,7 +433,7 @@ class TrackRepository {
             PlaylistsCompanion.insert(
               id: kAllImportedPlaylistId,
               title: 'Tous les titres importés',
-              vibeStyle: const Value(VibePreset.minimal),
+              vibeStyle: const Value(VibePreset.newOled),
             ),
           );
     }

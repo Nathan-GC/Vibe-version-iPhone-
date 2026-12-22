@@ -16,9 +16,25 @@ void main() {
   });
   tearDown(() => dir.deleteSync(recursive: true));
 
+  /// Retire ce que la v23 ajoute, et remet ce qu'elle retire
+  /// (`carousel_position`, présente de la v19 à la v22).
+  Future<void> dropV23Columns(AppDatabase legacy) async {
+    await legacy.customStatement('DROP TABLE carousel_items');
+    await legacy.customStatement('DROP TABLE carousels');
+    for (final String column in const ['artist_key', 'manual_order', 'window_animation', 'window_rain']) {
+      await legacy.customStatement('ALTER TABLE playlists DROP COLUMN $column');
+    }
+    await legacy.customStatement('DROP INDEX idx_playlist_tracks_track_id');
+    await legacy.customStatement('ALTER TABLE playlist_tracks DROP COLUMN hidden');
+    await legacy.customStatement('ALTER TABLE tracks DROP COLUMN release_date');
+    await legacy.customStatement('ALTER TABLE playlists ADD COLUMN carousel_position INTEGER');
+  }
+
   /// Retire ce que la v22 ajoute (verrou d'identité, écrasement à
-  /// l'enrichissement).
+  /// l'enrichissement) — et, la base de test étant créée au schéma courant, ce
+  /// que la v23 change aussi.
   Future<void> dropV22Columns(AppDatabase legacy) async {
+    await dropV23Columns(legacy);
     await legacy.customStatement('ALTER TABLE tracks DROP COLUMN identity_locked');
     await legacy.customStatement('ALTER TABLE tracks DROP COLUMN overwrite_on_enrich');
   }
@@ -37,9 +53,10 @@ void main() {
   /// retire les colonnes ajoutées en v19 pour que la migration puisse les
   /// recréer (sinon `ADD COLUMN` échoue sur une colonne déjà présente).
   Future<void> dropV19Columns(AppDatabase legacy) async {
+    // En premier : c'est lui qui remet `carousel_position`, retirée ensuite.
+    await dropV21Columns(legacy);
     await legacy.customStatement('ALTER TABLE playlists DROP COLUMN carousel_position');
     await legacy.customStatement('ALTER TABLE playlist_tracks DROP COLUMN added_since_save');
-    await dropV21Columns(legacy);
   }
 
   test('upgrading from v12 keeps what users saw and remaps the retired forced-done status', () async {
@@ -226,7 +243,7 @@ void main() {
     ]);
   });
 
-  test('upgrading from v18 adds the carousel position and the unsaved-add flag, existing rows keep null / false',
+  test('upgrading from v18 ranks the playlist in the carousel and adds the unsaved-add flag (false)',
       () async {
     final AppDatabase legacy = AppDatabase.forTesting(NativeDatabase(dbFile));
     await legacy.into(legacy.playlists).insert(PlaylistsCompanion.insert(id: 'p', title: 'Mix'));
@@ -244,7 +261,9 @@ void main() {
 
     final Playlist playlist = await upgraded.select(upgraded.playlists).getSingle();
     expect(playlist.title, 'Mix');
-    expect(playlist.carouselPosition, equals(null));
+    // La position créée par l'étape 19 est reprise (puis supprimée) par la 23.
+    final CarouselItem item = await upgraded.select(upgraded.carouselItems).getSingle();
+    expect((item.carouselId, item.playlistId, item.position), (kMyPlaylistsCarouselId, 'p', 0));
     final PlaylistTrack entry = await upgraded.select(upgraded.playlistTracks).getSingle();
     expect(entry.trackId, 't1');
     expect(entry.position, 0);
@@ -338,6 +357,6 @@ void main() {
     expect(track.overwriteOnEnrich, isFalse);
     final int version =
         await upgraded.customSelect('PRAGMA user_version').getSingle().then((row) => row.read<int>('user_version'));
-    expect(version, 22);
+    expect(version, upgraded.schemaVersion);
   });
 }

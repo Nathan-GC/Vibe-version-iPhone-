@@ -5,7 +5,7 @@ import 'dart:typed_data';
 
 import 'package:audio_service/audio_service.dart';
 import 'package:drift/native.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
@@ -227,7 +227,7 @@ void main() {
   testWidgets('N-06 la file d\'attente est en lecture seule (appui long + glisser)', (tester) async {
     await tester.pumpWidget(UncontrolledProviderScope(
       container: container,
-      child: const MaterialApp(home: Scaffold(body: QueueScreen())),
+      child: const MaterialApp(home: Scaffold(body: QueueScreen(color: Colors.black))),
     ));
     await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 500)));
     await tester.pump(const Duration(milliseconds: 500));

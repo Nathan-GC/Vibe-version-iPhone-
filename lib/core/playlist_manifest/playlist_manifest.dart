@@ -59,7 +59,7 @@ class PlaylistManifest {
       description: json['description'] as String? ?? '',
       version: json['version'] as int? ?? 1,
       tags: (json['tags'] as List<dynamic>? ?? const []).whereType<String>().toList(),
-      vibeStyle: json['vibeStyle'] as String? ?? 'minimal',
+      vibeStyle: json['vibeStyle'] as String? ?? 'newOled',
       creatorHandle: author,
       originalCreator: _nonEmpty(json['originalCreator']),
       tracks: (json['tracks'] as List<dynamic>? ?? const [])

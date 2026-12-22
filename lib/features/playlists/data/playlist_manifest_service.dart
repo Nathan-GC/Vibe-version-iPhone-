@@ -78,7 +78,7 @@ class PlaylistManifestService {
               sourceManifestId: Value(manifest.id),
               version: Value(manifest.version),
               tags: Value(manifest.tags),
-              vibeStyle: Value(_parseVibe(manifest.vibeStyle)),
+              vibeStyle: Value(vibePresetFromName(manifest.vibeStyle)),
             ),
           );
       await _writeEntries(newId, manifest.tracks, resolution);
@@ -225,7 +225,4 @@ class PlaylistManifestService {
         album: track.album.isEmpty ? null : track.album,
         id: withId ? track.id : null,
       );
-
-  VibePreset _parseVibe(String raw) =>
-      VibePreset.values.firstWhere((v) => v.name == raw, orElse: () => VibePreset.minimal);
 }

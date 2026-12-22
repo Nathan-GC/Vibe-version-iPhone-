@@ -90,10 +90,14 @@ void main() {
       expect(await ids(playlistsByCategoryProvider(PlaylistCategory.imported)), ['i1', 'i2']);
     });
 
-    test('carousels per family: positions first, then nulls in creation order', () async {
-      await DriftPlaylistRepository(db).reorderCarousel(['c2', 'liked-tracks', 'i2']);
+    test('carousels per family follow the order saved for each family', () async {
+      // L'écran réordonne une famille à la fois.
+      final DriftPlaylistRepository repo = DriftPlaylistRepository(db);
+      await repo.reorderCarousel(['c2', 'c1']);
+      await repo.reorderCarousel([kAllImportedPlaylistId, kLikedPlaylistId]);
+      await repo.reorderCarousel(['i2', 'i1']);
       expect(await ids(carouselByCategoryProvider(PlaylistCategory.created)), ['c2', 'c1']);
-      expect(await ids(carouselByCategoryProvider(PlaylistCategory.auto)), [kLikedPlaylistId, kAllImportedPlaylistId]);
+      expect(await ids(carouselByCategoryProvider(PlaylistCategory.auto)), [kAllImportedPlaylistId, kLikedPlaylistId]);
       expect(await ids(carouselByCategoryProvider(PlaylistCategory.imported)), ['i2', 'i1']);
     });
   });

@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../../../core/playlist_manifest/manifest_track_ref.dart';
 import '../domain/diff_result.dart';
