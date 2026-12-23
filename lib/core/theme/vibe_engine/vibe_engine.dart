@@ -60,10 +60,9 @@ class VibeTheme extends ThemeExtension<VibeTheme> {
 /// d'accent des contrôles de lecture (Étape 5).
 extension VibePresetStyle on VibePreset {
   List<Color> get gradientColors => switch (this) {
-        // "Behind the window" : nuit bleu-cyan très sombre et moite en base
-        // (voir `_FluidPainter.paint`, `colors.first` remplit tout le canvas),
-        // derrière la vitre pluvieuse posée sur l'image importée par
-        // l'utilisateur ; magenta/rose et cyan fluo gardés pour l'accent.
+        // "Behind the window" : le fond est peint par BehindWindowBackground
+        // (image de l'utilisateur) ; ces couleurs ne servent qu'aux aperçus et
+        // au thème des contrôles.
         VibePreset.neon => const [Color(0xFF050D1A), Color(0xFFFF007F), Color(0xFF00F3FF)],
         // Synthwave 80s (Feuille de route Vibe v2) : violet nuit profond en
         // haut vers magenta intense — le shader (styleIndex 1) peint
@@ -131,14 +130,11 @@ extension VibeCoverPaletteUsage on VibePreset {
 }
 
 /// Style de particules du shader GLSL audio-réactif (Vibe Engine — voir
-/// assets/shaders/vibe_particles.frag) : 0 = surcouche buée/pluie/zones scintillantes
-/// par-dessus l'image importée par l'utilisateur (`neon`, "Behind the window" :
-/// vitre pluvieuse, voir FluidBackground), 1 = grille de perspective + soleil
+/// assets/shaders/vibe_particles.frag) : 1 = grille de perspective + soleil
 /// strié synthwave (`retro`), 2 = lianes et lucioles (`organic`), 3 = champ
 /// d'étoiles (`oled`, INCHANGÉ).
 extension VibeParticleStyle on VibePreset {
   int? get particleStyleIndex => switch (this) {
-        VibePreset.neon => 0,
         VibePreset.retro => 1,
         VibePreset.organic => 2,
         VibePreset.oled => 3,
@@ -146,8 +142,9 @@ extension VibeParticleStyle on VibePreset {
         // de payer le coût GPU du shader pour ces presets. `newOled` reste
         // volontairement dans ce groupe : son identité "noir pur" (Section 3)
         // n'a besoin ni de particules ni de nébuleuse, contrairement à `oled`
-        // (Space), qui en garde une.
-        VibePreset.custom || VibePreset.newOled => null,
+        // (Space), qui en garde une. `neon` a son propre fond, voir
+        // BehindWindowBackground.
+        VibePreset.neon || VibePreset.custom || VibePreset.newOled => null,
       };
 }
 
@@ -177,6 +174,8 @@ class VibeVisual {
     this.customBackgroundVideoPath,
     this.showCoverImage = true,
     this.windowImagePath,
+    this.windowAnimation = WindowAnimation.neon,
+    this.windowRain = true,
   });
 
   final List<Color> gradientColors;
@@ -202,8 +201,12 @@ class VibeVisual {
   // Image importée pour la Vibe "Behind the window" (`VibePreset.neon`
   // uniquement) — null si aucune. Volontairement PAS dans [backgroundImagePath] :
   // la couche plein écran du Master Player afficherait l'image par-dessus la
-  // vitre ; c'est FluidBackground qui la peint derrière la pluie.
+  // vitre ; c'est BehindWindowBackground qui la peint derrière la pluie.
   final String? windowImagePath;
+  // Réglages de "Behind the window" propres à la playlist, sans effet sur les
+  // autres Vibes.
+  final WindowAnimation windowAnimation;
+  final bool windowRain;
 
   // "Aucune couleur" (Vibe Creator) : dégradé entièrement transparent — le
   // rendu ne doit alors peindre aucun aplat opaque, pour laisser voir la
@@ -227,7 +230,9 @@ class VibeVisual {
           other.preset == preset &&
           other.effect == effect &&
           other.customBackgroundVideoPath == customBackgroundVideoPath &&
-          other.windowImagePath == windowImagePath;
+          other.windowImagePath == windowImagePath &&
+          other.windowAnimation == windowAnimation &&
+          other.windowRain == windowRain;
 
   @override
   int get hashCode => Object.hash(
@@ -239,5 +244,7 @@ class VibeVisual {
         effect,
         customBackgroundVideoPath,
         windowImagePath,
+        windowAnimation,
+        windowRain,
       );
 }

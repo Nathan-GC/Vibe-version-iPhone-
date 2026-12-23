@@ -30,6 +30,8 @@ extension PlaylistVibeResolver on Playlist {
         windowImagePath: vibeStyle == VibePreset.neon && windowBackgroundImagePath.isNotEmpty
             ? windowBackgroundImagePath
             : null,
+        windowAnimation: windowAnimation,
+        windowRain: windowRain,
       );
     }
 

@@ -7,7 +7,7 @@ import 'package:palette_generator/palette_generator.dart';
 import '../../../core/animation/tempo_sync/tempo_sync_controller.dart';
 import '../../../core/shared/widgets/local_cover_image.dart';
 import '../../../core/theme/vibe_engine/vibe_engine.dart';
-import 'window_backdrop.dart';
+import 'behind_window_background.dart';
 
 /// Fond animé du Player (Étape 3) : la palette dominante de la pochette en
 /// cours (`palette_generator`) remplace les couleurs de la Vibe active dès
@@ -22,14 +22,8 @@ import 'window_backdrop.dart';
 /// asynchrone et peut échouer (device/plateforme sans support) : dans ce cas
 /// le dégradé/halos existants restent affichés seuls, sans erreur visible.
 ///
-/// Cas particulier `VibePreset.neon` ("Behind the window", structure
-/// volontairement simple à 2 couches) : Couche 1 = l'image importée par
-/// l'utilisateur (`VibeVisual.windowImagePath`, voir window_backdrop.dart),
-/// aplat nocturne sans image ou tant qu'elle se décode ; Couche 2 = le shader
-/// en semi-transparence par-dessus, qui ne gère que buée des bords, pluie qui
-/// ruisselle et scintillement des zones colorées de l'image au rythme des
-/// basses — jamais de dégradé/halos procéduraux ni de transition (pas de
-/// flash) pour ce preset.
+/// Cas particulier `VibePreset.neon` ("Behind the window") : aucun dégradé ni
+/// halo, tout le fond est peint par [BehindWindowBackground].
 ///
 /// Effet "Fluide" du Vibe Creator (`VibePreset.custom` +
 /// `VibeCustomEffect.fluid`) : turbulence bicolore plein écran rendue par
@@ -66,18 +60,6 @@ class _FluidBackgroundState extends State<FluidBackground> with SingleTickerProv
   static Future<ui.FragmentProgram>? _shaderProgramFuture;
   static Future<ui.FragmentProgram>? _nebulaProgramFuture;
   static Future<ui.FragmentProgram>? _turbulenceProgramFuture;
-  static Future<ui.Image>? _dummySamplerImageFuture;
-  // Cache à une seule entrée de l'image "Behind the window" (image écran,
-  // miniature de buée, zones), partagé comme les shaders : rouvrir le Player
-  // sur la même playlist ne redécode rien. Remplacé seulement quand le chemin
-  // ou, nettement, la taille cible change (voir _syncWindowBackdrop).
-  static WindowBackdrop? _windowBackdrop;
-  // Zap rapide (même principe que _maybeExtractPalette) : seul le dernier
-  // chargement demandé peut remplir le cache, un plus lent parti avant est
-  // jeté. La clé évite de relancer le même chargement à chaque rebuild — y
-  // compris après un échec, qu'il serait inutile de répéter à chaque frame.
-  static int _windowRequestId = 0;
-  static String? _windowPendingKey;
 
   late final AnimationController _driftController = AnimationController(
     vsync: this,
@@ -99,23 +81,12 @@ class _FluidBackgroundState extends State<FluidBackground> with SingleTickerProv
   // Clé du CustomPaint lui-même : référence de coordonnées pour convertir la
   // position de la pochette (voir _coverCenterInCanvas).
   final GlobalKey _paintKey = GlobalKey();
-  ui.Image? _dummySamplerImage;
-  // Temps du scintillement des zones, intégré frame par frame à la vitesse
-  // du tempo (voir uNeonPhase dans vibe_particles.frag) : multiplier le temps
-  // total par la vitesse ferait sauter la phase à chaque changement de BPM.
-  double _neonPhase = 0;
-  double? _neonClock;
 
   @override
   void initState() {
     super.initState();
     _maybeExtractPalette();
     _loadShader();
-    // Sampler factice : nécessaire à TOUS les presets (`setImageSampler`
-    // exige une image non nulle dès que le shader dessine quoi que ce soit,
-    // y compris retro/organic/oled qui ne lisent jamais uBackdrop) — chargé
-    // sans condition.
-    _loadDummySamplerImage();
     if (widget.vibe.preset == VibePreset.oled) _loadNebulaShader();
     if (_isCustomFluid) _loadTurbulenceShader();
   }
@@ -126,65 +97,6 @@ class _FluidBackgroundState extends State<FluidBackground> with SingleTickerProv
     if (oldWidget.coverArtPath != widget.coverArtPath) _maybeExtractPalette();
     if (widget.vibe.preset == VibePreset.oled && _nebulaShader == null) _loadNebulaShader();
     if (_isCustomFluid && _turbulenceShader == null) _loadTurbulenceShader();
-    _syncWindowBackdrop();
-  }
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    // Premier affichage, puis changement de taille d'écran (rotation).
-    _syncWindowBackdrop();
-  }
-
-  /// Lance le décodage de l'image "Behind the window" si le cache ne
-  /// correspond pas déjà au chemin et à la taille de l'écran (pixels
-  /// physiques, pour une image nette sans en décoder plus que l'écran).
-  void _syncWindowBackdrop() {
-    final String? path = widget.vibe.preset == VibePreset.neon ? widget.vibe.windowImagePath : null;
-    if (path == null || path.isEmpty) return;
-    final Size screen = MediaQuery.sizeOf(context) * MediaQuery.devicePixelRatioOf(context);
-    final WindowBackdrop? cached = _windowBackdrop;
-    if (cached != null &&
-        cached.path == path &&
-        !windowDecodeSizeChanged(
-          cached.decodeSize,
-          windowDecodeSize(cached.sourceWidth, cached.sourceHeight, screen),
-        )) {
-      return;
-    }
-    final String key = '$path|${screen.width.round()}x${screen.height.round()}';
-    if (key == _windowPendingKey) return;
-    _windowPendingKey = key;
-    _loadWindowBackdrop(path, screen, ++_windowRequestId);
-  }
-
-  Future<void> _loadWindowBackdrop(String path, Size screen, int requestId) async {
-    final WindowBackdrop? loaded = await loadWindowBackdrop(path, screen);
-    if (requestId != _windowRequestId) {
-      loaded?.dispose();
-      return;
-    }
-    // Échec (fichier absent, illisible, format non supporté) : l'aplat nuit
-    // reste affiché, et la clé en attente empêche de réessayer en boucle.
-    if (loaded == null) return;
-    final WindowBackdrop? previous = _windowBackdrop;
-    _windowBackdrop = loaded;
-    if (mounted) setState(() {});
-    // L'ancienne image n'est libérée qu'après la frame qui affiche déjà la
-    // nouvelle : RawImage et le sampler du shader ne doivent jamais peindre
-    // une ui.Image disposée.
-    if (previous != null) {
-      WidgetsBinding.instance
-        ..addPostFrameCallback((_) => previous.dispose())
-        ..ensureVisualUpdate();
-    }
-  }
-
-  /// Image du cache, seulement si c'est bien celle de la Vibe affichée.
-  WindowBackdrop? get _currentWindowBackdrop {
-    final WindowBackdrop? backdrop = _windowBackdrop;
-    if (widget.vibe.preset != VibePreset.neon || backdrop == null) return null;
-    return backdrop.path == widget.vibe.windowImagePath ? backdrop : null;
   }
 
   bool get _isCustomFluid => widget.vibe.preset == VibePreset.custom && widget.vibe.effect == VibeCustomEffect.fluid;
@@ -233,28 +145,6 @@ class _FluidBackgroundState extends State<FluidBackground> with SingleTickerProv
     } catch (_) {
       // Dégradation silencieuse — voir doc de classe.
     }
-  }
-
-  /// Sampler de repli 1x1 transparent : `setImageSampler` exige une image non
-  /// nulle même quand l'image de l'utilisateur n'est pas encore chargée (ou
-  /// absente) — le shader se base alors sur `uBackdropReady` (mis à 0) pour
-  /// ne jamais lire ce pixel factice.
-  Future<void> _loadDummySamplerImage() async {
-    try {
-      _dummySamplerImageFuture ??= _decodeDummySamplerImage();
-      final ui.Image image = await _dummySamplerImageFuture!;
-      if (!mounted) return;
-      setState(() => _dummySamplerImage = image);
-    } catch (_) {
-      // Si même ça échoue, le shader "Behind the window" reste simplement désactivé (voir
-      // paint()) — les autres presets ne dépendent pas de ce sampler.
-    }
-  }
-
-  static Future<ui.Image> _decodeDummySamplerImage() {
-    final ui.PictureRecorder recorder = ui.PictureRecorder();
-    Canvas(recorder).drawRect(const Rect.fromLTWH(0, 0, 1, 1), Paint()..color = Colors.transparent);
-    return recorder.endRecording().toImage(1, 1);
   }
 
   Future<void> _maybeExtractPalette() async {
@@ -311,84 +201,66 @@ class _FluidBackgroundState extends State<FluidBackground> with SingleTickerProv
 
   @override
   Widget build(BuildContext context) {
-    final bool isNeon = widget.vibe.preset == VibePreset.neon;
+    final VibeVisual vibe = widget.vibe;
+    // Le fond et le contenu sont deux couches : le fond change à chaque image,
+    // le contenu n'est pas redessiné avec lui. Même structure pour toutes les
+    // Vibes, pour qu'en changer ne recrée pas le Lecteur.
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        RepaintBoundary(
+          child: vibe.preset == VibePreset.neon
+              ? BehindWindowBackground(
+                  tempo: widget.tempoController,
+                  imagePath: vibe.windowImagePath,
+                  animation: vibe.windowAnimation,
+                  rain: vibe.windowRain,
+                )
+              : AnimatedBuilder(
+                  animation: Listenable.merge([widget.tempoController, _driftController]),
+                  builder: _buildPaint,
+                ),
+        ),
+        widget.child,
+      ],
+    );
+  }
+
+  Widget _buildPaint(BuildContext context, Widget? _) {
+    final VibeVisual vibe = widget.vibe;
+    final TempoSyncController tempo = widget.tempoController;
+    final int? particleStyle = vibe.preset?.particleStyleIndex;
+    final bool isSpaceNebula = vibe.preset == VibePreset.oled;
     // Section 3 : la pochette en cours ne doit plus teinter le fond de la
     // plupart des presets (voir VibeCoverPaletteUsage.ignoresCoverPalette) —
     // Space (`oled`) reste la seule exception, sa nébuleuse étant justement
     // construite à partir de cette palette (voir _paintNebula ci-dessous).
-    final bool ignoresCoverPalette = widget.vibe.preset?.ignoresCoverPalette ?? false;
-    final List<Color> colors =
-        ignoresCoverPalette ? widget.vibe.gradientColors : (_paletteColors ?? widget.vibe.gradientColors);
-    final int? particleStyle = widget.vibe.preset?.particleStyleIndex;
-    final bool isSpaceNebula = widget.vibe.preset == VibePreset.oled;
-    final WindowBackdrop? windowBackdrop = _currentWindowBackdrop;
+    final bool ignoresCoverPalette = vibe.preset?.ignoresCoverPalette ?? false;
 
-    return AnimatedBuilder(
-      animation: Listenable.merge([widget.tempoController, _driftController]),
-      builder: (context, _) {
-        final TempoSyncController tempo = widget.tempoController;
+    return CustomPaint(
+      key: _paintKey,
+      size: Size.infinite,
+      painter: _FluidPainter(
+        nebulaShader: isSpaceNebula ? _nebulaShader : null,
+        turbulenceShader: _isCustomFluid ? _turbulenceShader : null,
+        coverCenterResolver: _coverCenterInCanvas,
+        colors: ignoresCoverPalette ? vibe.gradientColors : (_paletteColors ?? vibe.gradientColors),
+        drift: _driftController.value,
         // Pic d'intensité à mi-battement, retombe aux bords — même logique
         // que l'ancien fond pulsé, réutilisée ici pour la taille des halos.
-        final double beatPhase = 1 - (tempo.pulse - 0.5).abs() * 2;
-        if (isNeon) {
-          // Pas de plus de 0,5 s ignoré (onglet masqué, reprise du ticker) :
-          // la phase reprend là où elle était au lieu de bondir.
-          final double now = tempo.elapsedSeconds;
-          final double dt = now - (_neonClock ?? now);
-          if (dt > 0 && dt < 0.5) _neonPhase += dt * windowNeonSpeed(tempo.bpm);
-          _neonClock = now;
-        }
-
-        // Couche shader seule (zones/buée/pluie pour "Behind the
-        // window", ou rendu inchangé — dégradé + particules — pour tout le
-        // reste) : `paintGradientBlobs` retire le fond opaque/halos habituels
-        // uniquement quand un fond va être dessiné juste en-dessous.
-        final Widget shaderOverlay = CustomPaint(
-          key: _paintKey,
-          painter: _FluidPainter(
-            nebulaShader: isSpaceNebula ? _nebulaShader : null,
-            turbulenceShader: _isCustomFluid ? _turbulenceShader : null,
-            coverCenterResolver: _coverCenterInCanvas,
-            colors: colors,
-            drift: _driftController.value,
-            beatPhase: beatPhase,
-            shader: (particleStyle == null) ? null : _shader,
-            shaderTime: tempo.elapsedSeconds,
-            shaderTempo: tempo.bpm,
-            shaderAccentColor: widget.vibe.accentColor,
-            shaderStyle: particleStyle ?? 0,
-            paintGradientBlobs: !isNeon,
-            // Effet propre à VibePreset.custom (Section 4.2) — VibeCustomEffect.fluid
-            // (comportement historique) pour tous les autres presets.
-            effect: widget.vibe.effect,
-            isSpaceNebula: isSpaceNebula,
-            hasCoverPalette: _paletteColors != null,
-            coverHidden: !widget.vibe.showCoverImage,
-            backdropImage: windowBackdrop?.image,
-            blurImage: windowBackdrop?.blurImage,
-            zoneUniforms: windowBackdrop?.zoneUniforms ?? kNoWindowZoneUniforms,
-            neonPhase: isNeon ? _neonPhase : 0,
-            neonDrive: isNeon ? windowNeonDrive(tempo.bassLevel, tempo.pulse) : 0,
-            dummySamplerImage: _dummySamplerImage,
-          ),
-          child: widget.child,
-        );
-
-        if (!isNeon) return shaderOverlay;
-
-        // Vibe "Behind the window" : Couche 1 = l'image importée (la même
-        // ui.Image que le sampler du shader : un seul décodage), sur l'aplat
-        // nocturne qui reste seul sans image, pendant le décodage ou après un
-        // échec ; Couche 2 = shaderOverlay ci-dessus (buée/pluie/zones).
-        return Stack(
-          fit: StackFit.expand,
-          children: [
-            const ColoredBox(color: Color(0xFF050D1A)),
-            if (windowBackdrop != null) RawImage(image: windowBackdrop.image, fit: BoxFit.cover),
-            shaderOverlay,
-          ],
-        );
-      },
+        beatPhase: 1 - (tempo.pulse - 0.5).abs() * 2,
+        shader: particleStyle == null ? null : _shader,
+        shaderTime: tempo.elapsedSeconds,
+        shaderTempo: tempo.bpm,
+        shaderAccentColor: vibe.accentColor,
+        shaderStyle: particleStyle ?? 0,
+        // Effet propre à VibePreset.custom (Section 4.2) — VibeCustomEffect.fluid
+        // (comportement historique) pour tous les autres presets.
+        effect: vibe.effect,
+        isSpaceNebula: isSpaceNebula,
+        hasCoverPalette: _paletteColors != null,
+        coverHidden: !vibe.showCoverImage,
+      ),
     );
   }
 }
@@ -437,17 +309,10 @@ class _FluidPainter extends CustomPainter {
     required this.shaderTempo,
     required this.shaderAccentColor,
     required this.shaderStyle,
-    required this.paintGradientBlobs,
     required this.effect,
     required this.isSpaceNebula,
     required this.hasCoverPalette,
     required this.coverHidden,
-    required this.backdropImage,
-    required this.blurImage,
-    required this.zoneUniforms,
-    required this.neonPhase,
-    required this.neonDrive,
-    required this.dummySamplerImage,
   });
 
   final List<Color> colors;
@@ -458,11 +323,7 @@ class _FluidPainter extends CustomPainter {
   final double shaderTempo;
   final Color shaderAccentColor;
   final int shaderStyle;
-  // false pour "Behind the window" (Couche 1 déjà dessinée juste en-dessous) : ce
-  // painter ne doit alors tracer QUE le shader (zones/buée/pluie), jamais le
-  // fond opaque + halos habituels.
-  final bool paintGradientBlobs;
-  // Choix de rendu quand [paintGradientBlobs] est vrai — voir [VibeCustomEffect].
+  // Choix de rendu du fond — voir [VibeCustomEffect].
   final VibeCustomEffect effect;
   // Space (`VibePreset.oled`, Section 3) : remplace le rendu habituel de
   // [effect] par [_paintNebula] — la nébuleuse EST le fond de ce preset,
@@ -481,20 +342,6 @@ class _FluidPainter extends CustomPainter {
   // plus haut/réduit pour ne jamais chevaucher le bloc Titre/Artiste
   // remonté dans la Column du Player (retest QA, "Polish & Final UI Fixes").
   final bool coverHidden;
-  // "Behind the window" (styleIndex 0) uniquement : image importée (uBackdrop, pour la
-  // réfraction des gouttes et les zones) et sa miniature floue
-  // (uBackdropBlur, pour la buée) — voir vibe_particles.frag.
-  // `dummySamplerImage` remplace l'une comme l'autre tant qu'elles ne sont pas
-  // prêtes, et pour tous les autres presets.
-  final ui.Image? backdropImage;
-  final ui.Image? blurImage;
-  // 48 valeurs (voir windowZoneUniforms), toutes nulles hors Neon avec image.
-  final List<double> zoneUniforms;
-  // "Behind the window" uniquement (0 sinon) : temps intégré et intensité du
-  // scintillement des zones (uNeonPhase, uNeonDrive).
-  final double neonPhase;
-  final double neonDrive;
-  final ui.Image? dummySamplerImage;
   // Space uniquement — voir [_paintNebula].
   final ui.FragmentShader? nebulaShader;
   // Non nul uniquement pour custom + fluid une fois le shader prêt — voir
@@ -510,7 +357,7 @@ class _FluidPainter extends CustomPainter {
     // "Aucune couleur" (Vibe Creator) : rien à peindre, le fond par défaut de
     // l'app (Scaffold) ou l'image de fond personnalisée doit rester visible.
     final bool noColor = colors.isNotEmpty && colors.every((color) => color.a == 0);
-    if (paintGradientBlobs && !noColor) {
+    if (!noColor) {
       if (isSpaceNebula) {
         _paintNebula(canvas, size);
       } else {
@@ -530,16 +377,8 @@ class _FluidPainter extends CustomPainter {
       }
     }
 
-    // `setImageSampler` exige une image non nulle même quand les textures
-    // Neon ne sont pas prêtes : le sampler factice transparent tient lieu de
-    // repli pour les deux, et `uBackdropReady` (float 10) indique au shader
-    // s'il peut s'y fier — sans lui, on saute purement et simplement ce paint
-    // plutôt que de dessiner sans sampler valide.
-    final ui.Image? sampler = backdropImage ?? dummySamplerImage;
-    final ui.Image? blurSampler = blurImage ?? dummySamplerImage;
     final ui.FragmentShader? activeShader = shader;
-    if (activeShader != null && sampler != null && blurSampler != null && size.width > 0 && size.height > 0) {
-      final ui.Image backdrop = backdropImage ?? sampler;
+    if (activeShader != null && !size.isEmpty) {
       activeShader
         ..setFloat(0, shaderTime)
         ..setFloat(1, size.width)
@@ -549,23 +388,7 @@ class _FluidPainter extends CustomPainter {
         ..setFloat(5, shaderAccentColor.g)
         ..setFloat(6, shaderAccentColor.b)
         ..setFloat(7, shaderStyle.toDouble())
-        ..setFloat(8, backdrop.width.toDouble())
-        ..setFloat(9, backdrop.height.toDouble())
-        ..setFloat(10, backdropImage != null ? 1.0 : 0.0)
-        ..setFloat(11, coverHidden ? 1.0 : 0.0)
-        ..setFloat(12, neonPhase)
-        ..setFloat(13, neonDrive);
-      // uZoneShape[6] puis uZoneColor[6] : 48 floats consécutifs (14..61).
-      for (int i = 0; i < zoneUniforms.length; i++) {
-        activeShader.setFloat(14 + i, zoneUniforms[i]);
-      }
-      // Bilinéaire pour l'image (agrandie quand la borne de 2048 px est plus
-      // petite que l'écran) et surtout pour la miniature, dont les texels
-      // deviendraient sinon des pavés de ~20 px. Le sampler factice garde le
-      // filtrage par défaut : il n'est jamais lu.
-      activeShader
-        ..setImageSampler(0, sampler, filterQuality: backdropImage != null ? FilterQuality.low : FilterQuality.none)
-        ..setImageSampler(1, blurSampler, filterQuality: blurImage != null ? FilterQuality.low : FilterQuality.none);
+        ..setFloat(8, coverHidden ? 1.0 : 0.0);
       canvas.drawRect(Offset.zero & size, Paint()..shader = activeShader);
     }
   }
@@ -760,16 +583,9 @@ class _FluidPainter extends CustomPainter {
         oldDelegate.shaderTime != shaderTime ||
         oldDelegate.shaderStyle != shaderStyle ||
         oldDelegate.shaderAccentColor != shaderAccentColor ||
-        oldDelegate.paintGradientBlobs != paintGradientBlobs ||
         oldDelegate.effect != effect ||
         oldDelegate.isSpaceNebula != isSpaceNebula ||
         oldDelegate.hasCoverPalette != hasCoverPalette ||
-        oldDelegate.coverHidden != coverHidden ||
-        oldDelegate.backdropImage != backdropImage ||
-        oldDelegate.blurImage != blurImage ||
-        oldDelegate.zoneUniforms != zoneUniforms ||
-        oldDelegate.neonPhase != neonPhase ||
-        oldDelegate.neonDrive != neonDrive ||
-        oldDelegate.dummySamplerImage != dummySamplerImage;
+        oldDelegate.coverHidden != coverHidden;
   }
 }

@@ -303,6 +303,18 @@ class DriftPlaylistRepository implements PlaylistRepository {
   }
 
   @override
+  Future<void> updateWindowAnimation(String playlistId, WindowAnimation animation) {
+    return (_db.update(_db.playlists)..where((p) => p.id.equals(playlistId)))
+        .write(PlaylistsCompanion(windowAnimation: Value(animation)));
+  }
+
+  @override
+  Future<void> updateWindowRain(String playlistId, bool rain) {
+    return (_db.update(_db.playlists)..where((p) => p.id.equals(playlistId)))
+        .write(PlaylistsCompanion(windowRain: Value(rain)));
+  }
+
+  @override
   Future<void> renamePlaylist(String playlistId, String title) {
     return (_db.update(_db.playlists)..where((p) => p.id.equals(playlistId)))
         .write(PlaylistsCompanion(title: Value(title)));

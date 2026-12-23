@@ -136,4 +136,11 @@ abstract class PlaylistRepository {
   /// retire. N'écrit QUE cette colonne : la Vibe personnalisée garde la sienne
   /// (`customBackgroundImagePath`) et le style de la playlist ne change pas.
   Future<void> updateWindowBackgroundImagePath(String playlistId, String path);
+
+  /// Animation des néons de "Behind the window". N'écrit que cette colonne :
+  /// le réglage survit à un changement de Vibe.
+  Future<void> updateWindowAnimation(String playlistId, WindowAnimation animation);
+
+  /// Pluie sur la vitre de "Behind the window". N'écrit que cette colonne.
+  Future<void> updateWindowRain(String playlistId, bool rain);
 }

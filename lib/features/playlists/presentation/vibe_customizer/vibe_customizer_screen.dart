@@ -74,7 +74,7 @@ class VibeCustomizerScreen extends ConsumerWidget {
                           ),
                         ),
                         title: Text(preset.label),
-                        trailing: isSelected ? Icon(Icons.check, color: preset.accentColor) : null,
+                        trailing: isSelected ? Icon(Icons.check, color: selectionBorderColor) : null,
                         onTap: () {
                           VibeHapticService.triggerForPreset(preset, VibeInteraction.vibeSelect);
                           ref.read(playlistRepositoryProvider).updateVibeStyle(playlistId, preset);
@@ -87,14 +87,20 @@ class VibeCustomizerScreen extends ConsumerWidget {
                           onChanged: (value) =>
                               ref.read(playlistRepositoryProvider).updateShowCoverImage(playlistId, value),
                         ),
-                      // Image de la Vibe "Behind the window" : propre à ce
+                      // Réglages de la Vibe "Behind the window" : propres à ce
                       // preset et à la playlist où il est actif.
-                      if (preset == VibePreset.neon && isSelected)
+                      if (preset == VibePreset.neon && isSelected) ...[
                         _WindowImageControls(
                           playlistId: playlistId,
                           imagePath: data.windowBackgroundImagePath,
                           pickImage: pickWindowImage ?? _pickWindowImageFromGallery,
                         ),
+                        _WindowEffectControls(
+                          playlistId: playlistId,
+                          animation: data.windowAnimation,
+                          rain: data.windowRain,
+                        ),
+                      ],
                     ],
                   ),
                 );
@@ -174,6 +180,57 @@ class _WindowImageControls extends ConsumerWidget {
           if (imagePath.isNotEmpty) TextButton(onPressed: () => _remove(ref), child: const Text('Retirer')),
         ],
       ),
+    );
+  }
+}
+
+/// Choix de l'animation des néons et de la pluie de la carte "Behind the
+/// window" active. Enregistrés aussitôt, avec ou sans image.
+class _WindowEffectControls extends ConsumerWidget {
+  const _WindowEffectControls({required this.playlistId, required this.animation, required this.rain});
+
+  final String playlistId;
+  final WindowAnimation animation;
+  final bool rain;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('Animation des néons', style: Theme.of(context).textTheme.bodySmall),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  for (final WindowAnimation choice in WindowAnimation.values)
+                    ChoiceChip(
+                      label: Text(choice.label),
+                      selected: choice == animation,
+                      onSelected: (selected) {
+                        // Retoucher le choix en cours ne le désélectionne pas.
+                        if (!selected) return;
+                        VibeHapticService.triggerForPreset(VibePreset.neon, VibeInteraction.vibeSelect);
+                        ref.read(playlistRepositoryProvider).updateWindowAnimation(playlistId, choice);
+                      },
+                    ),
+                ],
+              ),
+            ],
+          ),
+        ),
+        SwitchListTile(
+          title: const Text('Pluie sur la vitre'),
+          value: rain,
+          onChanged: (value) => ref.read(playlistRepositoryProvider).updateWindowRain(playlistId, value),
+        ),
+      ],
     );
   }
 }
@@ -379,8 +436,7 @@ class _CustomVibeEditorState extends ConsumerState<_CustomVibeEditor> {
           children: [
             Row(
               children: [
-                Text('Personnaliser', style: Theme.of(context).textTheme.titleMedium),
-                const Spacer(),
+                Expanded(child: Text('Personnaliser', style: Theme.of(context).textTheme.titleMedium)),
                 if (isCustomActive) const Icon(Icons.check_circle, size: 20),
               ],
             ),
@@ -546,10 +602,13 @@ class _CustomVibeEditorState extends ConsumerState<_CustomVibeEditor> {
             const SizedBox(height: 16),
             Row(
               children: [
-                OutlinedButton.icon(
-                  onPressed: _pickImage,
-                  icon: const Icon(Icons.image_outlined),
-                  label: const Text('Image de fond'),
+                // Flexible : le libellé passe à la ligne en grande taille de texte.
+                Flexible(
+                  child: OutlinedButton.icon(
+                    onPressed: _pickImage,
+                    icon: const Icon(Icons.image_outlined),
+                    label: const Text('Image de fond'),
+                  ),
                 ),
                 if (hasExistingImage || _pendingImagePath != null) ...[
                   const SizedBox(width: 8),
@@ -567,10 +626,13 @@ class _CustomVibeEditorState extends ConsumerState<_CustomVibeEditor> {
             const SizedBox(height: 12),
             Row(
               children: [
-                OutlinedButton.icon(
-                  onPressed: _pickVideo,
-                  icon: const Icon(Icons.videocam_outlined),
-                  label: const Text('Ajouter une vidéo'),
+                // Flexible : le libellé passe à la ligne en grande taille de texte.
+                Flexible(
+                  child: OutlinedButton.icon(
+                    onPressed: _pickVideo,
+                    icon: const Icon(Icons.videocam_outlined),
+                    label: const Text('Ajouter une vidéo'),
+                  ),
                 ),
                 if (hasExistingVideo || _pendingVideoPath != null) ...[
                   const SizedBox(width: 8),

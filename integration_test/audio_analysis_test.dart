@@ -3,7 +3,6 @@ import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:drift/native.dart';
-import 'package:flutter/foundation.dart' show compute;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -13,16 +12,12 @@ import 'package:playlist_app/core/audio_analysis/bass_analysis.dart';
 import 'package:playlist_app/core/audio_analysis/track_audio_analysis_provider.dart';
 import 'package:playlist_app/core/storage/database/app_database.dart';
 import 'package:playlist_app/core/storage/database/database_provider.dart';
-import 'package:playlist_app/core/theme/vibe_engine/window_color_zones.dart';
-import 'package:playlist_app/features/player/widgets/window_backdrop.dart' show kWindowMaxZones, kWindowZoneSampleSize;
+import 'package:playlist_app/features/player/widgets/window_backdrop.dart';
 
 /// Recette Axe 2 sur émulateur : vrai ffmpeg_kit_flutter_new_min, vrais
 /// fichiers audio poussés par adb dans `files/qa_audio/`, mode avion activé
 /// par l'hôte pendant toute l'exécution (l'hôte relève aussi les sockets de
 /// l'UID de l'app).
-List<WindowColorZone> _zones(Uint8List rgba) =>
-    analyzeWindowColorZones(rgba, kWindowZoneSampleSize, kWindowZoneSampleSize, maxZones: kWindowMaxZones);
-
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
 
@@ -103,32 +98,28 @@ void main() {
     });
   });
 
-  testWidgets('A-05 analyse colorimétrique de l\'image, hors ligne', (tester) async {
-    // Image 256×256 à 3 bandes (rouge, vert, bleu), réduite en 64×64 comme
-    // dans WindowBackdrop, puis analysée dans un isolate.
-    final List<WindowColorZone> zones = (await tester.runAsync(() async {
+  testWidgets('A-05 néons de l\'image trouvés sur l\'appareil, hors ligne', (tester) async {
+    // Nuit sombre, une enseigne rose et une bleue : vrai décodage, vrai isolate.
+    final WindowBackdrop backdrop = (await tester.runAsync<WindowBackdrop?>(() async {
       final ui.PictureRecorder recorder = ui.PictureRecorder();
-      final Canvas canvas = Canvas(recorder);
-      const List<Color> bands = [Color(0xFFE53935), Color(0xFF43A047), Color(0xFF1E88E5)];
-      for (int i = 0; i < 3; i++) {
-        canvas.drawRect(Rect.fromLTWH(0, i * 256 / 3, 256, 256 / 3), Paint()..color = bands[i]);
+      Canvas(recorder)
+        ..drawRect(const Rect.fromLTWH(0, 0, 256, 256), Paint()..color = const Color(0xFF0A0A14))
+        ..drawRect(const Rect.fromLTWH(30, 60, 24, 120), Paint()..color = const Color(0xFFFF20C0))
+        ..drawRect(const Rect.fromLTWH(180, 60, 24, 120), Paint()..color = const Color(0xFF20A0FF));
+      final ui.Image image = await recorder.endRecording().toImage(256, 256);
+      final ByteData png = (await image.toByteData(format: ui.ImageByteFormat.png))!;
+      image.dispose();
+      final File file = File('${(await getTemporaryDirectory()).path}/a05.png');
+      await file.writeAsBytes(png.buffer.asUint8List());
+      try {
+        return await loadWindowBackdrop(file.path, const Size(1080, 2400));
+      } finally {
+        await file.delete();
       }
-      final ui.Image big = await recorder.endRecording().toImage(256, 256);
-      final ui.Picture scaled = (() {
-        final ui.PictureRecorder r = ui.PictureRecorder();
-        Canvas(r).drawImageRect(big, const Rect.fromLTWH(0, 0, 256, 256),
-            Rect.fromLTWH(0, 0, kWindowZoneSampleSize.toDouble(), kWindowZoneSampleSize.toDouble()), Paint());
-        return r.endRecording();
-      })();
-      final ui.Image sample = await scaled.toImage(kWindowZoneSampleSize, kWindowZoneSampleSize);
-      final ByteData data = (await sample.toByteData(format: ui.ImageByteFormat.rawRgba))!;
-      final Uint8List rgba = data.buffer.asUint8List();
-      return compute(_zones, rgba);
     }))!;
     // ignore: avoid_print
-    print('QA-ZONES count=${zones.length} max=$kWindowMaxZones '
-        '${zones.map((z) => z.toString()).join(' | ')}');
-    expect(zones, isNotEmpty);
-    expect(zones.length, lessThanOrEqualTo(kWindowMaxZones));
+    print('QA-NEONS ${backdrop.analysis.zones.map((z) => '${z.isBlue ? 'bleu' : 'rose'} ${z.x.toStringAsFixed(2)}').join(' | ')}');
+    expect(backdrop.analysis.zones.map((z) => z.isBlue).toSet(), {true, false});
+    backdrop.dispose();
   });
 }

@@ -63,7 +63,9 @@ class _AnimatedVibeThemeState extends AnimatedWidgetBaseState<AnimatedVibeTheme>
       a.showCoverImage != b.showCoverImage ||
       a.backgroundImagePath != b.backgroundImagePath ||
       a.customBackgroundVideoPath != b.customBackgroundVideoPath ||
-      a.windowImagePath != b.windowImagePath;
+      a.windowImagePath != b.windowImagePath ||
+      a.windowAnimation != b.windowAnimation ||
+      a.windowRain != b.windowRain;
 
   @override
   Widget build(BuildContext context) {
@@ -107,6 +109,8 @@ class _VibeVisualTween extends Tween<VibeVisual> {
       // Même piège : oublié, l'image "Behind the window" disparaîtrait à
       // chaque frame interpolée (retombée sur null) puis réapparaîtrait.
       windowImagePath: t < 0.5 ? a.windowImagePath : b.windowImagePath,
+      windowAnimation: t < 0.5 ? a.windowAnimation : b.windowAnimation,
+      windowRain: t < 0.5 ? a.windowRain : b.windowRain,
     );
   }
 }

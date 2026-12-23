@@ -1,5 +1,3 @@
-import 'dart:io';
-import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:material_ui/material_ui.dart';
@@ -53,112 +51,39 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
-  group('Behind the window (neon)', () {
-    // Vérifie aussi que le shader (zones en tableaux d'uniforms, second
-    // sampler) passe le compilateur de shaders de Flutter.
-    testWidgets('the particles shader asset is bundled and loads', (tester) async {
-      final ui.FragmentProgram? program =
-          await tester.runAsync(() => ui.FragmentProgram.fromAsset('assets/shaders/vibe_particles.frag'));
-      expect(program, isNotNull);
-      expect(program!.fragmentShader(), isNotNull);
-    });
+  testWidgets('the particles shader asset is bundled and loads', (tester) async {
+    final ui.FragmentProgram? program =
+        await tester.runAsync(() => ui.FragmentProgram.fromAsset('assets/shaders/vibe_particles.frag'));
+    expect(program, isNotNull);
+    expect(program!.fragmentShader(), isNotNull);
+  });
 
-    Widget neon(TempoSyncController tempo, String? windowImagePath) => MaterialApp(
+  testWidgets('changing vibe keeps the state of the content above the background', (tester) async {
+    final TempoSyncController tempo = TempoSyncController(vsync: const TestVSync());
+    addTearDown(tempo.dispose);
+    Widget background(VibePreset preset) => MaterialApp(
           home: FluidBackground(
             tempoController: tempo,
-            vibe: VibeVisual(
-              gradientColors: VibePreset.neon.gradientColors,
-              accentColor: VibePreset.neon.accentColor,
-              preset: VibePreset.neon,
-              windowImagePath: windowImagePath,
-            ),
+            vibe: VibeVisual(gradientColors: preset.gradientColors, accentColor: preset.accentColor, preset: preset),
             coverArtPath: null,
-            child: const SizedBox.expand(),
+            child: PageView(children: const [Text('lecteur'), Text('liste')]),
           ),
         );
 
-    // Laisse aboutir les chargements réels (shader, fichier, décodages,
-    // isolate) en alternant temps réel et frames de test.
-    Future<void> settleRealAsync(WidgetTester tester) async {
-      for (int i = 0; i < 10; i++) {
-        await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
-        await tester.pump(const Duration(milliseconds: 16));
-      }
+    await tester.pumpWidget(background(VibePreset.newOled));
+    await tester.drag(find.byType(PageView), const Offset(-600, 0));
+    // Le fond s'anime sans fin : pumpAndSettle n'aboutirait jamais.
+    for (int i = 0; i < 40; i++) {
+      await tester.pump(const Duration(milliseconds: 16));
     }
+    expect(find.text('liste'), findsOneWidget);
 
-    Finder nightFlat() => find.byWidgetPredicate((w) => w is ColoredBox && w.color == const Color(0xFF050D1A));
-
-    testWidgets('without an image: night flat, no exception', (tester) async {
-      final TempoSyncController tempo = TempoSyncController(vsync: const TestVSync());
-      addTearDown(tempo.dispose);
-
-      await tester.pumpWidget(neon(tempo, null));
-      await settleRealAsync(tester);
-
+    for (final VibePreset preset in [VibePreset.neon, VibePreset.oled, VibePreset.retro]) {
+      await tester.pumpWidget(background(preset));
+      await tester.pump(const Duration(milliseconds: 16));
+      expect(find.text('liste'), findsOneWidget, reason: preset.name);
       expect(tester.takeException(), isNull);
-      expect(nightFlat(), findsOneWidget);
-      expect(find.byType(RawImage), findsNothing);
-      await tester.pumpWidget(const SizedBox());
-    });
-
-    testWidgets('with a missing file: night flat, no exception', (tester) async {
-      final TempoSyncController tempo = TempoSyncController(vsync: const TestVSync());
-      addTearDown(tempo.dispose);
-
-      final String missing = '${Directory.systemTemp.path}/vibe_window_missing_${DateTime.now().microsecondsSinceEpoch}.png';
-      await tester.pumpWidget(neon(tempo, missing));
-      await settleRealAsync(tester);
-
-      expect(tester.takeException(), isNull);
-      expect(nightFlat(), findsOneWidget);
-      expect(find.byType(RawImage), findsNothing);
-      await tester.pumpWidget(const SizedBox());
-    });
-
-    testWidgets('with an unreadable file: night flat, no exception', (tester) async {
-      final TempoSyncController tempo = TempoSyncController(vsync: const TestVSync());
-      addTearDown(tempo.dispose);
-
-      final File garbage = File('${Directory.systemTemp.path}/vibe_window_garbage_${DateTime.now().microsecondsSinceEpoch}.png');
-      await tester.runAsync(() => garbage.writeAsBytes(List<int>.generate(256, (i) => i)));
-      addTearDown(() => tester.runAsync(() => garbage.delete()));
-
-      await tester.pumpWidget(neon(tempo, garbage.path));
-      await settleRealAsync(tester);
-
-      expect(tester.takeException(), isNull);
-      expect(nightFlat(), findsOneWidget);
-      expect(find.byType(RawImage), findsNothing);
-      await tester.pumpWidget(const SizedBox());
-    });
-
-    testWidgets('with a valid image: shown as layer 1, painted without error', (tester) async {
-      final TempoSyncController tempo = TempoSyncController(vsync: const TestVSync());
-      addTearDown(tempo.dispose);
-
-      // Petite photo de nuit : fond sombre et une "enseigne" magenta.
-      final File photo = File('${Directory.systemTemp.path}/vibe_window_photo_${DateTime.now().microsecondsSinceEpoch}.png');
-      await tester.runAsync(() async {
-        final ui.PictureRecorder recorder = ui.PictureRecorder();
-        Canvas(recorder)
-          ..drawRect(const Rect.fromLTWH(0, 0, 120, 80), Paint()..color = const Color(0xFF0A0A14))
-          ..drawCircle(const Offset(40, 30), 12, Paint()..color = const Color(0xFFFF20C0));
-        final ui.Image image = await recorder.endRecording().toImage(120, 80);
-        final ByteData? png = await image.toByteData(format: ui.ImageByteFormat.png);
-        image.dispose();
-        await photo.writeAsBytes(png!.buffer.asUint8List());
-      });
-      addTearDown(() => tester.runAsync(() => photo.delete()));
-
-      await tester.pumpWidget(neon(tempo, photo.path));
-      await settleRealAsync(tester);
-
-      expect(tester.takeException(), isNull);
-      final RawImage layer = tester.widget<RawImage>(find.byType(RawImage));
-      // Plus petite que l'écran de test : décodée à sa taille, jamais agrandie.
-      expect((layer.image!.width, layer.image!.height), (120, 80));
-      expect(layer.fit, BoxFit.cover);
-      await tester.pumpWidget(const SizedBox());
-    });
+    }
+    await tester.pumpWidget(const SizedBox());
   });
 }
