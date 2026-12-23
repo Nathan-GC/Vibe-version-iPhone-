@@ -3,11 +3,16 @@ import 'package:drift/native.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:playlist_app/core/shared/widgets/fast_scrollbar.dart';
 import 'package:playlist_app/core/storage/database/app_database.dart';
 import 'package:playlist_app/core/storage/database/database_provider.dart';
 import 'package:playlist_app/core/storage/database/track_repository.dart';
 import 'package:playlist_app/core/storage/scanner/scanned_track.dart';
+import 'package:playlist_app/features/discovery/data/artist_providers.dart';
+import 'package:playlist_app/features/discovery/domain/playlist_artist_candidate.dart';
 import 'package:playlist_app/features/playlists/presentation/editor/add_by_artist_sheet.dart';
+
+import '../../../core/shared/widgets/scrollbar_drag.dart';
 
 void main() {
   late AppDatabase db;
@@ -149,6 +154,48 @@ void main() {
     expect(find.text('Complet'), findsOneWidget);
     expect(find.text('Déjà dans la playlist'), findsOneWidget);
 
+    await teardownTree(tester);
+  });
+
+  Future<void> openLongSheet(WidgetTester tester) async {
+    await tester.pumpWidget(ProviderScope(
+      overrides: [
+        appDatabaseProvider.overrideWithValue(db),
+        artistsForPlaylistProvider.overrideWith((ref, id) async => [
+              for (int i = 0; i < 60; i++)
+                PlaylistArtistCandidate(artistName: 'Artiste $i', totalTracks: 3, missingTracks: 3),
+            ]),
+      ],
+      child: MaterialApp(
+        home: Scaffold(
+          body: Builder(
+            builder: (context) =>
+                TextButton(onPressed: () => AddByArtistSheet.show(context, 'p'), child: const Text('open')),
+          ),
+        ),
+      ),
+    ));
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+  }
+
+  testWidgets('dragging the scrollbar thumb reaches the last artist', (tester) async {
+    await openLongSheet(tester);
+    expect(find.text('Artiste 59'), findsNothing);
+    await dragThumbToBottom(tester);
+    expect(find.text('Artiste 59'), findsOneWidget);
+    // La place de l'indicateur d'ajout reste hors de la poignée.
+    final ListTile tile = tester.widget(find.widgetWithText(ListTile, 'Artiste 59'));
+    expect(tile.contentPadding!.resolve(TextDirection.ltr).right, FastScrollbar.gutter);
+    await teardownTree(tester);
+  });
+
+  testWidgets('a new search starts again from the top of the list', (tester) async {
+    await openLongSheet(tester);
+    await dragThumbToBottom(tester);
+    await tester.enterText(find.byType(TextField), 'artiste');
+    await tester.pumpAndSettle();
+    expect(find.text('Artiste 0'), findsOneWidget);
     await teardownTree(tester);
   });
 }

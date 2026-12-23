@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:playlist_app/core/audio_engine/player_controller.dart';
 import 'package:playlist_app/core/shared/widgets/list_search_field.dart';
+import 'package:playlist_app/core/shared/widgets/mini_player.dart';
 import 'package:playlist_app/core/shared/widgets/track_actions_sheet.dart';
 import 'package:playlist_app/core/shared/widgets/track_row.dart';
 import 'package:playlist_app/core/storage/database/app_database.dart';
@@ -12,6 +13,7 @@ import 'package:playlist_app/features/playlists/data/playlist_track_repository.d
 import 'package:playlist_app/features/playlists/presentation/editor/playlist_editor_screen.dart';
 import 'package:playlist_app/features/player/widgets/waveform_indicator.dart';
 
+import '../../../core/shared/widgets/track_fixture.dart';
 import 'editor_harness.dart';
 
 const String _masquer = 'Masquer dans cette playlist';
@@ -142,7 +144,9 @@ void main() {
   testWidgets('hiding leaves the queue alone for the playing title and for another playlist', (tester) async {
     await tester.runAsync(() => h.ordinary(3));
     await h.pump(tester);
-    final Track playing = (await tester.runAsync(() => h.db.select(h.db.tracks).get()))!.first;
+    // Autre titre affiché, même identifiant : le mini-lecteur le montre aussi, `h.row` doit rester unique.
+    final Track playing =
+        (await tester.runAsync(() => h.db.select(h.db.tracks).get()))!.first.copyWith(title: 'En cours');
     h.player.show(PlayerSnapshot(status: PlaybackStatus.playing, currentPlaylistId: 'p', currentTrack: playing));
 
     await h.longPress(tester, h.row('Track 1'));
@@ -231,6 +235,39 @@ void main() {
 
     expect(find.byType(PlaylistEditorScreen), findsNothing);
     expect(await h.order(tester), ['t1', 't2', 't3']);
+    await h.teardown(tester);
+  });
+
+  testWidgets('quick rename asks about a dragged order first, then goes on', (tester) async {
+    await tester.runAsync(() async {
+      await h.playlist(kAllImportedPlaylistId, 'Tous les titres importés');
+      for (int n = 1; n <= 3; n++) {
+        await h.track('t$n', 'Track $n');
+      }
+      await h.fill(kAllImportedPlaylistId, ['t1', 't2', 't3']);
+    });
+    await h.pump(tester, playlistId: kAllImportedPlaylistId);
+
+    // Rien de déplacé : la fenêtre du renommage tout de suite.
+    await h.tap(tester, find.text('Renommage rapide'));
+    expect(find.text('Attention, vous n\'avez pas enregistré'), findsNothing);
+    expect(find.byType(AlertDialog), findsOneWidget);
+    await tester.tapAt(const Offset(5, 5));
+    await h.settle(tester);
+
+    await h.drag(tester, 'Track 3', -2);
+    await h.tap(tester, find.text('Renommage rapide'));
+    expect(find.text('Attention, vous n\'avez pas enregistré'), findsOneWidget);
+    await h.tap(tester, inDialog('Enregistrer'));
+
+    expect(await h.order(tester, kAllImportedPlaylistId), ['t3', 't1', 't2']);
+    expect(find.byType(PlaylistEditorScreen), findsOneWidget);
+    expect(inDialog('Renommage rapide'), findsOneWidget);
+    await tester.tapAt(const Offset(5, 5));
+    await h.settle(tester);
+    // La page reste utilisable : l'enregistrement est bien terminé.
+    await h.drag(tester, 'Track 2', -2);
+    expect(canSave(tester), isTrue);
     await h.teardown(tester);
   });
 
@@ -348,7 +385,9 @@ void main() {
   testWidgets('the playing title is highlighted only for the playlist being played', (tester) async {
     await tester.runAsync(() => h.ordinary(2));
     await h.pump(tester);
-    final Track first = (await tester.runAsync(() => h.db.select(h.db.tracks).get()))!.first;
+    // Autre titre affiché, même identifiant : le mini-lecteur le montre aussi, `h.row` doit rester unique.
+    final Track first =
+        (await tester.runAsync(() => h.db.select(h.db.tracks).get()))!.first.copyWith(title: 'En cours');
     TrackRow rowOf(String title) => tester.widget<TrackRow>(h.row(title));
 
     h.player.show(PlayerSnapshot(status: PlaybackStatus.playing, currentPlaylistId: 'p', currentTrack: first));
@@ -361,6 +400,22 @@ void main() {
     await h.settle(tester);
     expect(rowOf('Track 1').isCurrent, isFalse);
     expect(find.byType(WaveformIndicator), findsNothing);
+    await h.teardown(tester);
+  });
+
+  testWidgets('the mini player stays under the « Déplacer… » bar', (tester) async {
+    await tester.runAsync(() => h.ordinary(3));
+    await h.pump(tester, size: const Size(412, 900));
+    h.player.show(PlayerSnapshot(status: PlaybackStatus.paused, currentTrack: fakeTrack(title: 'En cours')));
+    await h.settle(tester);
+    await h.tap(tester, find.text('Réorganiser'));
+
+    final Finder mini = find.byType(MiniPlayer);
+    expect(find.descendant(of: mini, matching: find.text('En cours')), findsOneWidget);
+    expect(
+      tester.getRect(find.widgetWithText(FilledButton, 'Déplacer…')).bottom,
+      lessThanOrEqualTo(tester.getRect(mini).top),
+    );
     await h.teardown(tester);
   });
 

@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../core/identity/track_search.dart';
+import '../../../core/shared/widgets/fast_scrollbar.dart';
 import '../../../core/shared/widgets/list_search_field.dart';
 import '../../../core/shared/widgets/name_dialog.dart';
 import '../../../core/shared/widgets/playlist_card.dart';
@@ -40,10 +41,12 @@ class _PlaylistPickerSheet extends ConsumerStatefulWidget {
 
 class _PlaylistPickerSheetState extends ConsumerState<_PlaylistPickerSheet> {
   final TextEditingController _search = TextEditingController();
+  final ScrollController _scrollController = ScrollController();
 
   @override
   void dispose() {
     _search.dispose();
+    _scrollController.dispose();
     super.dispose();
   }
 
@@ -74,6 +77,7 @@ class _PlaylistPickerSheetState extends ConsumerState<_PlaylistPickerSheet> {
             .toList();
 
     final Widget list = ListView.builder(
+      controller: _scrollController,
       shrinkWrap: !searchable,
       padding: const EdgeInsets.only(bottom: AppSpacing.m),
       itemCount: 1 + shown.length + (shown.isEmpty && all.isNotEmpty ? 1 : 0),
@@ -136,11 +140,12 @@ class _PlaylistPickerSheetState extends ConsumerState<_PlaylistPickerSheet> {
                 padding: const EdgeInsets.fromLTRB(AppSpacing.m, AppSpacing.xs, AppSpacing.m, AppSpacing.s),
                 child: ListSearchField(
                   controller: _search,
+                  results: _scrollController,
                   hintText: 'Rechercher une playlist',
                   onChanged: (_) => setState(() {}),
                 ),
               ),
-            Flexible(child: list),
+            Flexible(child: FastScrollbar(controller: _scrollController, child: list)),
           ],
         ),
       ),
@@ -169,6 +174,7 @@ class _PlaylistRow extends ConsumerWidget {
     return CheckboxListTile(
       value: checked,
       onChanged: onChanged == null ? null : (value) => onChanged(value ?? false),
+      contentPadding: const EdgeInsets.only(left: AppSpacing.m, right: FastScrollbar.gutter),
       secondary: ExcludeSemantics(
         child: SizedBox.square(
           dimension: 48,

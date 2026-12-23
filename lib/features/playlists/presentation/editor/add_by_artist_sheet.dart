@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../core/platform/app_platform.dart';
+import '../../../../core/shared/widgets/fast_scrollbar.dart';
 import '../../../../core/storage/database/app_database.dart';
 import '../../../discovery/data/artist_providers.dart';
 import '../../../discovery/domain/artist_filter.dart';
@@ -95,6 +96,7 @@ class _AddByArtistSheetState extends ConsumerState<AddByArtistSheet> {
         final bool allAdded = candidate.missingTracks == 0;
         final bool isAdding = _addingArtist == artistName;
         return ListTile(
+          contentPadding: const EdgeInsets.only(left: 16, right: FastScrollbar.gutter),
           leading: const CircleAvatar(child: Icon(Icons.person_outline)),
           title: Text(artistName),
           subtitle: Text(

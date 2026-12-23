@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:playlist_app/core/audio_engine/player_controller.dart';
+import 'package:playlist_app/core/shared/widgets/track_row.dart';
 import 'package:playlist_app/core/storage/database/app_database.dart';
 import 'package:playlist_app/core/storage/database/blacklist_repository.dart';
 import 'package:playlist_app/core/storage/database/database_provider.dart';
@@ -60,6 +61,91 @@ void main() {
     await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 80)));
     await tester.pumpAndSettle();
   }
+
+  Future<void> pumpTab(WidgetTester tester, {required int extra, PlayerController? player}) async {
+    await tester.runAsync(() async {
+      for (int i = 0; i < extra; i++) {
+        await TrackRepository(db).upsertTrack(_scanned('x$i', '/music/x$i.mp3'));
+      }
+    });
+    await tester.pumpWidget(ProviderScope(
+      overrides: [
+        appDatabaseProvider.overrideWithValue(db),
+        playerControllerProvider.overrideWith(() => player ?? _RecordingPlayerController()),
+      ],
+      child: const MaterialApp(home: Scaffold(body: ImportedTracksTab())),
+    ));
+    await settle(tester);
+  }
+
+  Future<void> search(WidgetTester tester, String text) async {
+    await tester.enterText(find.byType(TextField), text);
+    await tester.pumpAndSettle();
+  }
+
+  testWidgets('the search field only appears from 12 tracks', (tester) async {
+    await pumpTab(tester, extra: 9);
+    expect(find.byType(TextField), findsNothing);
+
+    await tester.runAsync(() => TrackRepository(db).upsertTrack(_scanned('y', '/music/y.mp3')));
+    await settle(tester);
+    expect(find.byType(TextField), findsOneWidget);
+
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump(Duration.zero);
+  });
+
+  testWidgets('the selection survives a search, and "Masquer" covers every checked track', (tester) async {
+    final _RecordingPlayerController player = _RecordingPlayerController();
+    await pumpTab(tester, extra: 12, player: player);
+
+    await search(tester, 'x2');
+    await tester.tap(find.byType(TrackRow));
+    await tester.pump();
+    await search(tester, 'song b');
+    await tester.tap(find.byType(Checkbox));
+    await tester.pump();
+    expect(find.text('2 titres sélectionnés'), findsOneWidget);
+    await search(tester, 'zzz');
+    expect(find.text('Aucun titre ne correspond à cette recherche.'), findsOneWidget);
+    expect(find.text('2 titres sélectionnés'), findsOneWidget);
+
+    await tester.tap(find.text('Masquer'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.descendant(of: find.byType(AlertDialog), matching: find.text('Masquer')));
+    await settle(tester);
+
+    expect(player.removed, [
+      {'x2', 'b'}
+    ]);
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump(Duration.zero);
+  });
+
+  testWidgets('360 x 640, text at 200 % with keyboard and a selection: no overflow', (tester) async {
+    tester.view.physicalSize = const Size(360, 640);
+    tester.view.devicePixelRatio = 1;
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.view.reset);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    await pumpTab(tester, extra: 12);
+
+    await tester.tap(find.byType(Checkbox).first);
+    await tester.pump();
+    await tester.showKeyboard(find.byType(TextField));
+    // Hauteur laissée à l'onglet sous la barre de titre, les onglets et le clavier.
+    tester.view.viewInsets = const FakeViewPadding(bottom: 410);
+    await tester.pumpAndSettle();
+
+    expect(tester.takeException(), isNull);
+    // La recherche garde le champ et la liste utilisables, sans le sélecteur de vue.
+    await search(tester, 'x2');
+    expect(tester.takeException(), isNull);
+    expect(find.byType(SegmentedButton<ImportedTracksFilter>), findsNothing);
+    expect(find.byType(TextField).hitTestable(), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump(Duration.zero);
+  });
 
   testWidgets('selected tracks are masked, then restored from the blacklist', (tester) async {
     final _RecordingPlayerController player = _RecordingPlayerController();

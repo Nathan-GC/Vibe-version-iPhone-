@@ -9,6 +9,8 @@ import 'package:path/path.dart' as p;
 import '../../../core/audio_engine/preview_player_controller.dart';
 import '../../../core/networking/metadata_api_client/online_track_result.dart';
 import '../../../core/platform/gallery_image_picker.dart';
+import '../../../core/shared/widgets/track_cover.dart';
+import '../../../core/shared/widgets/track_row.dart';
 import '../../../core/storage/cover_art/remote_cover_localizer.dart';
 import '../../../core/storage/database/app_database.dart';
 import '../../../core/storage/database/track_enricher.dart';
@@ -247,7 +249,7 @@ class _MetadataEditorModalState extends ConsumerState<MetadataEditorModal> {
   /// Pochette manuelle (Option 2) — même mécanique que
   /// `TrackActionsSheet._editCoverArt` : import dans le dossier de l'app puis
   /// chemin local stocké tel quel dans `coverArtPath` (double-usage avec les
-  /// URL distantes des suggestions, voir `_CoverThumbnail`).
+  /// URL distantes des suggestions).
   Future<void> _pickCoverManually() async {
     final XFile? picked = await pickGalleryImage();
     if (picked == null || !mounted) return;
@@ -433,27 +435,14 @@ class _MetadataEditorModalState extends ConsumerState<MetadataEditorModal> {
 
                   return ListTile(
                     contentPadding: EdgeInsets.zero,
-                    leading: suggestion.coverArtUrl != null
-                        ? ClipRRect(
-                            borderRadius: BorderRadius.circular(6),
-                            child: Image.network(
-                              suggestion.coverArtUrl!,
-                              width: 40,
-                              height: 40,
-                              fit: BoxFit.cover,
-                              semanticLabel: 'Pochette proposée pour ${suggestion.title}',
-                              // Hors-ligne en cours de route : repli plutôt qu'une erreur.
-                              errorBuilder: (context, error, stackTrace) => const Icon(Icons.broken_image_outlined),
-                            ),
-                          )
-                        : const Icon(Icons.album_outlined),
-                    title: Text('${suggestion.artist} - ${suggestion.title}',
-                        maxLines: 1, overflow: TextOverflow.ellipsis),
+                    // Miniature à la taille affichée : la grande image pesait 15 fois plus.
+                    leading: TrackCover.online(url: suggestion.coverArtUrl, size: 48),
+                    title: Text(suggestion.title, maxLines: 1, overflow: TextOverflow.ellipsis),
                     subtitle: Text(
                       [
-                        if (suggestion.album != null) suggestion.album!,
-                        if (suggestion.releaseYear != null) '${suggestion.releaseYear}'
-                      ].join(', '),
+                        trackSubtitle([suggestion.artist], suggestion.album ?? ''),
+                        if (suggestion.releaseYear != null) '${suggestion.releaseYear}',
+                      ].join(' · '),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                     ),
@@ -487,7 +476,7 @@ class _MetadataEditorModalState extends ConsumerState<MetadataEditorModal> {
 
 /// Aperçu 56x56 de la pochette sélectionnée (suggestion API ou import
 /// manuel) — double-usage URL distante/chemin local, comme partout ailleurs
-/// dans l'app (voir `PlaylistCoverImage`, `_CoverThumbnail` de LibraryScreen).
+/// dans l'app (voir `PlaylistCoverImage`).
 class _CoverPreview extends StatelessWidget {
   const _CoverPreview({required this.path, required this.allowNetwork, required this.onTap});
 

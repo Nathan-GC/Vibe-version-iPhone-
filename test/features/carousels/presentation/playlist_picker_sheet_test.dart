@@ -2,6 +2,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:playlist_app/core/storage/database/app_database.dart';
 
+import '../../../core/shared/widgets/scrollbar_drag.dart';
 import 'carousel_harness.dart';
 
 const String mine = kMyPlaylistsCarouselId;
@@ -119,6 +120,27 @@ void main() {
     await h.pump(tester, size: const Size(360, 740), textScale: 2);
     await openSheet(tester, 'Un carrousel au nom vraiment très long');
     expect(tester.takeException(), isNull);
+    await h.teardown(tester);
+  });
+
+  testWidgets('long list: the thumb reaches the last one, checkbox clear, a search goes back to the top',
+      (tester) async {
+    for (int i = 0; i < 30; i++) {
+      await h.playlist('p$i', 'Liste $i');
+    }
+    await h.carousel('c', 'Route');
+    await h.pump(tester, size: const Size(412, 800));
+    await openSheet(tester, 'Route');
+
+    expect(row('Liste 29'), findsNothing);
+    await dragThumbToBottom(tester);
+    await h.settle(tester);
+    expect(row('Liste 29'), findsOneWidget);
+    expectClearOfThumb(tester, find.byType(Checkbox).last);
+
+    await tester.enterText(find.byType(TextField), 'liste');
+    await h.settle(tester);
+    expect(find.text('Nouvelle playlist'), findsOneWidget);
     await h.teardown(tester);
   });
 }

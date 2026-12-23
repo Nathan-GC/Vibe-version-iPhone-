@@ -1,7 +1,9 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../../core/identity/track_match_key.dart';
+import '../../../core/identity/track_search.dart';
+import '../../../core/shared/widgets/fast_scrollbar.dart';
+import '../../../core/shared/widgets/list_search_field.dart';
 import '../../../core/storage/database/track_repository.dart';
 import '../../discovery/data/artist_providers.dart';
 import '../../discovery/domain/artist_track_count.dart';
@@ -34,20 +36,17 @@ class ArtistFusionScreen extends ConsumerStatefulWidget {
 
 enum ArtistFusionMode { automatic, manual }
 
-/// Repli minuscule + sans accents pour la recherche ("beyonce" trouve
-/// "Beyoncé", "ANGELE" trouve "Angèle").
-String foldForArtistSearch(String input) => foldDiacritics(input.trim());
-
 class _ArtistFusionScreenState extends ConsumerState<ArtistFusionScreen> {
   final Set<String> _selected = {};
   final TextEditingController _searchController = TextEditingController();
+  final ScrollController _scrollController = ScrollController();
   late ArtistFusionMode _mode = widget.initialMode;
-  String _query = '';
   bool _busy = false;
 
   @override
   void dispose() {
     _searchController.dispose();
+    _scrollController.dispose();
     super.dispose();
   }
 
@@ -240,31 +239,16 @@ class _ArtistFusionScreenState extends ConsumerState<ArtistFusionScreen> {
 
   Widget _buildManual(BuildContext context) {
     final AsyncValue<List<ArtistTrackCount>> artists = ref.watch(allArtistsWithTrackCountProvider);
-    final String foldedQuery = foldForArtistSearch(_query);
 
     return Column(
       children: [
         Padding(
           padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
-          child: TextField(
+          child: ListSearchField(
             controller: _searchController,
-            decoration: InputDecoration(
-              prefixIcon: const Icon(Icons.search),
-              hintText: 'Rechercher un artiste',
-              border: const OutlineInputBorder(),
-              isDense: true,
-              suffixIcon: _query.isEmpty
-                  ? null
-                  : IconButton(
-                      icon: const Icon(Icons.clear),
-                      tooltip: 'Effacer',
-                      onPressed: () => setState(() {
-                        _searchController.clear();
-                        _query = '';
-                      }),
-                    ),
-            ),
-            onChanged: (value) => setState(() => _query = value),
+            results: _scrollController,
+            hintText: 'Rechercher un artiste',
+            onChanged: (_) => setState(() {}),
           ),
         ),
         if (_selected.isNotEmpty)
@@ -286,24 +270,29 @@ class _ArtistFusionScreenState extends ConsumerState<ArtistFusionScreen> {
           child: artists.when(
             data: (data) {
               if (data.isEmpty) return const Center(child: Text('Aucun artiste.'));
-              final List<ArtistTrackCount> filtered = foldedQuery.isEmpty
-                  ? data
-                  : data.where((a) => foldForArtistSearch(a.artistName).contains(foldedQuery)).toList();
+              final List<ArtistTrackCount> filtered = data
+                  .where(
+                      (a) => trackMatchesSearch(title: a.artistName, artists: const [], query: _searchController.text))
+                  .toList();
               if (filtered.isEmpty) return const Center(child: Text('Aucun artiste ne correspond.'));
-              return ListView.builder(
-                itemCount: filtered.length,
-                itemBuilder: (context, index) {
-                  final ArtistTrackCount artist = filtered[index];
-                  final bool selected = _selected.contains(artist.artistName);
-                  return ListTile(
-                    selected: selected,
-                    leading: CircleAvatar(child: Icon(selected ? Icons.check : Icons.person_outline)),
-                    title: Text(artist.artistName),
-                    subtitle: Text('${artist.trackCount} morceau${artist.trackCount > 1 ? 'x' : ''}'),
-                    onTap: _busy ? null : () => _toggle(artist.artistName),
-                    onLongPress: _busy ? null : () => _toggle(artist.artistName),
-                  );
-                },
+              return FastScrollbar(
+                controller: _scrollController,
+                child: ListView.builder(
+                  controller: _scrollController,
+                  itemCount: filtered.length,
+                  itemBuilder: (context, index) {
+                    final ArtistTrackCount artist = filtered[index];
+                    final bool selected = _selected.contains(artist.artistName);
+                    return ListTile(
+                      selected: selected,
+                      leading: CircleAvatar(child: Icon(selected ? Icons.check : Icons.person_outline)),
+                      title: Text(artist.artistName),
+                      subtitle: Text('${artist.trackCount} morceau${artist.trackCount > 1 ? 'x' : ''}'),
+                      onTap: _busy ? null : () => _toggle(artist.artistName),
+                      onLongPress: _busy ? null : () => _toggle(artist.artistName),
+                    );
+                  },
+                ),
               );
             },
             loading: () => const Center(child: CircularProgressIndicator()),

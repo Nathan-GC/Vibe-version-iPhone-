@@ -56,7 +56,8 @@ class _PlaylistAppState extends ConsumerState<PlaylistApp> {
           unawaited(ref.read(documentsSyncControllerProvider.notifier).sync(automatic: true));
         }
         await ref.read(localNotificationServiceProvider).initialize(
-              onNotificationTap: () => appRouter.go('/space/cleanup'),
+              // Par-dessus la page en cours : `go` la remplaçait (Retour quittait l'app).
+              onNotificationTap: () => appRouter.push('/space/cleanup'),
             );
         // Pochettes trouvées en ligne et encore stockées sous forme d'URL :
         // téléchargées une fois pour toutes sur l'appareil (jamais avant la

@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/networking/spotify/spotify_credentials.dart';
 import '../../../core/playlist_manifest/playlist_manifest.dart';
+import '../../../core/shared/widgets/mini_player.dart';
 import '../../playlists/presentation/import/playlist_json_import_flow.dart';
 import '../data/import_providers.dart';
 import 'imported_tracks_tab.dart';
@@ -100,6 +101,7 @@ class _ImportScreenState extends ConsumerState<ImportScreen> {
           bottom: const TabBar(tabs: [Tab(text: 'Sources'), Tab(text: 'Titres')]),
         ),
         body: TabBarView(children: [_sources(context), const ImportedTracksTab()]),
+        bottomNavigationBar: const MiniPlayer(),
       ),
     );
   }

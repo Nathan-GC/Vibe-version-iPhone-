@@ -9,6 +9,8 @@ import 'package:playlist_app/core/storage/database/database_provider.dart';
 import 'package:playlist_app/core/storage/database/track_repository.dart';
 import 'package:playlist_app/core/storage/scanner/scanned_track.dart';
 
+import 'scrollbar_drag.dart';
+
 void main() {
   late AppDatabase db;
 
@@ -137,6 +139,27 @@ void main() {
     expect(find.text('Ce titre est déjà présent dans la playlist'), findsOneWidget);
     expect(find.text('Annuler'), findsNothing);
 
+    await dispose(tester);
+  });
+
+  testWidgets('dragging the scrollbar thumb reaches the last playlist', (tester) async {
+    await tester.runAsync(() async {
+      for (int i = 0; i < 40; i++) {
+        await db.into(db.playlists).insert(PlaylistsCompanion.insert(id: 'x$i', title: 'Liste $i'));
+      }
+    });
+    await openSheet(tester);
+    List<String> titles() => tester
+        .widgetList<ListTile>(find.byType(ListTile))
+        .map((tile) => (tile.title! as Text).data!)
+        .toList();
+    expect(titles(), isNot(contains('Liste 39')));
+    await dragThumbToBottom(tester);
+    // La longueur d'une liste paresseuse est estimée : un second coup finit la course.
+    final Rect list = tester.getRect(find.byType(RawScrollbar));
+    await tester.dragFrom(Offset(list.right - 4, list.bottom - 20), Offset(0, list.height));
+    await tester.pumpAndSettle();
+    expect(titles(), contains('Liste 39'));
     await dispose(tester);
   });
 

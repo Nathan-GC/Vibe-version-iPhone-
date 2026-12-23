@@ -5,6 +5,10 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/audio_engine/player_controller.dart';
+import '../../../core/identity/track_search.dart';
+import '../../../core/shared/widgets/fast_scrollbar.dart';
+import '../../../core/shared/widgets/list_search_field.dart';
+import '../../../core/shared/widgets/track_row.dart';
 import '../../../core/storage/database/app_database.dart';
 import '../../../core/storage/database/blacklist_repository.dart';
 import '../../../core/storage/scanner/library_scan_service.dart';
@@ -43,90 +47,155 @@ class _ImportedTracksTabState extends ConsumerState<ImportedTracksTab> {
   final Set<String> _selected = {};
   bool _busy = false;
 
+  final TextEditingController _searchController = TextEditingController();
+  String _query = '';
+  // Un par liste : « Tous » / « Nouveaux » d'une part, la liste noire de l'autre.
+  final ScrollController _tracksScroll = ScrollController();
+  final ScrollController _blacklistScroll = ScrollController();
+
+  @override
+  void dispose() {
+    _searchController.dispose();
+    _tracksScroll.dispose();
+    _blacklistScroll.dispose();
+    super.dispose();
+  }
+
+  void _toggle(String trackId) {
+    setState(() {
+      if (!_selected.remove(trackId)) _selected.add(trackId);
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
     final int blacklisted = ref.watch(blacklistedTracksProvider).value?.length ?? 0;
-    return Column(
-      children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
-          child: SegmentedButton<ImportedTracksFilter>(
-            showSelectedIcon: false,
-            segments: [
-              const ButtonSegment(value: ImportedTracksFilter.all, label: Text('Tous')),
-              const ButtonSegment(value: ImportedTracksFilter.recent, label: Text('Nouveaux')),
-              ButtonSegment(value: ImportedTracksFilter.blacklist, label: Text('Liste noire ($blacklisted)')),
-            ],
-            selected: {_filter},
-            onSelectionChanged: (selection) => setState(() {
-              _filter = selection.first;
-              _selected.clear();
-            }),
-          ),
-        ),
-        Expanded(child: _filter == ImportedTracksFilter.blacklist ? _blacklistView() : _tracksView()),
-      ],
+    final Widget selector = Padding(
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+      child: SegmentedButton<ImportedTracksFilter>(
+        showSelectedIcon: false,
+        segments: [
+          const ButtonSegment(value: ImportedTracksFilter.all, label: Text('Tous')),
+          const ButtonSegment(value: ImportedTracksFilter.recent, label: Text('Nouveaux')),
+          ButtonSegment(value: ImportedTracksFilter.blacklist, label: Text('Liste noire ($blacklisted)')),
+        ],
+        selected: {_filter},
+        onSelectionChanged: (selection) => setState(() {
+          _filter = selection.first;
+          _selected.clear();
+          _searchController.clear();
+          _query = '';
+        }),
+      ),
     );
+    if (_filter != ImportedTracksFilter.blacklist) return _tracksView(selector);
+    return Column(children: [selector, Expanded(child: _blacklistView())]);
   }
 
-  Widget _tracksView() {
+  Widget _tracksView(Widget selector) {
+    Widget message(Widget child) => Column(children: [selector, Expanded(child: Center(child: child))]);
     return ref.watch(libraryTracksProvider).when(
           data: (all) {
             final DateTime since = DateTime.now().subtract(ImportedTracksTab.recentWindow);
             final List<Track> tracks =
                 _filter == ImportedTracksFilter.recent ? all.where((t) => t.createdAt.isAfter(since)).toList() : all;
             if (tracks.isEmpty) {
-              return Center(
-                child: Text(_filter == ImportedTracksFilter.recent
-                    ? 'Aucun titre importé ces 7 derniers jours.'
-                    : 'Aucun titre importé.'),
-              );
+              return message(Text(_filter == ImportedTracksFilter.recent
+                  ? 'Aucun titre importé ces 7 derniers jours.'
+                  : 'Aucun titre importé.'));
             }
+            final bool searchable = tracks.length >= kSearchFieldMinTracks;
+            final String query = searchable ? _query : '';
+            final List<Track> shown = tracks
+                .where((t) => trackMatchesSearch(title: t.title, artists: t.artists, album: t.album, query: query))
+                .toList();
             return Column(
               children: [
                 Expanded(
-                  child: ListView.builder(
-                    itemCount: tracks.length,
-                    itemBuilder: (context, index) {
-                      final Track track = tracks[index];
-                      return CheckboxListTile(
-                        value: _selected.contains(track.id),
-                        onChanged: _busy
-                            ? null
-                            : (checked) => setState(
-                                  () => checked == true ? _selected.add(track.id) : _selected.remove(track.id),
+                  child: FastScrollbar(
+                    controller: _tracksScroll,
+                    child: CustomScrollView(
+                      controller: _tracksScroll,
+                      keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+                      slivers: [
+                        // Sélecteur et champ défilent avec la liste : clavier ouvert
+                        // et grand texte, des blocs fixes feraient déborder l'onglet.
+                        // Le sélecteur se replie pendant une recherche.
+                        SliverToBoxAdapter(child: query.trim().isEmpty ? selector : null),
+                        SliverToBoxAdapter(
+                          child: !searchable
+                              ? null
+                              : Padding(
+                                  // Sélecteur replié : le champ toucherait le trait des onglets.
+                                  padding: EdgeInsets.fromLTRB(16, query.trim().isEmpty ? 0 : 8, 16, 8),
+                                  child: ListSearchField(
+                                    controller: _searchController,
+                                    results: _tracksScroll,
+                                    hintText: 'Titre, artiste ou album',
+                                    onChanged: (value) => setState(() => _query = value),
+                                  ),
                                 ),
-                        title: Text(track.title, maxLines: 1, overflow: TextOverflow.ellipsis),
-                        subtitle: Text(track.artists.join(', '), maxLines: 1, overflow: TextOverflow.ellipsis),
-                      );
-                    },
+                        ),
+                        if (shown.isEmpty)
+                          const SliverToBoxAdapter(
+                            child: Padding(
+                              padding: EdgeInsets.all(32),
+                              child: Text('Aucun titre ne correspond à cette recherche.', textAlign: TextAlign.center),
+                            ),
+                          )
+                        else
+                          SliverFixedExtentList.builder(
+                            itemCount: shown.length,
+                            itemExtent: TrackRow.extentOf(context),
+                            itemBuilder: (context, index) {
+                              final Track track = shown[index];
+                              return TrackRow.track(
+                                track,
+                                key: ValueKey(track.id),
+                                leading: Checkbox(
+                                  value: _selected.contains(track.id),
+                                  semanticLabel: 'Sélectionner ${track.title}',
+                                  onChanged: _busy ? null : (_) => _toggle(track.id),
+                                ),
+                                onTap: _busy ? null : () => _toggle(track.id),
+                              );
+                            },
+                          ),
+                      ],
+                    ),
                   ),
                 ),
                 if (_selected.isNotEmpty)
                   SafeArea(
                     top: false,
                     child: Padding(
-                      padding: const EdgeInsets.all(16),
-                      child: Row(
-                        children: [
-                          Expanded(
-                            child: Text(
+                      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                      child: SizedBox(
+                        width: double.infinity,
+                        child: Wrap(
+                          alignment: WrapAlignment.spaceBetween,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          spacing: 8,
+                          runSpacing: 4,
+                          children: [
+                            Text(
                                 '${_selected.length} titre${_selected.length > 1 ? 's' : ''} sélectionné${_selected.length > 1 ? 's' : ''}'),
-                          ),
-                          FilledButton.icon(
-                            icon: const Icon(Icons.visibility_off_outlined),
-                            label: const Text('Masquer'),
-                            onPressed: _busy ? null : () => _hide(all.where((t) => _selected.contains(t.id)).toList()),
-                          ),
-                        ],
+                            FilledButton.icon(
+                              icon: const Icon(Icons.visibility_off_outlined),
+                              label: const Text('Masquer'),
+                              onPressed:
+                                  _busy ? null : () => _hide(all.where((t) => _selected.contains(t.id)).toList()),
+                            ),
+                          ],
+                        ),
                       ),
                     ),
                   ),
               ],
             );
           },
-          loading: () => const Center(child: CircularProgressIndicator()),
-          error: (error, _) => Center(child: Text('Erreur : $error')),
+          loading: () => message(const CircularProgressIndicator()),
+          error: (error, _) => message(Text('Erreur : $error')),
         );
   }
 
@@ -165,27 +234,32 @@ class _ImportedTracksTabState extends ConsumerState<ImportedTracksTab> {
                 ),
               );
             }
-            return ListView.builder(
-              itemCount: entries.length,
-              itemBuilder: (context, index) {
-                final BlacklistedTrack entry = entries[index];
-                final bool protectedFile = entry.reason == BlacklistReason.deletionFailed;
-                return ListTile(
-                  isThreeLine: true,
-                  leading: Icon(
-                    protectedFile ? Icons.lock_outline : Icons.visibility_off_outlined,
-                    semanticLabel: protectedFile ? 'Fichier protégé par le système' : 'Masqué manuellement',
-                  ),
-                  title: Text(entry.title, maxLines: 1, overflow: TextOverflow.ellipsis),
-                  subtitle: Text('${entry.artists.join(', ')}\n${entry.filePath}',
-                      maxLines: 2, overflow: TextOverflow.ellipsis),
-                  trailing: TextButton.icon(
-                    icon: const Icon(Icons.restore),
-                    label: Text('Restaurer', semanticsLabel: 'Restaurer ${entry.title}'),
-                    onPressed: _busy ? null : () => _restore(entry),
-                  ),
-                );
-              },
+            return FastScrollbar(
+              controller: _blacklistScroll,
+              child: ListView.builder(
+                controller: _blacklistScroll,
+                itemCount: entries.length,
+                itemBuilder: (context, index) {
+                  final BlacklistedTrack entry = entries[index];
+                  final bool protectedFile = entry.reason == BlacklistReason.deletionFailed;
+                  return ListTile(
+                    isThreeLine: true,
+                    contentPadding: const EdgeInsets.only(left: 16, right: FastScrollbar.gutter),
+                    leading: Icon(
+                      protectedFile ? Icons.lock_outline : Icons.visibility_off_outlined,
+                      semanticLabel: protectedFile ? 'Fichier protégé par le système' : 'Masqué manuellement',
+                    ),
+                    title: Text(entry.title, maxLines: 1, overflow: TextOverflow.ellipsis),
+                    subtitle: Text('${entry.artists.join(', ')}\n${entry.filePath}',
+                        maxLines: 2, overflow: TextOverflow.ellipsis),
+                    trailing: TextButton.icon(
+                      icon: const Icon(Icons.restore),
+                      label: Text('Restaurer', semanticsLabel: 'Restaurer ${entry.title}'),
+                      onPressed: _busy ? null : () => _restore(entry),
+                    ),
+                  );
+                },
+              ),
             );
           },
           loading: () => const Center(child: CircularProgressIndicator()),

@@ -5,7 +5,10 @@ import '../../../core/audio_engine/player_controller.dart';
 import '../../../core/purge/orphan_purge_service.dart';
 import '../../../core/purge/orphan_track.dart';
 import '../../../core/purge/purge_providers.dart';
+import '../../../core/shared/widgets/fast_scrollbar.dart';
 import '../../../core/shared/widgets/local_track_file_actions.dart';
+import '../../../core/shared/widgets/track_cover.dart';
+import '../../../core/shared/widgets/track_row.dart';
 import '../../../core/storage/database/app_database.dart';
 import 'orphan_cleanup_providers.dart';
 
@@ -28,14 +31,19 @@ class OrphanCleanupScreen extends ConsumerWidget {
             data: (data) {
               if (data.isEmpty) return const SizedBox.shrink();
               final bool allSelected = selected.length == data.length;
-              return TextButton(
-                onPressed: () {
-                  ref
-                      .read(selectedOrphanIdsProvider.notifier)
-                      .set(allSelected ? {} : data.map((o) => o.track.id).toSet());
-                },
-                child: Text(allSelected ? 'Tout désélectionner' : 'Tout sélectionner'),
-              );
+              final String label = allSelected ? 'Tout désélectionner' : 'Tout sélectionner';
+              void toggleAll() => ref
+                  .read(selectedOrphanIdsProvider.notifier)
+                  .set(allSelected ? {} : data.map((o) => o.track.id).toSet());
+              // Très grand texte : le libellé déborderait de la barre de titre.
+              if (MediaQuery.textScalerOf(context).scale(14) > 20) {
+                return IconButton(
+                  icon: Icon(allSelected ? Icons.deselect : Icons.select_all),
+                  tooltip: label,
+                  onPressed: toggleAll,
+                );
+              }
+              return TextButton(onPressed: toggleAll, child: Text(label));
             },
             orElse: () => const SizedBox.shrink(),
           ),
@@ -46,9 +54,12 @@ class OrphanCleanupScreen extends ConsumerWidget {
           if (data.isEmpty) {
             return const Center(child: Text('Aucun fichier orphelin — tout est utilisé dans une playlist.'));
           }
-          return ListView.builder(
-            itemCount: data.length,
-            itemBuilder: (context, index) => _OrphanTile(orphan: data[index]),
+          return FastScrollbar(
+            child: ListView.builder(
+              itemExtent: TrackRow.extentOf(context),
+              itemCount: data.length,
+              itemBuilder: (context, index) => _OrphanTile(orphan: data[index]),
+            ),
           );
         },
         loading: () => const Center(child: CircularProgressIndicator()),
@@ -130,19 +141,23 @@ class _OrphanTile extends ConsumerWidget {
     final Set<String> selected = ref.watch(selectedOrphanIdsProvider);
     final bool isSelected = selected.contains(track.id);
 
-    return CheckboxListTile(
-      value: isSelected,
-      onChanged: (checked) {
-        final Set<String> updated = {...selected};
-        checked == true ? updated.add(track.id) : updated.remove(track.id);
-        ref.read(selectedOrphanIdsProvider.notifier).set(updated);
-      },
-      title: Text(track.title, maxLines: 1, overflow: TextOverflow.ellipsis),
-      subtitle: Text(
-        '${track.artists.join(', ')} · ${orphan.fileSizeMb.toStringAsFixed(1)} Mo · ${_lastPlayedLabel(track.lastPlayedAt)}',
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
+    void toggle() {
+      final Set<String> updated = {...selected};
+      isSelected ? updated.remove(track.id) : updated.add(track.id);
+      ref.read(selectedOrphanIdsProvider.notifier).set(updated);
+    }
+
+    return TrackRow(
+      title: track.title,
+      subtitle: '${track.artists.join(', ')} · ${orphan.fileSizeMb.toStringAsFixed(1)} Mo · '
+          '${_lastPlayedLabel(track.lastPlayedAt)}',
+      cover: TrackCover(path: track.coverArtPath),
+      leading: Checkbox(
+        value: isSelected,
+        semanticLabel: 'Sélectionner ${track.title}',
+        onChanged: (_) => toggle(),
       ),
+      onTap: toggle,
     );
   }
 

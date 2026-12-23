@@ -5,12 +5,15 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:playlist_app/core/shared/widgets/list_search_field.dart';
 import 'package:playlist_app/core/storage/database/app_database.dart';
 import 'package:playlist_app/core/storage/database/database_provider.dart';
 import 'package:playlist_app/core/storage/scanner/importable_audio_finder.dart';
 import 'package:playlist_app/features/library/presentation/import/importable_audio_screen.dart';
 import 'package:playlist_app/features/library/presentation/library_screen.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+import '../../../core/shared/widgets/scrollbar_drag.dart';
 
 class _FakeFinder implements ImportableAudioFinder {
   _FakeFinder(this.files, {this.gate});
@@ -190,6 +193,22 @@ void main() {
     await tester.tap(find.text('Parcourir les dossiers…'));
     await tester.pumpAndSettle();
     expect(result.value, isA<ImportableAudioBrowse>());
+  });
+
+  testWidgets('dragging the scrollbar thumb reaches the last file', (tester) async {
+    await pumpScreen(tester, _FakeFinder([for (int i = 0; i < 100; i++) _file('Fichier $i', '', _now)]));
+    expect(find.byType(ListSearchField), findsOneWidget);
+    expect(find.text('Fichier 99'), findsNothing);
+    await dragThumbToBottom(tester);
+    expect(find.text('Fichier 99'), findsOneWidget);
+  });
+
+  testWidgets('no file found or no match: no scrollbar', (tester) async {
+    await pumpScreen(tester, _FakeFinder(_files));
+    await tester.enterText(find.byType(TextField), 'introuvable');
+    await tester.pumpAndSettle();
+    expect(find.byType(RawScrollbar), findsNothing);
+    expect(tester.takeException(), isNull);
   });
 
   test('formatImportableDate : aujourd\'hui, hier, sinon date courte', () {

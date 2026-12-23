@@ -9,9 +9,11 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../../core/audio_engine/player_controller.dart';
 import '../../../../core/identity/track_search.dart';
+import '../../../../core/navigation/open_player.dart';
 import '../../../../core/platform/gallery_image_picker.dart';
 import '../../../../core/shared/widgets/list_search_field.dart';
 import '../../../../core/shared/widgets/local_track_picker_sheet.dart';
+import '../../../../core/shared/widgets/mini_player.dart';
 import '../../../../core/shared/widgets/playlist_card.dart' show playlistCountLabel;
 import '../../../../core/shared/widgets/track_actions_sheet.dart';
 import '../../../../core/storage/database/app_database.dart';
@@ -157,43 +159,61 @@ class _PlaylistEditorScreenState extends ConsumerState<PlaylistEditorScreen> {
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
   }
 
-  /// Sortie (flèche ou Retour Android) avec des changements non enregistrés.
-  Future<void> _confirmLeave() async {
+  /// Sortie avec des changements non enregistrés : flèche ou Retour Android,
+  /// qui ferment la page, ou mini-lecteur, qui mène ailleurs ([leave]).
+  Future<void> _confirmLeave({VoidCallback? leave}) async {
+    leave ??= _leave;
     if (_saving) return;
     final LeaveChoice? choice = await askLeaveChoice(context);
     if (choice == null || !mounted) return;
 
     switch (choice) {
       case LeaveChoice.save:
-        await _saveAndLeave(keepPending: false);
+        await _saveAndLeave(leave, keepPending: false);
       case LeaveChoice.savePartially:
-        await _saveAndLeave(keepPending: true);
+        await _saveAndLeave(leave, keepPending: true);
       case LeaveChoice.discard:
         // Rien à départager : « Tous les titres importés » contient toujours
         // toute la bibliothèque, et sans titre ajouté depuis le dernier
         // enregistrement seul l'ordre avait changé.
         if (_id == kAllImportedPlaylistId || !_localOrder!.any((entry) => entry.addedSinceSave)) {
-          _leave();
+          leave();
           return;
         }
         final bool? keepAdded = await askKeepAddedTracks(context);
         if (keepAdded == null || !mounted) return;
         if (!keepAdded) await ref.read(playlistRepositoryProvider).discardAdditionsSinceSave(_id);
-        if (mounted) _leave();
+        if (mounted) leave();
     }
   }
 
   /// Complet (les titres ambre sont considérés bien placés) ou partiel (ils le
   /// restent), puis sortie.
-  Future<void> _saveAndLeave({required bool keepPending}) async {
+  Future<void> _saveAndLeave(VoidCallback leave, {required bool keepPending}) async {
     setState(() => _saving = true);
     await ref.read(playlistRepositoryProvider).commitOrder(_id, _localOrder!, keepPending: keepPending);
-    if (mounted) _leave();
+    if (!mounted) return;
+    setState(() => _saving = false);
+    leave();
   }
 
   /// `pop` direct : `maybePop` repasserait par le [PopScope] qui a justement
   /// intercepté la sortie.
   void _leave() => Navigator.of(context).pop();
+
+  /// Aller au lecteur ferme la page sans passer par le [PopScope] : la question
+  /// de Retour se pose donc ici.
+  void _goToPlayer() {
+    void go() => openPlayer(context, ref);
+    _hasUnsaved ? _confirmLeave(leave: go) : go();
+  }
+
+  /// Le renommage finit dans la Bibliothèque, d'où l'on part au lecteur sans
+  /// repasser par ici : l'ordre choisi y serait perdu sans question.
+  void _quickRename() {
+    void go() => QuickRenameFlow.run(context, ref);
+    _reordered ? _confirmLeave(leave: go) : go();
+  }
 
   // --- Gestes sur un titre ---------------------------------------------------
 
@@ -296,12 +316,6 @@ class _PlaylistEditorScreenState extends ConsumerState<PlaylistEditorScreen> {
     }
   }
 
-  void _search(String value) {
-    setState(() => _query = value);
-    // Les résultats changent, et l'en-tête se replie : on repart du haut.
-    _scrollController.jumpTo(0);
-  }
-
   void _toggleSmartReorder() {
     setState(() {
       _smartReorder = !_smartReorder;
@@ -363,7 +377,7 @@ class _PlaylistEditorScreenState extends ConsumerState<PlaylistEditorScreen> {
           onReorganize: _saving || list.length == hidden ? null : _toggleSmartReorder,
           onRename: system || isArtist ? null : () => renamePlaylist(context, ref, playlist),
           onAddByArtist: isArtist ? null : () => AddByArtistSheet.show(context, _id),
-          onQuickRename: _id == kAllImportedPlaylistId ? () => QuickRenameFlow.run(context, ref) : null,
+          onQuickRename: _id == kAllImportedPlaylistId ? _quickRename : null,
           onResetOrder: isArtist && playlist.manualOrder ? _resetOrder : null,
           onDelete: system || isArtist ? null : () => _delete(playlist),
         ),
@@ -407,7 +421,8 @@ class _PlaylistEditorScreenState extends ConsumerState<PlaylistEditorScreen> {
           : ListSearchField(
               controller: _searchController,
               hintText: 'Rechercher un titre ou un artiste',
-              onChanged: _search,
+              results: _scrollController,
+              onChanged: (value) => setState(() => _query = value),
             ),
       visible: list.where((entry) => !entry.hidden && matches(entry)).toList(),
       hidden: list.where((entry) => entry.hidden && matches(entry)).toList(),
@@ -487,6 +502,7 @@ class _PlaylistEditorScreenState extends ConsumerState<PlaylistEditorScreen> {
             bottom: tabbed ? const TabBar(tabs: [Tab(text: 'Titres'), Tab(text: 'Artiste')]) : null,
           ),
           body: body,
+          bottomNavigationBar: MiniPlayer(onOpen: _goToPlayer),
         ),
       ),
     );

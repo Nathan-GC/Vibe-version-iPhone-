@@ -154,7 +154,7 @@ void main() {
     await tester.pump();
     await tester.pump();
 
-    await tester.tap(find.text('Some Artist - Some Title'));
+    await tester.tap(find.widgetWithText(ListTile, 'Some Title'));
     await tester.pump();
     await tester.tap(find.text('Enregistrer'));
     await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 200)));
@@ -162,5 +162,29 @@ void main() {
 
     expect(localizer.localized, ['t1']);
     expect((await tester.runAsync(() => repository.findById('t1')))!.coverArtPath, 'https://example.com/new.jpg');
+  });
+
+  testWidgets('a suggestion shows the title then "Artist · Album · year", with a small thumbnail', (tester) async {
+    api.results = const [
+      OnlineTrackResult(
+        title: 'Found Title',
+        artist: 'Found Artist',
+        album: 'Found Album',
+        releaseYear: 1999,
+        coverArtUrl: 'https://is1.mzstatic.com/image/thumb/a.jpg/1000x1000bb.jpg',
+      ),
+    ];
+    final Track track = await insertTrack(tester);
+    await open(tester, track);
+    tester.view.physicalSize = const Size(1200, 3600);
+    tester.view.devicePixelRatio = 3;
+    await tester.pump();
+
+    final Finder tile = find.widgetWithText(ListTile, 'Found Title');
+    expect(tile, findsOneWidget);
+    expect(find.descendant(of: tile, matching: find.text('Found Artist · Found Album · 1999')), findsOneWidget);
+    final ImageProvider provider = tester.widget<Image>(find.descendant(of: tile, matching: find.byType(Image))).image;
+    final NetworkImage network = (provider as ResizeImage).imageProvider as NetworkImage;
+    expect(network.url, endsWith('/200x200bb.jpg'));
   });
 }

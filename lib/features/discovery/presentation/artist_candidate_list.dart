@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../core/identity/track_search.dart';
+import '../../../core/shared/widgets/fast_scrollbar.dart';
 import '../../../core/shared/widgets/list_search_field.dart';
 import '../domain/playlist_artist_candidate.dart';
 
@@ -40,11 +41,13 @@ class ArtistCandidateList extends StatefulWidget {
 
 class _ArtistCandidateListState extends State<ArtistCandidateList> {
   final TextEditingController _searchController = TextEditingController();
+  final ScrollController _scrollController = ScrollController();
   String _query = '';
 
   @override
   void dispose() {
     _searchController.dispose();
+    _scrollController.dispose();
     super.dispose();
   }
 
@@ -69,6 +72,7 @@ class _ArtistCandidateListState extends State<ArtistCandidateList> {
                 const SizedBox(height: 8),
                 ListSearchField(
                   controller: _searchController,
+                  results: _scrollController,
                   hintText: 'Rechercher un artiste',
                   onChanged: (value) => setState(() => _query = value.trim()),
                 ),
@@ -86,10 +90,14 @@ class _ArtistCandidateListState extends State<ArtistCandidateList> {
                         _query.isEmpty && data.isNotEmpty ? widget.noSuggestionLabel : ArtistCandidateList._noMatch),
                   );
                 }
-                return ListView.builder(
-                  shrinkWrap: true,
-                  itemCount: filtered.length,
-                  itemBuilder: (context, index) => widget.itemBuilder(context, filtered[index]),
+                return FastScrollbar(
+                  controller: _scrollController,
+                  child: ListView.builder(
+                    controller: _scrollController,
+                    shrinkWrap: true,
+                    itemCount: filtered.length,
+                    itemBuilder: (context, index) => widget.itemBuilder(context, filtered[index]),
+                  ),
                 );
               },
               loading: () =>

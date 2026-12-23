@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../../core/shared/widgets/fast_scrollbar.dart';
 import '../../data/quick_rename_service.dart';
 
 /// Aperçu du renommage rapide : ce qui va changer, avant toute écriture.
@@ -78,9 +79,11 @@ class _QuickRenamePreviewScreenState extends ConsumerState<QuickRenamePreviewScr
             if (_applying) const LinearProgressIndicator(),
             const Divider(height: 1),
             Expanded(
-              child: ListView.builder(
-                itemCount: plan.items.length,
-                itemBuilder: (context, index) => _ChangeTile(item: plan.items[index]),
+              child: FastScrollbar(
+                child: ListView.builder(
+                  itemCount: plan.items.length,
+                  itemBuilder: (context, index) => _ChangeTile(item: plan.items[index]),
+                ),
               ),
             ),
             const Divider(height: 1),

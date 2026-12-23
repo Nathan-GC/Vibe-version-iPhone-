@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../core/audio_engine/player_controller.dart';
 import '../../../core/navigation/active_tab_provider.dart';
+import '../../../core/navigation/open_player.dart';
 import '../../../core/shared/widgets/fast_scrollbar.dart';
 import '../../../core/shared/widgets/list_search_field.dart';
 import '../../../core/shared/widgets/online_track_row.dart';
@@ -102,8 +103,9 @@ class _DiscoveryScreenState extends ConsumerState<DiscoveryScreen> {
     final String activeQuery = ref.watch(searchQueryProvider);
     final String liveQuery = ref.watch(liveQueryProvider);
     final bool showAutocomplete = activeQuery.isEmpty && liveQuery.trim().length >= 2;
+    final bool searching = _controller.text.isNotEmpty || activeQuery.isNotEmpty;
 
-    return Scaffold(
+    final Widget page = Scaffold(
       appBar: AppBar(
         leading: IconButton(
           icon: const Icon(Icons.settings_outlined),
@@ -150,6 +152,15 @@ class _DiscoveryScreenState extends ConsumerState<DiscoveryScreen> {
                   loading: () => ListView(children: List.generate(6, (_) => const SkeletonLoader())),
                   error: (error, _) => Center(child: Text('Erreur de recherche : $error')),
                 ),
+    );
+
+    // Retour ferme d'abord la recherche : on retrouve les carrousels.
+    return PopScope(
+      canPop: !searching,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && searching) _resetSearch();
+      },
+      child: page,
     );
   }
 }
@@ -302,7 +313,7 @@ Future<void> _playFromImported(BuildContext context, WidgetRef ref, Track track)
     start = 0;
   }
   await player.playPlaylist(kAllImportedPlaylistId, tracks, startIndex: start);
-  if (context.mounted) context.go('/player');
+  if (context.mounted) openPlayer(context, ref);
 }
 
 /// Résultats groupés : artistes, playlists puis titres de la bibliothèque, ou à

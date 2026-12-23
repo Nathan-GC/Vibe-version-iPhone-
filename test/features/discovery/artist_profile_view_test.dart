@@ -102,7 +102,8 @@ void main() {
 
     final Track playing =
         (await tester.runAsync(() => (h.db.select(h.db.tracks)..where((t) => t.id.equals('pressure'))).getSingle()))!;
-    h.player.show(PlayerSnapshot(status: PlaybackStatus.playing, currentTrack: playing));
+    // Autre nom : le mini-lecteur affiche aussi le titre en cours.
+    h.player.show(PlayerSnapshot(status: PlaybackStatus.playing, currentTrack: playing.copyWith(title: 'En cours')));
     await h.settle(tester);
     expect(tester.widget<TrackRow>(known('Under Pressure')).isCurrent, isTrue);
     expect(tester.widget<TrackRow>(library('Under Pressure')).isCurrent, isTrue);

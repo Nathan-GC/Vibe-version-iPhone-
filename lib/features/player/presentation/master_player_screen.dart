@@ -12,6 +12,7 @@ import '../../../core/audio_analysis/bass_analysis.dart';
 import '../../../core/audio_analysis/track_audio_analysis_provider.dart';
 import '../../../core/audio_engine/player_controller.dart';
 import '../../../core/audio_engine/player_immersive_mode_provider.dart';
+import '../../../core/navigation/open_player.dart';
 import '../../../core/navigation/shell_route_visibility.dart';
 import '../../../core/shared/widgets/add_to_playlist_sheet.dart';
 import '../../../core/storage/database/app_database.dart';
@@ -55,6 +56,10 @@ class _MasterPlayerScreenState extends ConsumerState<MasterPlayerScreen> with Si
   // dépendants non nettoyés.
   final GlobalKey _pageViewKey = GlobalKey();
 
+  // Liste de lecture affichée (page 2). Notifié à part : changer de page ne
+  // reconstruit pas tout l'écran.
+  final ValueNotifier<bool> _onQueue = ValueNotifier<bool>(false);
+
   // Voir build() : dernière playlist résolue, réutilisée pendant un
   // rechargement transitoire de `playlistByIdProvider`.
   Playlist? _lastResolvedPlaylist;
@@ -75,6 +80,7 @@ class _MasterPlayerScreenState extends ConsumerState<MasterPlayerScreen> with Si
 
   @override
   void dispose() {
+    _onQueue.dispose();
     _tempoController.dispose();
     super.dispose();
   }
@@ -90,6 +96,7 @@ class _MasterPlayerScreenState extends ConsumerState<MasterPlayerScreen> with Si
   @override
   Widget build(BuildContext context) {
     final PlayerSnapshot player = ref.watch(playerControllerProvider);
+    final PageController pages = ref.watch(playerPageControllerProvider);
 
     // Retour haptique synesthésique (Vibe Engine) sur changement de piste —
     // ici plutôt que dans PlayerController : le style dépend de la Vibe
@@ -187,9 +194,11 @@ class _MasterPlayerScreenState extends ConsumerState<MasterPlayerScreen> with Si
     // de l'app les laissait noires sur le fond noir de Space/OLED (barre
     // pourtant affichée, mais illisible). Le Player n'a pas d'AppBar pour le
     // faire à sa place, contrairement aux autres écrans.
-    return AnnotatedRegion<SystemUiOverlayStyle>(
+    final Widget screen = AnnotatedRegion<SystemUiOverlayStyle>(
       value: _statusBarStyleFor(vibe, Theme.of(context).scaffoldBackgroundColor),
       child: Scaffold(
+        // Comme la coque : le clavier ne redimensionne pas le fond animé.
+        resizeToAvoidBottomInset: false,
         // Transitions fluides de Vibe (800ms, easeInOutCubic) : tout ce qui
         // dépend de la Vibe reçoit la valeur interpolée, jamais `vibe` brute —
         // voir AnimatedVibeTheme.
@@ -210,6 +219,8 @@ class _MasterPlayerScreenState extends ConsumerState<MasterPlayerScreen> with Si
               data: applyVibe(Theme.of(context), animatedVibe),
               child: PageView(
                 key: _pageViewKey,
+                controller: pages,
+                onPageChanged: (page) => _onQueue.value = page == 1,
                 children: [
                   _PlayerPage(
                     tempoController: _tempoController,
@@ -244,6 +255,21 @@ class _MasterPlayerScreenState extends ConsumerState<MasterPlayerScreen> with Si
             );
           },
         ),
+      ),
+    );
+
+    // Retour depuis la liste de lecture : le lecteur, pas la sortie de l'app.
+    return ValueListenableBuilder<bool>(
+      valueListenable: _onQueue,
+      child: screen,
+      builder: (context, onQueue, child) => PopScope(
+        canPop: !onQueue,
+        onPopInvokedWithResult: (didPop, _) {
+          if (!didPop && onQueue) {
+            pages.animateToPage(0, duration: const Duration(milliseconds: 250), curve: Curves.easeInOut);
+          }
+        },
+        child: child!,
       ),
     );
   }

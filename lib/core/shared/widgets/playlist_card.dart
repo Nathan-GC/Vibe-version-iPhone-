@@ -1,11 +1,11 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:go_router/go_router.dart';
 
 import '../../../features/carousels/data/artist_playlist_providers.dart';
 import '../../../features/playlists/data/playlist_providers.dart';
 import '../../../features/playlists/domain/playlist_editor_entry.dart';
 import '../../audio_engine/player_controller.dart';
+import '../../navigation/open_player.dart';
 import '../../storage/database/app_database.dart';
 import '../../theme/design_system/app_spacing.dart';
 import '../../theme/design_system/vibe_design_system.dart';
@@ -39,7 +39,7 @@ Future<void> playPlaylistAndNavigate(BuildContext context, WidgetRef ref, Playli
       return;
     }
     await ref.read(playerControllerProvider.notifier).playPlaylist(playlist.id, tracks);
-    if (context.mounted) context.go('/player');
+    if (context.mounted) openPlayer(context, ref);
   } finally {
     _launchingPlaylistIds.remove(playlist.id);
   }

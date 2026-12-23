@@ -6,6 +6,7 @@ import '../../../core/networking/metadata_api_client/metadata_api_client.dart' s
 import '../../../core/networking/metadata_api_client/online_track_result.dart';
 import '../../../core/networking/metadata_api_client/track_match_confidence.dart';
 import '../../../core/shared/widgets/fast_scrollbar.dart';
+import '../../../core/shared/widgets/mini_player.dart';
 import '../../../core/shared/widgets/online_track_row.dart';
 import '../../../core/shared/widgets/skeleton_loader.dart';
 import '../../../core/shared/widgets/track_cover.dart';
@@ -38,6 +39,7 @@ class ArtistProfileScreen extends StatelessWidget {
     return Scaffold(
       appBar: AppBar(title: Text(artistName)),
       body: ArtistProfileView(artistName: artistName),
+      bottomNavigationBar: const MiniPlayer(),
     );
   }
 }

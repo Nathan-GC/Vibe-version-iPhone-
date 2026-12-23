@@ -7,6 +7,7 @@ import '../core/audio_engine/player_immersive_mode_provider.dart';
 import '../core/navigation/active_tab_provider.dart';
 import '../core/navigation/shell_route_visibility.dart';
 import '../core/platform/app_platform.dart';
+import '../core/shared/widgets/mini_player.dart';
 import '../core/system/focus_keep_screen_on.dart';
 import '../features/discovery/presentation/artist_profile_screen.dart';
 import '../features/discovery/presentation/discovery_screen.dart';
@@ -65,15 +66,12 @@ final GoRouter appRouter = GoRouter(
   ],
 );
 
-/// Hiérarchie du bouton Retour Android au niveau de la coque de navigation
-/// (Ergonomie & Navigation Android, 2.B) : les pages de détail/modales sont
-/// des `GoRoute` sœurs poussées sur le Navigator racine au-dessus de ce Shell
-/// (voir `/discovery/artist/:artistName`, `/space/playlist/:id/edit`, etc.),
-/// donc le pop par défaut de Flutter les referme déjà avant que ce `PopScope`
-/// ne soit jamais atteint (2.B.1). Ce qui reste à gérer ici : depuis
-/// Découverte/Espace, Retour bascule vers l'onglet Lecteur plutôt que de
-/// quitter l'app (2.B.2) ; depuis Lecteur, Retour réduit d'abord le mode
-/// immersif du Master Player avant d'autoriser la sortie (2.B.3).
+/// Bouton Retour Android : le chemin parcouru à l'envers, jusqu'au Lecteur, qui
+/// est la racine. Passent avant ce `PopScope` : les pages ouvertes par-dessus la
+/// coque (routes sœurs du Navigator racine), puis ce qu'un onglet a lui-même
+/// d'ouvert (feuille, modification d'un carrousel, recherche, liste de lecture).
+/// Ensuite viennent les onglets quittés depuis le Lecteur, puis le Lecteur.
+/// Depuis le Lecteur : sortie du Focus, sinon sortie de l'app.
 ///
 /// `canPop` reste TOUJOURS `false` ici, y compris à la racine de l'onglet
 /// Lecteur où la sortie de l'app est censée être autorisée : `canPop: true`
@@ -101,12 +99,20 @@ final GoRouter appRouter = GoRouter(
 /// root-cause identifiée dans `MasterPlayerScreen` (voir `_pageViewKey`,
 /// `master_player_screen.dart`) — le PageView Player/Queue était recréé à
 /// chaque bascule du fond Vibe entre vidéo et fluide, pas par ce Shell.
-class _TabShell extends ConsumerWidget {
+class _TabShell extends ConsumerStatefulWidget {
   const _TabShell({required this.navigationShell});
 
   final StatefulNavigationShell navigationShell;
 
+  @override
+  ConsumerState<_TabShell> createState() => _TabShellState();
+}
+
+class _TabShellState extends ConsumerState<_TabShell> {
   static const int _playerTabIndex = 1;
+
+  // Onglets quittés depuis le Lecteur, dans l'ordre : Retour les reprend.
+  final List<int> _history = [];
 
   /// Bug critique QA ("hybrid Focus mode") : le Timer d'inactivité du Player
   /// (MasterPlayerScreen._PlayerPageState) continue de tourner même quand cet
@@ -128,7 +134,15 @@ class _TabShell extends ConsumerWidget {
   }
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  void didUpdateWidget(covariant _TabShell oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    // Arrivée sur le Lecteur, quel que soit le chemin : c'est la racine.
+    if (widget.navigationShell.currentIndex == _playerTabIndex) _history.clear();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final StatefulNavigationShell navigationShell = widget.navigationShell;
     final bool isImmersive = ref.watch(playerImmersiveModeProvider);
     // Maintient l'écran allumé pendant le mode Focus (hors économie
     // d'énergie) — lu ici pour que le contrôleur vive aussi longtemps que la
@@ -175,12 +189,13 @@ class _TabShell extends ConsumerWidget {
           if (ref.read(playerImmersiveModeProvider)) {
             ref.read(playerImmersiveModeProvider.notifier).set(false);
           }
-          navigationShell.goBranch(_playerTabIndex);
-          ref.read(activeTabIndexProvider.notifier).set(_playerTabIndex);
-          // Déclencheur 3 : retour vers l'onglet Lecteur depuis le bouton
-          // Retour Android — réapplique immédiatement plutôt que de compter
-          // sur une reconstruction ultérieure de `_TabShell`.
-          _syncSystemUiMode(onPlayerTab: true, isImmersive: false);
+          final int target = _history.isEmpty ? _playerTabIndex : _history.removeLast();
+          navigationShell.goBranch(target);
+          ref.read(activeTabIndexProvider.notifier).set(target);
+          // Déclencheur 3 : changement d'onglet par le bouton Retour Android —
+          // réapplique immédiatement plutôt que de compter sur une
+          // reconstruction ultérieure de `_TabShell`.
+          _syncSystemUiMode(onPlayerTab: target == _playerTabIndex, isImmersive: false);
           return;
         }
         if (isImmersive) {
@@ -191,6 +206,9 @@ class _TabShell extends ConsumerWidget {
         SystemNavigator.pop();
       },
       child: Scaffold(
+        // Clavier : la page Lecteur garde sa taille, sinon son fond animé
+        // sauterait à chaque ouverture. La liste de lecture lui fait sa place.
+        resizeToAvoidBottomInset: !onPlayerTab,
         // Publie `shellIsCurrent` aux onglets : le Lecteur s'en sert pour
         // annuler son Timer de Focus dès qu'une sous-page le recouvre.
         body: ShellRouteVisibility(isCurrent: shellIsCurrent, child: navigationShell),
@@ -206,64 +224,78 @@ class _TabShell extends ConsumerWidget {
         // pendant que Découverte/Espace est au premier plan (voir
         // _syncSystemUiMode) — la barre de navigation de ces onglets ne doit
         // jamais disparaître dans ce cas.
-        bottomNavigationBar: AnimatedSize(
-          duration: kImmersiveTransitionDuration,
-          curve: Curves.easeInOut,
-          alignment: Alignment.topCenter,
-          child: (onPlayerTab && isImmersive)
-              ? const SizedBox.shrink()
-              : SafeArea(
-                  // iOS : la NavigationBar gère elle-même la zone de la barre
-                  // d'accueil (SafeArea interne) — sans ce SafeArea externe,
-                  // son fond se prolonge sous l'indicateur d'accueil comme une
-                  // barre d'onglets native, au lieu d'y laisser une bande du
-                  // fond de l'écran. Android : inchangé.
-                  bottom: !AppPlatform.isIOS,
-                  child: NavigationBar(
-                    selectedIndex: navigationShell.currentIndex,
-                    onDestinationSelected: (index) {
-                      // Quitter l'onglet Lecteur sort toujours du Focus : le
-                      // retour sur le Lecteur ne doit jamais réafficher un
-                      // mode Focus resté actif en arrière-plan. Le Timer
-                      // d'inactivité, lui, est annulé côté `_PlayerPageState`
-                      // (écoute du routerDelegate, master_player_screen.dart).
-                      if (index != _playerTabIndex && ref.read(playerImmersiveModeProvider)) {
-                        ref.read(playerImmersiveModeProvider.notifier).set(false);
-                      }
-                      navigationShell.goBranch(index);
-                      // Onglet publié tout de suite (la Recherche se vide),
-                      // sans attendre la reconstruction de la coque — même
-                      // raison que le Déclencheur 4 ci-dessous.
-                      ref.read(activeTabIndexProvider.notifier).set(index);
-                      // Déclencheur 4 : bascule d'onglet via la barre de
-                      // navigation — le point d'entrée le plus courant pour
-                      // "revenir sur l'onglet Lecteur en mode Focus" (retest
-                      // QA), réappliqué explicitement ici plutôt que supposé
-                      // couvert par une reconstruction implicite de `_TabShell`.
-                      _syncSystemUiMode(
-                        onPlayerTab: index == _playerTabIndex,
-                        isImmersive: index == _playerTabIndex && ref.read(playerImmersiveModeProvider),
-                      );
-                    },
-                    destinations: const [
-                      NavigationDestination(
-                        icon: Icon(Icons.explore_outlined),
-                        selectedIcon: Icon(Icons.explore),
-                        label: 'Découverte',
+        bottomNavigationBar: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            // Hors de l'AnimatedSize : sa lenteur, réglée pour le Focus, se
+            // verrait à chaque changement d'onglet.
+            if (!onPlayerTab) const MiniPlayer(safeBottom: false),
+            AnimatedSize(
+              duration: kImmersiveTransitionDuration,
+              curve: Curves.easeInOut,
+              alignment: Alignment.topCenter,
+              child: (onPlayerTab && isImmersive)
+                  ? const SizedBox.shrink()
+                  : SafeArea(
+                      // iOS : la NavigationBar gère elle-même la zone de la barre
+                      // d'accueil (SafeArea interne) — sans ce SafeArea externe,
+                      // son fond se prolonge sous l'indicateur d'accueil comme une
+                      // barre d'onglets native, au lieu d'y laisser une bande du
+                      // fond de l'écran. Android : inchangé.
+                      bottom: !AppPlatform.isIOS,
+                      // Clavier ouvert, la marge système tombe à 0 : la barre
+                      // rétrécirait et la page au-dessus grandirait d'autant.
+                      maintainBottomViewPadding: true,
+                      child: NavigationBar(
+                        selectedIndex: navigationShell.currentIndex,
+                        onDestinationSelected: (index) {
+                          // Quitter l'onglet Lecteur sort toujours du Focus : le
+                          // retour sur le Lecteur ne doit jamais réafficher un
+                          // mode Focus resté actif en arrière-plan. Le Timer
+                          // d'inactivité, lui, est annulé côté `_PlayerPageState`
+                          // (écoute du routerDelegate, master_player_screen.dart).
+                          if (index != _playerTabIndex && ref.read(playerImmersiveModeProvider)) {
+                            ref.read(playerImmersiveModeProvider.notifier).set(false);
+                          }
+                          final int left = navigationShell.currentIndex;
+                          if (left != _playerTabIndex && left != index) _history.add(left);
+                          navigationShell.goBranch(index);
+                          // Onglet publié tout de suite (la Recherche se vide),
+                          // sans attendre la reconstruction de la coque — même
+                          // raison que le Déclencheur 4 ci-dessous.
+                          ref.read(activeTabIndexProvider.notifier).set(index);
+                          // Déclencheur 4 : bascule d'onglet via la barre de
+                          // navigation — le point d'entrée le plus courant pour
+                          // "revenir sur l'onglet Lecteur en mode Focus" (retest
+                          // QA), réappliqué explicitement ici plutôt que supposé
+                          // couvert par une reconstruction implicite de `_TabShell`.
+                          _syncSystemUiMode(
+                            onPlayerTab: index == _playerTabIndex,
+                            isImmersive: index == _playerTabIndex && ref.read(playerImmersiveModeProvider),
+                          );
+                        },
+                        destinations: const [
+                          NavigationDestination(
+                            icon: Icon(Icons.explore_outlined),
+                            selectedIcon: Icon(Icons.explore),
+                            label: 'Découverte',
+                          ),
+                          NavigationDestination(
+                            icon: Icon(Icons.play_circle_outline),
+                            selectedIcon: Icon(Icons.play_circle),
+                            label: 'Lecteur',
+                          ),
+                          NavigationDestination(
+                            icon: Icon(Icons.library_music_outlined),
+                            selectedIcon: Icon(Icons.library_music),
+                            label: 'Espace',
+                          ),
+                        ],
                       ),
-                      NavigationDestination(
-                        icon: Icon(Icons.play_circle_outline),
-                        selectedIcon: Icon(Icons.play_circle),
-                        label: 'Lecteur',
-                      ),
-                      NavigationDestination(
-                        icon: Icon(Icons.library_music_outlined),
-                        selectedIcon: Icon(Icons.library_music),
-                        label: 'Espace',
-                      ),
-                    ],
-                  ),
-                ),
+                    ),
+            ),
+          ],
         ),
       ),
     );

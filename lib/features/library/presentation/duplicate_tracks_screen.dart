@@ -2,7 +2,9 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/audio_engine/preview_player_controller.dart';
+import '../../../core/shared/widgets/fast_scrollbar.dart';
 import '../../../core/shared/widgets/local_track_file_actions.dart';
+import '../../../core/shared/widgets/track_cover.dart';
 import '../../../core/storage/database/app_database.dart';
 import '../../../core/storage/database/duplicate_track_group.dart';
 import '../data/library_providers.dart';
@@ -24,9 +26,11 @@ class DuplicateTracksScreen extends ConsumerWidget {
       body: groups.when(
         data: (data) {
           if (data.isEmpty) return const Center(child: Text('Aucun doublon — chaque morceau est unique.'));
-          return ListView.builder(
-            itemCount: data.length,
-            itemBuilder: (context, index) => _DuplicateGroupCard(group: data[index]),
+          return FastScrollbar(
+            child: ListView.builder(
+              itemCount: data.length,
+              itemBuilder: (context, index) => _DuplicateGroupCard(group: data[index]),
+            ),
           );
         },
         loading: () => const Center(child: CircularProgressIndicator()),
@@ -46,7 +50,8 @@ class _DuplicateGroupCard extends StatelessWidget {
     return Card(
       margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
       child: Padding(
-        padding: const EdgeInsets.all(12),
+        // Avec la marge de la carte : les boutons restent hors de la poignée.
+        padding: const EdgeInsets.fromLTRB(12, 12, FastScrollbar.gutter - 12, 12),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -98,7 +103,23 @@ class _DuplicateTrackRow extends ConsumerWidget {
         ListTile(
           contentPadding: EdgeInsets.zero,
           dense: true,
-          leading: Icon(isPreviewingThis ? Icons.graphic_eq : Icons.music_note_outlined),
+          leading: Stack(
+            alignment: Alignment.center,
+            children: [
+              TrackCover(path: track.coverArtPath),
+              // Voile sombre, comme sur TrackRow : l'icône se lit sur toute pochette.
+              if (isPreviewingThis)
+                Container(
+                  width: 48,
+                  height: 48,
+                  decoration: BoxDecoration(
+                    color: Colors.black.withValues(alpha: 0.7),
+                    borderRadius: BorderRadius.circular(4),
+                  ),
+                  child: const Icon(Icons.graphic_eq, color: Colors.white),
+                ),
+            ],
+          ),
           title: Text(
             track.album.isEmpty ? '(album inconnu)' : track.album,
             maxLines: 1,

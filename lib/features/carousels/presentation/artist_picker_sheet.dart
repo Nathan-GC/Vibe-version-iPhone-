@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../core/identity/track_match_key.dart' show foldDiacritics;
+import '../../../core/shared/widgets/fast_scrollbar.dart';
 import '../../../core/storage/database/app_database.dart';
 import '../../../core/storage/metadata_extractor/artist_name_normalizer.dart';
 import '../../discovery/data/artist_providers.dart';
@@ -108,6 +109,7 @@ class _ArtistPickerSheetState extends ConsumerState<_ArtistPickerSheet> {
                   : (_) => playlistId == null
                       ? _add(candidate.artistName, key)
                       : ref.read(carouselRepositoryProvider).remove(id, playlistId),
+              contentPadding: const EdgeInsets.only(left: 16, right: FastScrollbar.gutter),
               secondary: const CircleAvatar(child: Icon(Icons.person_outline)),
               title: Text(candidate.artistName, maxLines: 2, overflow: TextOverflow.ellipsis),
               subtitle: Text('$count titre${count > 1 ? 's' : ''}'),

@@ -93,6 +93,7 @@ class _LocalTrackPickerSheetState extends ConsumerState<LocalTrackPickerSheet> {
               padding: const EdgeInsets.symmetric(horizontal: 16),
               child: ListSearchField(
                 controller: _controller,
+                results: _scrollController,
                 hintText: 'Titre, artiste ou album',
                 onChanged: (value) => setState(() => _query = value),
               ),

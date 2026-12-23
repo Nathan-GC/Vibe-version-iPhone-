@@ -6,13 +6,17 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../../core/identity/track_search.dart';
 import '../../../core/platform/app_platform.dart';
 import '../../../core/shared/permission_retry.dart';
 import '../../../core/shared/widgets/blacklisted_import_dialog.dart';
 import '../../../core/shared/widgets/enrichment_source_dialog.dart';
+import '../../../core/shared/widgets/fast_scrollbar.dart';
 import '../../../core/shared/widgets/library_category_picker.dart';
-import '../../../core/shared/widgets/local_cover_image.dart';
+import '../../../core/shared/widgets/list_search_field.dart';
+import '../../../core/shared/widgets/mini_player.dart';
 import '../../../core/shared/widgets/track_actions_sheet.dart';
+import '../../../core/shared/widgets/track_row.dart';
 import '../../../core/storage/cover_art/remote_cover_localizer.dart';
 import '../../../core/storage/database/app_database.dart';
 import '../../../core/storage/database/blacklist_repository.dart';
@@ -46,6 +50,10 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
   bool _busy = false;
   String? _statusMessage;
 
+  final ScrollController _scrollController = ScrollController();
+  final TextEditingController _searchController = TextEditingController();
+  String _query = '';
+
   @override
   void initState() {
     super.initState();
@@ -54,6 +62,13 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
     // fois le premier cadre posé (le dialogue de choix de source a besoin du
     // contexte monté).
     WidgetsBinding.instance.addPostFrameCallback((_) => _runRequestedEnrichment());
+  }
+
+  @override
+  void dispose() {
+    _scrollController.dispose();
+    _searchController.dispose();
+    super.dispose();
   }
 
   /// Lance « Enrichir tout » si une demande one-shot est en attente ; la
@@ -401,7 +416,18 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
         if (provenance.category == filter.category && (statusCounts[provenance.matchingStatus] ?? 0) > 0) provenance,
     ];
 
-    final AsyncValue<List<Track>> tracks = allTracks.whenData((data) => filterLibraryTracks(data, filter));
+    final bool searchable = allTracksData.length >= kSearchFieldMinTracks;
+    final String query = searchable ? _query : '';
+    final bool searching = query.trim().isNotEmpty;
+    // La recherche et le filtre se combinent.
+    final AsyncValue<List<Track>> tracks = allTracks.whenData(
+      (data) => sortLibraryTracks(
+        filterLibraryTracks(data, filter)
+            .where((t) => trackMatchesSearch(title: t.title, artists: t.artists, album: t.album, query: query))
+            .toList(),
+        sort,
+      ),
+    );
 
     return PopScope(
       // Ergonomie navigation Android (2.B) : un filtre actif est un état de
@@ -435,36 +461,6 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
           children: [
             // Nouveau scan des métadonnées après une mise à jour (invisible hors passe).
             const LibraryRescanBanner(),
-            // Zone d'importation : import des fichiers + fusion des artistes
-            // (déplacée depuis les Réglages) — les doublons d'artistes
-            // apparaissent justement après un import.
-            Padding(
-              padding: const EdgeInsets.fromLTRB(12, 12, 12, 0),
-              child: SizedBox(
-                width: double.infinity,
-                child: FilledButton.icon(
-                  icon: const Icon(Icons.upload_file_outlined),
-                  label: const Text('Importer des MP3'),
-                  onPressed: _busy ? null : _importFiles,
-                ),
-              ),
-            ),
-            // iOS : second canal d'import, propre à l'iPhone — les morceaux
-            // déposés dans Fichiers > Sur mon iPhone > Vibe (ou via le
-            // Finder) sont indexés automatiquement au lancement et au retour
-            // dans l'app ; ce bouton force une synchronisation immédiate.
-            if (AppPlatform.isIOS) _DocumentsSyncSection(enabled: !_busy),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(12, 8, 12, 12),
-              child: SizedBox(
-                width: double.infinity,
-                child: OutlinedButton.icon(
-                  icon: const Icon(Icons.people_outline),
-                  label: const Text('Fusionner des artistes'),
-                  onPressed: _busy ? null : () => context.push('/space/library/artist-fusion'),
-                ),
-              ),
-            ),
             if (_busy)
               Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
@@ -476,153 +472,185 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                   ],
                 ),
               ),
-            if (allTracksData.isNotEmpty || duplicateGroups.isNotEmpty)
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-                child: Align(
-                  alignment: Alignment.centerLeft,
-                  child: Wrap(
-                    spacing: 8,
-                    runSpacing: 4,
-                    children: [
-                      // Les 3 catégories principales, mutuellement
-                      // exclusives (voir libraryCategoryOf) — toujours
-                      // affichées, même à (0), pour que la structure de la
-                      // bibliothèque reste lisible d'un coup d'œil.
-                      for (final category in LibraryCategory.values)
-                        FilterChip(
-                          label: Text('${category.label} (${categoryCounts[category]})'),
-                          avatar: Icon(category.icon, size: 18, color: category.iconColor),
-                          selected: filter.category == category,
-                          onSelected: (_) => ref.read(libraryFilterProvider.notifier).toggleCategory(category),
-                        ),
-                      // Alerte doublons stricts (Titre + Artiste identiques) —
-                      // navigue vers un écran dédié plutôt qu'un filtre en
-                      // place : chaque groupe se corrige avec l'éditeur de
-                      // métadonnées, pas avec un simple filtrage de la liste.
-                      if (duplicateGroups.isNotEmpty)
-                        ActionChip(
-                          label: Text('Doublons détectés (${duplicateGroups.length})'),
-                          avatar: const Icon(Icons.content_copy_outlined, size: 18, color: Colors.redAccent),
-                          onPressed: () => context.push('/space/library/duplicates'),
-                        ),
-                    ],
-                  ),
-                ),
-              ),
-            // Sous-catégories de provenance (QUI/COMMENT un morceau a été
-            // enrichi), affichées seulement sous la catégorie sélectionnée
-            // qui les contient — plusieurs cumulables (OU logique).
-            if (visibleProvenances.isNotEmpty)
-              Padding(
-                padding: const EdgeInsets.fromLTRB(28, 0, 12, 4),
-                child: Align(
-                  alignment: Alignment.centerLeft,
-                  child: Wrap(
-                    spacing: 8,
-                    runSpacing: 4,
-                    children: [
-                      for (final provenance in visibleProvenances)
-                        FilterChip(
-                          label: Text('${provenance.label} (${statusCounts[provenance.matchingStatus]})'),
-                          visualDensity: VisualDensity.compact,
-                          selected: filter.provenances.contains(provenance),
-                          onSelected: (_) => ref.read(libraryFilterProvider.notifier).toggleProvenance(provenance),
-                        ),
-                    ],
-                  ),
-                ),
-              ),
-            const Divider(height: 1),
+            // Tout le reste défile : avec le clavier ou un grand texte, des blocs
+            // fixes ne laisseraient plus de place aux titres.
             Expanded(
-              child: tracks.when(
-                data: (unsorted) {
-                  if (unsorted.isEmpty) {
-                    return Center(
-                      child:
-                          Text(filter.isActive ? 'Aucun morceau dans ce filtre.' : 'Aucun morceau — importe des MP3.'),
-                    );
-                  }
-                  final List<Track> data = sortLibraryTracks(unsorted, sort);
-                  return ListView.builder(
-                    itemCount: data.length,
-                    itemBuilder: (context, index) {
-                      final Track track = data[index];
-                      final int minutes = track.durationSeconds ~/ 60;
-                      final int seconds = track.durationSeconds % 60;
-                      return ListTile(
-                        leading: _CoverThumbnail(path: track.coverArtPath, needsReview: track.requiresUserReview),
-                        title: Text(track.title, maxLines: 1, overflow: TextOverflow.ellipsis),
-                        subtitle: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Text(
-                              [track.artists.join(', '), if (track.album.isNotEmpty) track.album].join(' · '),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                            if (track.tags.isNotEmpty)
-                              Text(
-                                track.tags.join(' · '),
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: Theme.of(context).textTheme.bodySmall?.copyWith(fontStyle: FontStyle.italic),
+              child: FastScrollbar(
+                controller: _scrollController,
+                child: CustomScrollView(
+                  controller: _scrollController,
+                  keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+                  slivers: [
+                    // Zone d'importation : import des fichiers + fusion des artistes
+                    // (déplacée depuis les Réglages) — les doublons d'artistes
+                    // apparaissent justement après un import. Repliée pendant une
+                    // recherche, sans retirer le sliver : le champ garde le clavier.
+                    SliverToBoxAdapter(child: searching ? null : _importButtons()),
+                    SliverToBoxAdapter(
+                      child: !searchable
+                          ? null
+                          : Padding(
+                              padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
+                              child: ListSearchField(
+                                controller: _searchController,
+                                results: _scrollController,
+                                hintText: 'Titre, artiste ou album',
+                                onChanged: (value) => setState(() => _query = value),
                               ),
-                          ],
-                        ),
-                        trailing: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Text('$minutes:${seconds.toString().padLeft(2, '0')}'),
-                            IconButton(
-                              icon: const Icon(Icons.auto_awesome_outlined, size: 20),
-                              tooltip: 'Enrichir (pochette HD + genres)',
-                              onPressed: () => _enrichSingle(track),
                             ),
-                          ],
+                    ),
+                    if (allTracksData.isNotEmpty || duplicateGroups.isNotEmpty)
+                      SliverToBoxAdapter(
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+                          child: Align(
+                            alignment: Alignment.centerLeft,
+                            child: Wrap(
+                              spacing: 8,
+                              runSpacing: 4,
+                              children: [
+                                // Les 3 catégories principales, mutuellement
+                                // exclusives (voir libraryCategoryOf) — toujours
+                                // affichées, même à (0), pour que la structure de la
+                                // bibliothèque reste lisible d'un coup d'œil.
+                                for (final category in LibraryCategory.values)
+                                  FilterChip(
+                                    label: Text('${category.label} (${categoryCounts[category]})'),
+                                    avatar: Icon(category.icon, size: 18, color: category.iconColor),
+                                    selected: filter.category == category,
+                                    onSelected: (_) =>
+                                        ref.read(libraryFilterProvider.notifier).toggleCategory(category),
+                                  ),
+                                // Alerte doublons stricts (Titre + Artiste identiques) —
+                                // navigue vers un écran dédié plutôt qu'un filtre en
+                                // place : chaque groupe se corrige avec l'éditeur de
+                                // métadonnées, pas avec un simple filtrage de la liste.
+                                if (duplicateGroups.isNotEmpty)
+                                  ActionChip(
+                                    label: Text('Doublons détectés (${duplicateGroups.length})'),
+                                    avatar: const Icon(Icons.content_copy_outlined, size: 18, color: Colors.redAccent),
+                                    onPressed: () => context.push('/space/library/duplicates'),
+                                  ),
+                              ],
+                            ),
+                          ),
                         ),
-                        // À tout moment, pas seulement pour les morceaux "À
-                        // renommer" : un titre déjà enrichi doit pouvoir être
-                        // ré-enrichi ou renommé sans repasser par le badge.
-                        onTap: () => _openMetadataEditor(track),
-                        onLongPress: () => TrackActionsSheet.show(context, track, showChangeCategory: true),
-                      );
-                    },
-                  );
-                },
-                loading: () => const Center(child: CircularProgressIndicator()),
-                error: (error, _) => Center(child: Text('Erreur : $error')),
+                      ),
+                    // Sous-catégories de provenance (QUI/COMMENT un morceau a été
+                    // enrichi), affichées seulement sous la catégorie sélectionnée
+                    // qui les contient — plusieurs cumulables (OU logique).
+                    if (visibleProvenances.isNotEmpty)
+                      SliverToBoxAdapter(
+                        child: Padding(
+                          padding: const EdgeInsets.fromLTRB(28, 0, 12, 4),
+                          child: Align(
+                            alignment: Alignment.centerLeft,
+                            child: Wrap(
+                              spacing: 8,
+                              runSpacing: 4,
+                              children: [
+                                for (final provenance in visibleProvenances)
+                                  FilterChip(
+                                    label: Text('${provenance.label} (${statusCounts[provenance.matchingStatus]})'),
+                                    visualDensity: VisualDensity.compact,
+                                    selected: filter.provenances.contains(provenance),
+                                    onSelected: (_) =>
+                                        ref.read(libraryFilterProvider.notifier).toggleProvenance(provenance),
+                                  ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                    const SliverToBoxAdapter(child: Divider(height: 1)),
+                    tracks.when(
+                      data: (data) => data.isEmpty
+                          ? _message(searching
+                              ? 'Aucun titre ne correspond à cette recherche.'
+                              : filter.isActive
+                                  ? 'Aucun morceau dans ce filtre.'
+                                  : 'Aucun morceau — importe des MP3.')
+                          : SliverFixedExtentList.builder(
+                              itemCount: data.length,
+                              itemExtent: TrackRow.extentOf(context),
+                              itemBuilder: (context, index) => _trackRow(data[index]),
+                            ),
+                      loading: () => const SliverFillRemaining(
+                        hasScrollBody: false,
+                        child: Center(child: CircularProgressIndicator()),
+                      ),
+                      error: (error, _) => _message('Erreur : $error'),
+                    ),
+                  ],
+                ),
               ),
             ),
           ],
         ),
+        bottomNavigationBar: const MiniPlayer(),
       ),
     );
   }
-}
 
-/// `coverArtPath` est double-usage (voir Tracks.coverArtPath) : chemin fichier
-/// local extrait des tags ID3, ou URL HD renvoyée par l'enrichissement iTunes.
-class _CoverThumbnail extends StatelessWidget {
-  const _CoverThumbnail({required this.path, required this.needsReview});
+  Widget _message(String text) => SliverFillRemaining(
+        hasScrollBody: false,
+        child: Center(
+          child: Padding(padding: const EdgeInsets.all(16), child: Text(text, textAlign: TextAlign.center)),
+        ),
+      );
 
-  final String path;
-  final bool needsReview;
+  Widget _importButtons() {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(12, 12, 12, 4),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          FilledButton.icon(
+            icon: const Icon(Icons.upload_file_outlined),
+            label: const Text('Importer des MP3'),
+            onPressed: _busy ? null : _importFiles,
+          ),
+          // iOS : second canal d'import, propre à l'iPhone — les morceaux
+          // déposés dans Fichiers > Sur mon iPhone > Vibe (ou via le
+          // Finder) sont indexés automatiquement au lancement et au retour
+          // dans l'app ; ce bouton force une synchronisation immédiate.
+          if (AppPlatform.isIOS) _DocumentsSyncSection(enabled: !_busy),
+          const SizedBox(height: 8),
+          OutlinedButton.icon(
+            icon: const Icon(Icons.people_outline),
+            label: const Text('Fusionner des artistes'),
+            onPressed: _busy ? null : () => context.push('/space/library/artist-fusion'),
+          ),
+        ],
+      ),
+    );
+  }
 
-  @override
-  Widget build(BuildContext context) {
-    if (needsReview) {
-      return const CircleAvatar(child: Icon(Icons.warning_amber_outlined, color: Colors.amber));
-    }
-    if (path.isEmpty) {
-      return const CircleAvatar(child: Icon(Icons.music_note_outlined));
-    }
-
-    // URL http non rapatriée : pas de réseau, repli sur l'icône.
-    final ImageProvider? image = localCoverImage(path);
-    if (image == null) return const CircleAvatar(child: Icon(Icons.music_note_outlined));
-    return CircleAvatar(backgroundImage: image, onBackgroundImageError: (_, __) {});
+  Widget _trackRow(Track track) {
+    final bool toRename = libraryCategoryOf(track) == LibraryCategory.toRename;
+    final int minutes = track.durationSeconds ~/ 60;
+    final int seconds = track.durationSeconds % 60;
+    return TrackRow.track(
+      track,
+      key: ValueKey(track.id),
+      coverOverlay: toRename ? const Icon(Icons.warning_amber_outlined, color: Colors.amber) : null,
+      note: toRename ? 'à renommer' : null,
+      trailing: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text('$minutes:${seconds.toString().padLeft(2, '0')}'),
+          IconButton(
+            icon: const Icon(Icons.auto_awesome_outlined, size: 20),
+            tooltip: 'Enrichir (pochette HD + genres)',
+            onPressed: () => _enrichSingle(track),
+          ),
+        ],
+      ),
+      // À tout moment, pas seulement pour les morceaux "À renommer" : un
+      // titre déjà enrichi doit pouvoir être ré-enrichi ou renommé.
+      onTap: () => _openMetadataEditor(track),
+      onLongPress: () => TrackActionsSheet.show(context, track, showChangeCategory: true),
+    );
   }
 }
 
@@ -661,7 +689,7 @@ class _DocumentsSyncSection extends ConsumerWidget {
     final TextTheme textTheme = Theme.of(context).textTheme;
 
     return Padding(
-      padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+      padding: const EdgeInsets.only(top: 8),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [

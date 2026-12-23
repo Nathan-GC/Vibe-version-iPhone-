@@ -4,8 +4,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/networking/metadata_api_client/online_track_result.dart';
 import '../../../core/platform/app_platform.dart';
 import '../../../core/shared/widgets/add_to_playlist_sheet.dart';
+import '../../../core/shared/widgets/fast_scrollbar.dart';
 import '../../../core/shared/widgets/online_track_row.dart';
 import '../../../core/shared/widgets/track_cover.dart';
+import '../../../core/shared/widgets/track_row.dart';
 import '../../../core/storage/database/app_database.dart';
 import '../data/artist_providers.dart';
 import '../domain/album_group.dart';
@@ -83,10 +85,13 @@ class AlbumTracksSheet extends ConsumerWidget {
                       return tracks.when(
                         data: (data) => data.isEmpty
                             ? const Padding(padding: EdgeInsets.all(24), child: Text('Aucun morceau trouvé.'))
-                            : ListView.builder(
-                                shrinkWrap: true,
-                                itemCount: data.length,
-                                itemBuilder: (context, index) => _DiscographyTrackRow(track: data[index]),
+                            : FastScrollbar(
+                                child: ListView.builder(
+                                  shrinkWrap: true,
+                                  itemExtent: TrackRow.extentOf(context),
+                                  itemCount: data.length,
+                                  itemBuilder: (context, index) => _DiscographyTrackRow(track: data[index]),
+                                ),
                               ),
                         loading: () => Padding(
                           padding: const EdgeInsets.all(24),

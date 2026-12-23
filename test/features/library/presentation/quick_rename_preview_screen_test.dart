@@ -6,6 +6,8 @@ import 'package:playlist_app/features/library/data/library_providers.dart';
 import 'package:playlist_app/features/library/data/quick_rename_service.dart';
 import 'package:playlist_app/features/library/presentation/quick_rename/quick_rename_preview_screen.dart';
 
+import '../../../core/shared/widgets/scrollbar_drag.dart';
+
 /// Faux service : enregistre le plan reçu, sans base.
 class _FakeQuickRenameService implements QuickRenameService {
   QuickRenamePlan? applied;
@@ -51,6 +53,17 @@ void main() {
     expect(find.text('vieux titre 0 — vieil artiste'), findsOneWidget);
     expect(find.text('Nouveau titre 0 — Nouvel Artiste feat. Invité'), findsOneWidget);
     expect(find.text('Nouveau titre 1 — Nouvel Artiste feat. Invité'), findsOneWidget);
+  });
+
+  testWidgets('dragging the scrollbar thumb reaches the last change', (tester) async {
+    await tester.pumpWidget(ProviderScope(
+      overrides: [quickRenameServiceProvider.overrideWithValue(_FakeQuickRenameService())],
+      child: MaterialApp(home: QuickRenamePreviewScreen(plan: _plan(100))),
+    ));
+    await tester.pumpAndSettle();
+    expect(find.text('Nouveau titre 99 — Nouvel Artiste feat. Invité'), findsNothing);
+    await dragThumbToBottom(tester);
+    expect(find.text('Nouveau titre 99 — Nouvel Artiste feat. Invité'), findsOneWidget);
   });
 
   testWidgets('singulier pour un seul titre renommé', (tester) async {

@@ -34,7 +34,7 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
   Future<void> _run() async {
     final GoRouter router = GoRouter.of(context);
     final OnboardingPermissions permissions = ref.read(onboardingPermissionsProvider);
-    await permissions.requestNotifications(onTap: () => router.go('/space/cleanup'));
+    await permissions.requestNotifications(onTap: () => router.push('/space/cleanup'));
     final bool audioGranted = await permissions.requestAudio();
     if (!mounted) return;
     if (!audioGranted) {

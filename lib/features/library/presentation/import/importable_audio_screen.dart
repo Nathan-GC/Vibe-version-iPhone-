@@ -2,6 +2,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../core/identity/track_match_key.dart' show foldDiacritics;
+import '../../../../core/shared/widgets/fast_scrollbar.dart';
+import '../../../../core/shared/widgets/list_search_field.dart';
 import '../../../../core/storage/scanner/importable_audio_finder.dart';
 
 /// Résultat renvoyé (Navigator.pop) par [ImportableAudioScreen] ; `null` =
@@ -40,7 +42,8 @@ class _ImportableAudioScreenState extends ConsumerState<ImportableAudioScreen> {
   // la liste peut compter des milliers de fichiers, refiltrée à chaque frappe.
   List<String> _foldedNames = const [];
   Object? _error;
-  String _query = '';
+  final TextEditingController _searchController = TextEditingController();
+  final ScrollController _scrollController = ScrollController();
   // Par chemin, hors de la liste filtrée : la sélection survit à la recherche.
   final Set<String> _selected = {};
 
@@ -48,6 +51,13 @@ class _ImportableAudioScreenState extends ConsumerState<ImportableAudioScreen> {
   void initState() {
     super.initState();
     _load();
+  }
+
+  @override
+  void dispose() {
+    _searchController.dispose();
+    _scrollController.dispose();
+    super.dispose();
   }
 
   Future<void> _load() async {
@@ -140,7 +150,7 @@ class _ImportableAudioScreenState extends ConsumerState<ImportableAudioScreen> {
       );
     }
 
-    final String folded = foldDiacritics(_query.trim());
+    final String folded = foldDiacritics(_searchController.text.trim());
     final List<ImportableAudioFile> visible = [
       for (int i = 0; i < files.length; i++)
         if (folded.isEmpty || _foldedNames[i].contains(folded)) files[i],
@@ -150,35 +160,37 @@ class _ImportableAudioScreenState extends ConsumerState<ImportableAudioScreen> {
       children: [
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
-          child: TextField(
-            decoration: const InputDecoration(
-              prefixIcon: Icon(Icons.search),
-              hintText: 'Rechercher un fichier',
-              border: OutlineInputBorder(),
-              isDense: true,
-            ),
-            onChanged: (value) => setState(() => _query = value),
+          child: ListSearchField(
+            controller: _searchController,
+            results: _scrollController,
+            hintText: 'Rechercher un fichier',
+            onChanged: (_) => setState(() {}),
           ),
         ),
         Expanded(
           child: visible.isEmpty
               ? const Center(child: Text('Aucun fichier ne correspond.'))
-              : ListView.builder(
-                  itemCount: visible.length,
-                  itemBuilder: (context, index) {
-                    final ImportableAudioFile file = visible[index];
-                    return CheckboxListTile(
-                      value: _selected.contains(file.path),
-                      onChanged: (value) => _toggle(file.path, value ?? false),
-                      controlAffinity: ListTileControlAffinity.leading,
-                      title: Text(file.name, maxLines: 1, overflow: TextOverflow.ellipsis),
-                      subtitle: Text(
-                        '${file.folder.isEmpty ? 'Stockage interne' : file.folder} · ${formatImportableDate(file.modified, now)}',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    );
-                  },
+              : FastScrollbar(
+                  controller: _scrollController,
+                  child: ListView.builder(
+                    controller: _scrollController,
+                    itemCount: visible.length,
+                    itemBuilder: (context, index) {
+                      final ImportableAudioFile file = visible[index];
+                      return CheckboxListTile(
+                        value: _selected.contains(file.path),
+                        onChanged: (value) => _toggle(file.path, value ?? false),
+                        controlAffinity: ListTileControlAffinity.leading,
+                        title: Text(file.name, maxLines: 1, overflow: TextOverflow.ellipsis),
+                        subtitle: Text(
+                          '${file.folder.isEmpty ? 'Stockage interne' : file.folder} · '
+                          '${formatImportableDate(file.modified, now)}',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      );
+                    },
+                  ),
                 ),
         ),
       ],
