@@ -91,7 +91,7 @@ void main() {
         appDatabaseProvider.overrideWithValue(db),
         playerControllerProvider.overrideWith(_PausedPlayerController.new),
         playlistByIdProvider.overrideWith((ref, id) => Stream.value(playlist)),
-        playlistsProvider.overrideWith((ref) => Stream.value([playlist])),
+        allPlaylistsProvider.overrideWith((ref) => Stream.value([playlist])),
         queueTracksProvider.overrideWith((ref) async => const <Track>[]),
         trackAudioAnalysisProvider.overrideWith((ref, id) async {
           requested.add(id);

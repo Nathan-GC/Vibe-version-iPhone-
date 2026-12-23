@@ -2,13 +2,45 @@ import 'dart:convert';
 
 import 'package:dio/dio.dart';
 
+import '../../identity/track_match_key.dart' show normalizeTrackTitle;
 import '../../shared/text/title_cleaner.dart';
+import '../../storage/database/release_date.dart';
+import '../../storage/metadata_extractor/artist_name_normalizer.dart';
 import '../app_dio.dart';
 import 'itunes_artwork.dart';
 import 'label_cleaner.dart';
 import 'online_album_result.dart';
 import 'online_result_ranker.dart';
 import 'online_track_result.dart';
+
+// Ce qui sépare les noms d'un crédit à plusieurs (« A & B », « A, B feat. C »).
+// Ni « / » (AC/DC) ni « and » (Florence and the Machine).
+final RegExp _creditSeparators = RegExp(r'\s*[,&;]|\s+[\(\[]?(?:feat|ft|featuring|vs|x)\b', caseSensitive: false);
+
+/// Artiste reconnu (P5) : [credit] est [artistName], ou commence par lui suivi
+/// d'autres noms — jamais un simple préfixe (« Queen Naija » n'est pas Queen).
+/// « Earth, Wind & Fire » passe aussi pour « Earth » : rien ne le distingue d'un
+/// crédit à plusieurs, c'est le titre identique qui tranche.
+bool isCreditedArtist(String credit, String artistName) {
+  final String key = ArtistNameNormalizer.normalizeForGrouping(artistName);
+  bool isArtist(String name) => ArtistNameNormalizer.normalizeForGrouping(name) == key;
+  return isArtist(credit) || _creditSeparators.allMatches(credit).any((m) => isArtist(credit.substring(0, m.start)));
+}
+
+// « Titre - Remastered 2011 », « Titre - Live at Wembley » : l'écriture de
+// Spotify, donc des fichiers spotdl. iTunes met la même mention entre parenthèses.
+final RegExp _dashedEdition = RegExp(
+  r'\s+-\s+(?=[^-]*\b(?:remaster(?:ed)?|remix|mix|live|mono|stereo|edit|version|acoustic|acoustique|instrumental|demo)\b).*$',
+  caseSensitive: false,
+);
+
+/// Clé « même titre » : le titre normalisé sans mention d'édition ni de version
+/// (à comparer à part), ou brut s'il est entièrement entre parenthèses (une clé
+/// vide confondrait tous ces titres).
+String songTitleKey(String title) {
+  final String normalized = normalizeTrackTitle(title.replaceFirst(_dashedEdition, ''));
+  return normalized.isEmpty ? title.trim().toLowerCase() : normalized;
+}
 
 /// Recherche publique de morceaux via l'API iTunes Search (`entity=song`,
 /// sans clé requise) — utilisé par la recherche unifiée (Étape 4) quand
@@ -155,20 +187,49 @@ class MetadataApiClient {
   /// homonyme différent (vérifié empiriquement, ex. "Queen" en single de
   /// Loren Gray) — d'où le filtre exact ci-dessous plutôt qu'une confiance
   /// aveugle dans la réponse de l'API.
-  Future<List<OnlineTrackResult>> searchByArtist(String artistName, {int limit = 10, CancelToken? cancelToken}) async {
+  Future<List<OnlineTrackResult>> searchByArtist(
+    String artistName, {
+    int limit = 10,
+    CancelToken? cancelToken,
+    bool retryOnFailure = true,
+  }) async {
     if (artistName.trim().isEmpty) return const [];
 
     final Response<String> response = await _getWithRetry(
       'https://itunes.apple.com/search',
       queryParameters: {'term': artistName, 'entity': 'song', 'attribute': 'artistTerm', 'limit': limit},
       cancelToken: cancelToken,
+      retryOnFailure: retryOnFailure,
     );
 
     final Map<String, dynamic> body = jsonDecode(response.data ?? '{}') as Map<String, dynamic>;
     final List<dynamic> results = body['results'] as List<dynamic>? ?? const [];
     return results
         .cast<Map<String, dynamic>>()
-        .where((json) => _isExactArtist(json, artistName))
+        .map(_mapResult)
+        .where((result) => isCreditedArtist(result.artist, artistName))
+        .toList();
+  }
+
+  /// Titres rattachés à l'artiste [artistId] (200 au plus, dans le désordre) :
+  /// ceux où il n'est qu'invité sont compris, à l'appelant de trier.
+  Future<List<OnlineTrackResult>> lookupArtistSongs(
+    int artistId, {
+    CancelToken? cancelToken,
+    bool retryOnFailure = true,
+  }) async {
+    final Response<String> response = await _getWithRetry(
+      'https://itunes.apple.com/lookup',
+      queryParameters: {'id': artistId, 'entity': 'song', 'limit': 200},
+      cancelToken: cancelToken,
+      retryOnFailure: retryOnFailure,
+    );
+
+    final Map<String, dynamic> body = jsonDecode(response.data ?? '{}') as Map<String, dynamic>;
+    final List<dynamic> results = body['results'] as List<dynamic>? ?? const [];
+    return results
+        .cast<Map<String, dynamic>>()
+        .where((json) => json['wrapperType'] == 'track')
         .map(_mapResult)
         .toList();
   }
@@ -332,6 +393,8 @@ class MetadataApiClient {
       artist: json['artistName'] as String? ?? '',
       album: json['collectionName'] as String?,
       releaseYear: (releaseDate != null && releaseDate.length >= 4) ? int.tryParse(releaseDate.substring(0, 4)) : null,
+      releaseDate: parseReleaseDate(releaseDate),
+      artistId: json['artistId'] as int?,
       previewUrl: json['previewUrl'] as String?,
       coverArtUrl: artworkUrl100 == null ? null : ItunesArtwork.upgrade(artworkUrl100),
       genre: json['primaryGenreName'] as String?,

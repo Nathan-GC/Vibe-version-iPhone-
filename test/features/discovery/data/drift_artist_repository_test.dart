@@ -8,7 +8,7 @@ import 'package:playlist_app/core/storage/database/track_repository.dart';
 import 'package:playlist_app/core/storage/scanner/scanned_track.dart';
 import 'package:playlist_app/features/discovery/data/drift_artist_repository.dart';
 import 'package:playlist_app/features/discovery/domain/playlist_artist_candidate.dart';
-import 'package:playlist_app/features/discovery/domain/top_artist_playlist.dart';
+import 'package:playlist_app/features/discovery/domain/artist_track_count.dart';
 
 void main() {
   late AppDatabase db;
@@ -23,12 +23,7 @@ void main() {
 
   tearDown(() => db.close());
 
-  Future<void> addTrack({
-    required String id,
-    required List<String> artists,
-    String coverArtPath = '',
-    int playCount = 0,
-  }) async {
+  Future<void> addTrack({required String id, required List<String> artists}) async {
     await trackRepository.upsertTrack(
       ScannedTrack(
         id: id,
@@ -43,56 +38,33 @@ void main() {
         trimEndMs: 0,
       ),
     );
-    if (coverArtPath.isNotEmpty || playCount > 0) {
-      await (db.update(db.tracks)..where((t) => t.id.equals(id))).write(
-        TracksCompanion(
-          coverArtPath: coverArtPath.isEmpty ? const Value.absent() : Value(coverArtPath),
-          playCount: Value(playCount),
-        ),
-      );
-    }
   }
 
-  test('ranks artists by local track count, counting featurings like primary credits', () async {
+  test('counts tracks per artist, featurings like primary credits', () async {
     await addTrack(id: 't1', artists: ['Daft Punk']);
     await addTrack(id: 't2', artists: ['Daft Punk']);
     await addTrack(id: 't3', artists: ['Daft Punk', 'Pharrell Williams']);
     await addTrack(id: 't4', artists: ['Pharrell Williams']);
 
-    final List<TopArtistPlaylist> top = await artistRepository.fetchTopArtistPlaylists(limit: 7);
+    final List<ArtistTrackCount> all = await artistRepository.fetchAllArtistsWithTrackCount();
 
-    expect(top.first.artistName, 'Daft Punk');
-    expect(top.first.trackCount, 3);
-    final TopArtistPlaylist pharrell = top.firstWhere((p) => p.artistName == 'Pharrell Williams');
-    expect(pharrell.trackCount, 2);
+    expect(all.map((a) => (a.artistName, a.trackCount)), [('Daft Punk', 3), ('Pharrell Williams', 2)]);
   });
 
-  test('respects the limit parameter', () async {
-    for (int i = 0; i < 10; i++) {
-      await addTrack(id: 't$i', artists: ['Artist $i']);
+  test('chronological sort is the exact reverse of the release order, within a same year too', () async {
+    Future<void> dated(String id, String date, {int year = 1975}) async {
+      await addTrack(id: id, artists: ['Queen']);
+      await (db.update(db.tracks)..where((t) => t.id.equals(id)))
+          .write(TracksCompanion(releaseDate: Value(date), releaseYear: Value(year)));
     }
 
-    final List<TopArtistPlaylist> top = await artistRepository.fetchTopArtistPlaylists(limit: 7);
+    await dated('mars', '1975-03-01');
+    await dated('janvier', '1975-01-01');
+    await dated('decembre', '1975-12-01');
 
-    expect(top.length, 7);
-  });
+    final List<Track> tracks = await artistRepository.watchArtistTracks('Queen').first;
 
-  test('uses the most-played track cover for the artist', () async {
-    await addTrack(id: 't1', artists: ['Daft Punk'], coverArtPath: 'cover1.jpg', playCount: 2);
-    await addTrack(id: 't2', artists: ['Daft Punk'], coverArtPath: 'cover2.jpg', playCount: 9);
-    await addTrack(id: 't3', artists: ['Daft Punk'], playCount: 0);
-
-    final List<TopArtistPlaylist> top = await artistRepository.fetchTopArtistPlaylists(limit: 7);
-
-    expect(top.single.coverArtPath, 'cover2.jpg');
-  });
-
-  test('resolves to a null cover when none of the artist\'s tracks have one', () async {
-    await addTrack(id: 't1', artists: ['Daft Punk']);
-
-    final List<TopArtistPlaylist> top = await artistRepository.fetchTopArtistPlaylists(limit: 7);
-
-    expect(top.single.coverArtPath, isNull);
+    expect(tracks.map((t) => t.id), ['decembre', 'mars', 'janvier']);
   });
 
   group('fetchAllArtistNames (QA Section 3.A — case-insensitive dedup)', () {

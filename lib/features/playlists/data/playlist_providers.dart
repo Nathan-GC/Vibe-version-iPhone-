@@ -2,7 +2,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/storage/database/app_database.dart';
 import '../../../core/storage/database/database_provider.dart';
-import '../domain/playlist_category.dart';
 import '../domain/playlist_editor_entry.dart';
 import 'drift_playlist_repository.dart';
 import 'playlist_manifest_service.dart';
@@ -21,26 +20,17 @@ final Provider<PlaylistManifestService> playlistManifestServiceProvider = Provid
   return PlaylistManifestService(ref.watch(appDatabaseProvider));
 });
 
-final StreamProvider<List<Playlist>> playlistsProvider = StreamProvider<List<Playlist>>((ref) {
+/// Toutes les playlists, celles d'artiste comprises : réservé à qui doit les
+/// connaître toutes (le Lecteur, pour appliquer leur Vibe).
+final StreamProvider<List<Playlist>> allPlaylistsProvider = StreamProvider<List<Playlist>>((ref) {
   return ref.watch(playlistRepositoryProvider).watchAll();
 });
 
-/// Carrousel de "Mon espace" : ordre personnalisé, toutes familles confondues.
-final StreamProvider<List<Playlist>> carouselPlaylistsProvider = StreamProvider<List<Playlist>>((ref) {
-  return ref.watch(playlistRepositoryProvider).watchCarousel();
-});
-
-/// Carrousel d'une famille, dans l'ordre du carrousel global.
-final carouselByCategoryProvider = Provider.family<AsyncValue<List<Playlist>>, PlaylistCategory>((ref, category) {
-  return ref.watch(carouselPlaylistsProvider).whenData(
-        (playlists) => playlists.where((p) => playlistCategoryOf(p) == category).toList(),
-      );
-});
-
-/// Liste d'une famille, dans l'ordre de `watchAll` (création).
-final playlistsByCategoryProvider = Provider.family<AsyncValue<List<Playlist>>, PlaylistCategory>((ref, category) {
-  return ref.watch(playlistsProvider).whenData(
-        (playlists) => playlists.where((p) => playlistCategoryOf(p) == category).toList(),
+/// Playlists ordinaires, sans celles d'artiste : elles ne se rangent ni ne se
+/// remplissent comme les autres (D17).
+final Provider<AsyncValue<List<Playlist>>> playlistsProvider = Provider<AsyncValue<List<Playlist>>>((ref) {
+  return ref.watch(allPlaylistsProvider).whenData(
+        (playlists) => playlists.where((p) => p.artistKey == null).toList(),
       );
 });
 

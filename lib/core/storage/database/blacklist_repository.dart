@@ -75,7 +75,8 @@ class BlacklistRepository {
                       (
                         playlistId: link.playlistId,
                         position: link.position,
-                        isPendingPlacement: link.isPendingPlacement
+                        isPendingPlacement: link.isPendingPlacement,
+                        hidden: link.hidden,
                       ),
                   ],
                 ).encode(),
@@ -185,6 +186,8 @@ class _Snapshot {
             playlistId: (link as Map<String, dynamic>)['id'] as String,
             position: link['position'] as int,
             isPendingPlacement: link['pending'] as bool,
+            // Absent des instantanés écrits avant les titres masqués.
+            hidden: link['hidden'] as bool? ?? false,
           ),
       ],
     );
@@ -209,7 +212,12 @@ class _Snapshot {
         'track': track?.toJson(serializer: const _TrackSnapshotSerializer()),
         'playlists': [
           for (final PlaylistLink link in playlists)
-            {'id': link.playlistId, 'position': link.position, 'pending': link.isPendingPlacement},
+            {
+              'id': link.playlistId,
+              'position': link.position,
+              'pending': link.isPendingPlacement,
+              'hidden': link.hidden,
+            },
         ],
       });
 }

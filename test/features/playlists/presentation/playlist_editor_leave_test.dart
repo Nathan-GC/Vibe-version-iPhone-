@@ -3,12 +3,15 @@ import 'package:drift/native.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:playlist_app/core/audio_engine/player_controller.dart';
 import 'package:playlist_app/core/storage/database/app_database.dart';
 import 'package:playlist_app/core/storage/database/database_provider.dart';
 import 'package:playlist_app/core/storage/database/track_repository.dart';
 import 'package:playlist_app/features/playlists/data/playlist_providers.dart';
 import 'package:playlist_app/features/playlists/data/playlist_track_repository.dart';
 import 'package:playlist_app/features/playlists/presentation/editor/playlist_editor_screen.dart';
+
+import 'editor_harness.dart' show FakePlayer;
 
 const String _title = 'Attention, vous n\'avez pas enregistré';
 
@@ -58,12 +61,17 @@ void main() {
       ),
     );
     await tester.pumpWidget(container == null
-        ? ProviderScope(overrides: [appDatabaseProvider.overrideWithValue(db)], child: app)
+        ? ProviderScope(overrides: [
+            appDatabaseProvider.overrideWithValue(db),
+            playerControllerProvider.overrideWith(FakePlayer.new),
+          ], child: app)
         : UncontrolledProviderScope(container: container, child: app));
     await tester.tap(find.text('ouvrir'));
     await tester.pump(); // construit la route : initState lance la lecture fraîche
     await settle(tester);
   }
+
+  final Finder dialogSave = find.descendant(of: find.byType(AlertDialog), matching: find.text('Enregistrer'));
 
   Future<void> pressBack(WidgetTester tester) async {
     await tester.tap(find.byType(BackButton));
@@ -78,7 +86,10 @@ void main() {
   testWidgets('shows a track added to the playlist before opening on the very first open', (tester) async {
     await seedSavedPlusAdded(tester);
     // Provider réchauffé AVANT l'ajout : sa valeur en cache est périmée.
-    final ProviderContainer container = ProviderContainer(overrides: [appDatabaseProvider.overrideWithValue(db)]);
+    final ProviderContainer container = ProviderContainer(overrides: [
+      appDatabaseProvider.overrideWithValue(db),
+      playerControllerProvider.overrideWith(FakePlayer.new),
+    ]);
     addTearDown(container.dispose);
     final ProviderSubscription<Object?> sub = container.listen(playlistEditorEntriesProvider('p'), (_, __) {});
     await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 80)));
@@ -120,7 +131,7 @@ void main() {
     await pressBack(tester);
 
     expect(find.text(_title), findsOneWidget);
-    expect(find.text('Enregistrer'), findsOneWidget);
+    expect(dialogSave, findsOneWidget);
     expect(find.text('Enregistrer partiellement'), findsOneWidget);
     expect(find.text('Ne pas enregistrer'), findsOneWidget);
 
@@ -155,7 +166,7 @@ void main() {
     await openEditor(tester);
 
     await pressBack(tester);
-    await tester.tap(find.text('Enregistrer'));
+    await tester.tap(dialogSave);
     await settle(tester);
 
     expect(find.byType(PlaylistEditorScreen), findsNothing);

@@ -1,0 +1,6 @@
+{"resultCount": 4, "results": [
+{"wrapperType": "artist", "artistId": 5468295, "artistName": "Daft Punk"},
+{"wrapperType": "track", "artistId": 5468295, "artistName": "Daft Punk", "trackId": 696886431, "trackName": "Around the World", "collectionName": "Homework", "releaseDate": "1997-01-20T08:00:00Z"},
+{"wrapperType": "track", "artistId": 5468295, "artistName": "Daft Punk & Julian Casablancas", "trackId": 617154362, "trackName": "Instant Crush", "collectionName": "Random Access Memories", "releaseDate": "2013-05-17T07:00:00Z"},
+{"wrapperType": "track", "artistId": 479756766, "artistName": "The Weeknd", "trackId": 1440871420, "trackName": "Starboy (feat. Daft Punk)", "collectionName": "Starboy", "releaseDate": "2016-09-21T12:00:00Z"}
+]}

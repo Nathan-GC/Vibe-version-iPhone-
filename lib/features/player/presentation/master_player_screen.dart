@@ -133,13 +133,14 @@ class _MasterPlayerScreenState extends ConsumerState<MasterPlayerScreen> with Si
     // Retest QA (61b5cf1) : au passage vers une AUTRE playlist, le stream
     // `playlistByIdProvider(nouvel id)` démarre à vide — le nouveau morceau
     // s'affichait d'abord sous la Vibe précédente/neutre. La liste complète
-    // (`playlistsProvider`, déjà chargée pour Mon Espace/Découverte) contient
-    // déjà cette playlist : utilisée comme résolution immédiate le temps que
-    // le stream dédié émette. `select` : ne reconstruit que si CETTE
-    // playlist change, pas à chaque modification d'une autre.
+    // (`allPlaylistsProvider`, déjà chargée pour Mon Espace/Découverte, playlists
+    // d'artiste comprises) contient déjà cette playlist : utilisée comme
+    // résolution immédiate le temps que le stream dédié émette. `select` : ne
+    // reconstruit que si CETTE playlist change, pas à chaque modification d'une
+    // autre.
     final Playlist? fromList = playlistId == null
         ? null
-        : ref.watch(playlistsProvider.select(
+        : ref.watch(allPlaylistsProvider.select(
             (AsyncValue<List<Playlist>> all) => all.value?.where((p) => p.id == playlistId).firstOrNull,
           ));
     Playlist? playlist = playlistAsync.value ?? fromList;

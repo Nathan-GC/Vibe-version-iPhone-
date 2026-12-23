@@ -6,13 +6,8 @@ import '../../../../core/storage/database/app_database.dart';
 import '../../../discovery/data/artist_providers.dart';
 import '../../../discovery/domain/artist_filter.dart';
 import '../../../discovery/domain/artist_sort.dart';
-import '../../../discovery/domain/playlist_artist_candidate.dart';
+import '../../../discovery/presentation/artist_candidate_list.dart';
 import '../../data/playlist_providers.dart';
-
-/// Sans recherche, un artiste n'est proposé qu'à partir de ce nombre total de
-/// titres dans la bibliothèque : en dessous, la liste serait noyée sous les
-/// artistes à un ou deux morceaux (featurings isolés).
-const int kMinTracksForArtistSuggestion = 3;
 
 /// Feuille "Ajouter par artiste" de l'éditeur de playlist (Feuille de route
 /// pt.9) : sélectionner un artiste de la bibliothèque ajoute d'un coup toutes
@@ -48,15 +43,7 @@ class AddByArtistSheet extends ConsumerStatefulWidget {
 }
 
 class _AddByArtistSheetState extends ConsumerState<AddByArtistSheet> {
-  final TextEditingController _searchController = TextEditingController();
-  String _query = '';
   String? _addingArtist;
-
-  @override
-  void dispose() {
-    _searchController.dispose();
-    super.dispose();
-  }
 
   /// Récupère les morceaux de l'artiste en appelant directement
   /// [ArtistRepository] plutôt que `ref.read(artistTracksProvider(...).future)`
@@ -96,79 +83,31 @@ class _AddByArtistSheetState extends ConsumerState<AddByArtistSheet> {
 
   @override
   Widget build(BuildContext context) {
-    final AsyncValue<List<PlaylistArtistCandidate>> artistNames = ref.watch(artistsForPlaylistProvider(widget.playlistId));
-
-    return SafeArea(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text('Ajouter par artiste', style: TextStyle(fontWeight: FontWeight.bold)),
-                const SizedBox(height: 8),
-                TextField(
-                  controller: _searchController,
-                  decoration: const InputDecoration(
-                    prefixIcon: Icon(Icons.search),
-                    hintText: 'Rechercher un artiste...',
-                    isDense: true,
-                    border: OutlineInputBorder(),
-                  ),
-                  onChanged: (value) => setState(() => _query = value.trim().toLowerCase()),
-                ),
-              ],
-            ),
+    return ArtistCandidateList(
+      title: const Text('Ajouter par artiste', style: TextStyle(fontWeight: FontWeight.bold)),
+      candidates: ref.watch(artistsForPlaylistProvider(widget.playlistId)),
+      suggestable: (candidate) =>
+          candidate.totalTracks >= kMinTracksForArtistSuggestion && candidate.missingTracks > 0,
+      noSuggestionLabel: 'Rien à ajouter pour tes artistes de $kMinTracksForArtistSuggestion titres ou plus. '
+          'Pour un autre, tape son nom.',
+      itemBuilder: (context, candidate) {
+        final String artistName = candidate.artistName;
+        final bool allAdded = candidate.missingTracks == 0;
+        final bool isAdding = _addingArtist == artistName;
+        return ListTile(
+          leading: const CircleAvatar(child: Icon(Icons.person_outline)),
+          title: Text(artistName),
+          subtitle: Text(
+            allAdded
+                ? 'Déjà dans la playlist'
+                : '${candidate.missingTracks} titre${candidate.missingTracks > 1 ? 's' : ''} à ajouter',
+            style: allAdded ? TextStyle(color: Theme.of(context).disabledColor) : null,
           ),
-          Flexible(
-            child: artistNames.when(
-              data: (data) {
-                // Sans recherche : seuil + au moins un titre à ajouter. Avec
-                // recherche : tout nom correspondant, même complet ou petit —
-                // l'utilisateur cherche cet artiste précis.
-                final List<PlaylistArtistCandidate> filtered = _query.isEmpty
-                    ? data
-                        .where((c) => c.totalTracks >= kMinTracksForArtistSuggestion && c.missingTracks > 0)
-                        .toList()
-                    : data.where((c) => c.artistName.toLowerCase().contains(_query)).toList();
-                if (filtered.isEmpty) {
-                  return const Padding(padding: EdgeInsets.all(24), child: Text('Aucun artiste trouvé.'));
-                }
-                return ListView.builder(
-                  shrinkWrap: true,
-                  itemCount: filtered.length,
-                  itemBuilder: (context, index) {
-                    final PlaylistArtistCandidate candidate = filtered[index];
-                    final String artistName = candidate.artistName;
-                    final bool allAdded = candidate.missingTracks == 0;
-                    final bool isAdding = _addingArtist == artistName;
-                    return ListTile(
-                      leading: const CircleAvatar(child: Icon(Icons.person_outline)),
-                      title: Text(artistName),
-                      subtitle: Text(
-                        allAdded
-                            ? 'Déjà dans la playlist'
-                            : '${candidate.missingTracks} titre${candidate.missingTracks > 1 ? 's' : ''} à ajouter',
-                        style: allAdded ? TextStyle(color: Theme.of(context).disabledColor) : null,
-                      ),
-                      trailing: isAdding
-                          ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2))
-                          : null,
-                      onTap: _addingArtist != null ? null : () => _addArtist(artistName),
-                    );
-                  },
-                );
-              },
-              loading: () =>
-                  const Padding(padding: EdgeInsets.all(24), child: Center(child: CircularProgressIndicator())),
-              error: (error, _) => Padding(padding: const EdgeInsets.all(24), child: Text('Erreur : $error')),
-            ),
-          ),
-        ],
-      ),
+          trailing:
+              isAdding ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2)) : null,
+          onTap: _addingArtist != null ? null : () => _addArtist(artistName),
+        );
+      },
     );
   }
 }

@@ -22,11 +22,17 @@ class OrphanDetectorService {
     // cette liaison précise du critère de jointure (pas du WHERE final)
     // pour qu'un morceau seulement rattaché à elle soit toujours considéré
     // orphelin (aucune *vraie* playlist ne le référence).
+    // Une playlist d'artiste se remplit toute seule : elle ne dit pas non plus
+    // que l'utilisateur tient à un morceau.
+    final artistPlaylists = _db.selectOnly(_db.playlists)
+      ..addColumns([_db.playlists.id])
+      ..where(_db.playlists.artistKey.isNotNull());
     final query = _db.select(_db.tracks).join([
       leftOuterJoin(
         _db.playlistTracks,
         _db.playlistTracks.trackId.equalsExp(_db.tracks.id) &
-            _db.playlistTracks.playlistId.equals(kAllImportedPlaylistId).not(),
+            _db.playlistTracks.playlistId.equals(kAllImportedPlaylistId).not() &
+            _db.playlistTracks.playlistId.isNotInQuery(artistPlaylists),
       ),
     ])
       ..where(_db.playlistTracks.trackId.isNull());

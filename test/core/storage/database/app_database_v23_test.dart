@@ -7,7 +7,7 @@ import 'package:playlist_app/core/storage/database/app_database.dart';
 import 'package:playlist_app/core/storage/database/blacklist_repository.dart';
 import 'package:playlist_app/core/storage/scanner/scanned_track.dart';
 import 'package:playlist_app/core/theme/vibe_engine/vibe_engine.dart';
-import 'package:playlist_app/features/playlists/data/drift_playlist_repository.dart';
+import 'package:playlist_app/features/carousels/data/carousel_repository.dart';
 import 'package:sqlite3/sqlite3.dart' show Database, sqlite3;
 
 import 'v22_database.dart';
@@ -118,7 +118,7 @@ void main() {
 
     final AppDatabase db = openDatabase(dbFile);
     addTearDown(db.close);
-    final List<Playlist> carousel = await DriftPlaylistRepository(db).watchCarousel().first;
+    final List<Playlist> carousel = await CarouselRepository(db).watchPlaylists(kMyPlaylistsCarouselId).first;
     expect(carousel.map((p) => p.id), expectedOrder);
     expect({for (final Playlist p in carousel) p.id: p.vibeStyle}, {
       'liked-tracks': VibePreset.retro,

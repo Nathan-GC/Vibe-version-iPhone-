@@ -1,0 +1,6 @@
+{"resultCount": 4, "results": [
+{"wrapperType": "artist", "artistId": 3296287, "artistName": "Queen"},
+{"wrapperType": "track", "artistId": 3296287, "artistName": "Queen", "trackId": 1443892089, "trackName": "Under Pressure (feat. David Bowie)", "collectionName": "Sing ¡Ven y Canta! (Soundtrack Oficial De Sing: Ven Y Canta Edicion De Lujo)", "releaseDate": "1982-01-01T12:00:00Z"},
+{"wrapperType": "track", "artistId": 551695, "artistName": "David Bowie & Queen", "trackId": 696592396, "trackName": "Under Pressure", "collectionName": "The Platinum Collection", "releaseDate": "1982-01-01T12:00:00Z"},
+{"wrapperType": "track", "artistId": 3296287, "artistName": "Queen & Adam Lambert", "trackId": 1539987882, "trackName": "Bohemian Rhapsody (Live At Fire Fight Australia, ANZ Stadium, Sydney, Australia, 2020)", "collectionName": "Live At Fire Fight Australia", "releaseDate": "2020-10-01T12:00:00Z"}
+]}

@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../../core/storage/database/app_database.dart';
+import '../../../core/storage/database/track_repository.dart' show kAllImportedPlaylistId;
 import '../../../core/theme/vibe_engine/vibe_engine.dart';
 import '../domain/playlist_editor_entry.dart';
 
@@ -10,23 +11,14 @@ import '../domain/playlist_editor_entry.dart';
 /// séparé du modèle playlist existant.
 const String kLikedPlaylistId = 'liked-tracks';
 
+/// Playlists gérées par l'app : ni renommables ni supprimables.
+bool isSystemPlaylist(Playlist playlist) => playlist.id == kLikedPlaylistId || playlist.id == kAllImportedPlaylistId;
+
 /// `Playlist` est l'entité générée par Drift à partir de la table `playlists`
 /// (voir core/storage/database/app_database.dart), réutilisée directement
 /// comme entité de domaine plutôt que dupliquée.
 abstract class PlaylistRepository {
   Stream<List<Playlist>> watchAll();
-
-  /// Playlists du carrousel « Mes playlists » ([kMyPlaylistsCarouselId]) de
-  /// "Mon espace", y compris "Tous les titres importés" et toute playlist rangée
-  /// dans aucun carrousel ; jamais les playlists d'artiste. Ordre des
-  /// `carousel_items`, puis (sans position) par création, les deux playlists
-  /// système passant alors en tête.
-  Stream<List<Playlist>> watchCarousel();
-
-  /// Réordonne les playlists [orderedIds] entre elles, aux emplacements qu'elles
-  /// occupent déjà dans « Mes playlists » (les autres ne bougent pas), et écrit
-  /// toutes les positions 0..n-1 en une transaction.
-  Future<void> reorderCarousel(List<String> orderedIds);
 
   Stream<Playlist?> watchPlaylist(String playlistId);
 
@@ -50,8 +42,8 @@ abstract class PlaylistRepository {
   /// [PlaylistEditorEntry.isMissing]). Réagit aux changements des deux tables.
   Stream<List<PlaylistEditorEntry>> watchEditorEntries(String playlistId);
 
-  /// Morceaux LISIBLES uniquement, dans l'ordre — les titres grisés sont
-  /// exclus : c'est ce qui les fait sauter par le lecteur (file d'attente
+  /// Morceaux LISIBLES uniquement, dans l'ordre — les titres grisés et masqués
+  /// sont exclus : c'est ce qui les fait sauter par le lecteur (file d'attente
   /// construite à partir de cette liste).
   Future<List<Track>> fetchOrderedTracks(String playlistId);
 
@@ -74,6 +66,10 @@ abstract class PlaylistRepository {
   /// les morceaux listés gardent leur `is_pending_placement` actuel en base
   /// (contour ambre conservé).
   Future<void> commitOrder(String playlistId, List<PlaylistEditorEntry> orderedEntries, {bool keepPending = false});
+
+  /// Masque ou réaffiche un titre dans CETTE playlist seulement : sa position
+  /// ne change pas, il revient donc à sa place d'origine.
+  Future<void> setHidden(String playlistId, String trackId, {required bool hidden});
 
   /// Retire de la playlist les morceaux ajoutés depuis le dernier
   /// enregistrement (`added_since_save`) et renvoie leur nombre. Sans effet

@@ -17,51 +17,6 @@ class DriftPlaylistRepository implements PlaylistRepository {
   @override
   Stream<List<Playlist>> watchAll() => _db.select(_db.playlists).watch();
 
-  /// « Mes playlists » : ses playlists, plus celles qu'aucun carrousel ne range
-  /// (règle assurée ici, à la lecture, pour qu'aucun chemin de création ou de
-  /// suppression ne puisse l'oublier), jamais les playlists d'artiste. Ordre :
-  /// les positions enregistrées ; les playlists sans position à la fin, par
-  /// création — sauf les deux playlists système, qui passent en tête.
-  /// Tri en SQL (le `List.sort` de Dart n'est pas stable).
-  Selectable<Playlist> _myPlaylists() {
-    return _db.customSelect(
-      'SELECT p.* FROM playlists p '
-      'LEFT JOIN carousel_items i ON i.playlist_id = p.id AND i.carousel_id = ?1 '
-      'WHERE p.artist_key IS NULL AND (i.playlist_id IS NOT NULL OR NOT EXISTS ('
-      'SELECT 1 FROM carousel_items o JOIN carousels c ON c.id = o.carousel_id WHERE o.playlist_id = p.id)) '
-      'ORDER BY CASE WHEN i.position IS NOT NULL THEN 1 WHEN p.id IN (?2, ?3) THEN 0 ELSE 2 END, '
-      'i.position, p.id <> ?2, p.rowid',
-      variables: [
-        Variable.withString(kMyPlaylistsCarouselId),
-        Variable.withString(kLikedPlaylistId),
-        Variable.withString(kAllImportedPlaylistId),
-      ],
-      readsFrom: {_db.playlists, _db.carousels, _db.carouselItems},
-    ).map((row) => _db.playlists.map(row.data));
-  }
-
-  @override
-  Stream<List<Playlist>> watchCarousel() => _myPlaylists().watch();
-
-  @override
-  Future<void> reorderCarousel(List<String> orderedIds) {
-    return _db.transaction(() async {
-      final List<String> current = [for (final Playlist p in await _myPlaylists().get()) p.id];
-      // L'écran ne donne que les ids d'une famille : ils échangent entre eux les
-      // emplacements qu'ils occupent, les autres playlists ne bougent pas.
-      final Set<String> moved = orderedIds.where(current.contains).toSet();
-      final Iterator<String> next = moved.iterator;
-      final List<String> order = [
-        for (final String id in current) moved.contains(id) ? (next..moveNext()).current : id,
-      ];
-      for (int i = 0; i < order.length; i++) {
-        await _db.into(_db.carouselItems).insertOnConflictUpdate(
-              CarouselItemsCompanion.insert(carouselId: kMyPlaylistsCarouselId, playlistId: order[i], position: i),
-            );
-      }
-    });
-  }
-
   @override
   Stream<Playlist?> watchPlaylist(String playlistId) {
     return (_db.select(_db.playlists)..where((p) => p.id.equals(playlistId))).watchSingleOrNull();
@@ -70,14 +25,15 @@ class DriftPlaylistRepository implements PlaylistRepository {
   @override
   Future<Playlist?> findImportTarget(String manifestId) async {
     if (manifestId != kLikedPlaylistId && manifestId != kAllImportedPlaylistId) {
-      final Playlist? own =
-          await (_db.select(_db.playlists)..where((p) => p.id.equals(manifestId))).getSingleOrNull();
+      final Playlist? own = await (_db.select(_db.playlists)
+            ..where((p) => p.id.equals(manifestId) & p.artistKey.isNull()))
+          .getSingleOrNull();
       if (own != null) return own;
     }
     // Plusieurs forks d'une même source sont possibles : `getSingleOrNull`
     // levait une exception, on prend le plus récent.
     return (_db.select(_db.playlists)
-          ..where((p) => p.sourceManifestId.equals(manifestId))
+          ..where((p) => p.sourceManifestId.equals(manifestId) & p.artistKey.isNull())
           ..orderBy([(p) => OrderingTerm.desc(p.createdAt), (p) => OrderingTerm.desc(p.id)])
           ..limit(1))
         .getSingleOrNull();
@@ -131,6 +87,7 @@ class DriftPlaylistRepository implements PlaylistRepository {
           track: row.readTable(_db.tracks),
           isPendingPlacement: row.readTable(_db.playlistTracks).isPendingPlacement,
           addedSinceSave: row.readTable(_db.playlistTracks).addedSinceSave,
+          hidden: row.readTable(_db.playlistTracks).hidden,
           position: row.readTable(_db.playlistTracks).position,
         ),
     ];
@@ -152,7 +109,7 @@ class DriftPlaylistRepository implements PlaylistRepository {
     final List<PlaylistEditorEntry> entries = await _loadEntries(playlistId);
     return [
       for (final PlaylistEditorEntry entry in entries)
-        if (entry.track != null) entry.track!,
+        if (entry.track != null && !entry.hidden) entry.track!,
     ];
   }
 
@@ -193,6 +150,8 @@ class DriftPlaylistRepository implements PlaylistRepository {
             trackId: track.id,
             position: i,
             isPendingPlacement: Value(keepPending && (existingById[track.id]?.isPendingPlacement ?? false)),
+            // Lu en base, comme ci-dessus : l'entrée peut dater d'avant le masquage.
+            hidden: Value(existingById[track.id]!.hidden),
           ));
         } else {
           await (_db.update(_db.playlistMissingTracks)..where((m) => m.id.equals(entry.missing!.id)))
@@ -208,12 +167,23 @@ class DriftPlaylistRepository implements PlaylistRepository {
           position: next++,
           isPendingPlacement: Value(leftover.isPendingPlacement),
           addedSinceSave: Value(leftover.addedSinceSave),
+          hidden: Value(leftover.hidden),
         ));
       }
       if (rows.isNotEmpty) await _db.batch((batch) => batch.insertAll(_db.playlistTracks, rows));
 
+      // Playlist d'artiste : l'ordre chronologique ne doit plus écraser ce choix.
+      await (_db.update(_db.playlists)..where((p) => p.id.equals(playlistId) & p.artistKey.isNotNull()))
+          .write(const PlaylistsCompanion(manualOrder: Value(true)));
       await _bumpVersion(playlistId);
     });
+  }
+
+  @override
+  Future<void> setHidden(String playlistId, String trackId, {required bool hidden}) {
+    return (_db.update(_db.playlistTracks)
+          ..where((t) => t.playlistId.equals(playlistId) & t.trackId.equals(trackId)))
+        .write(PlaylistTracksCompanion(hidden: Value(hidden)));
   }
 
   @override

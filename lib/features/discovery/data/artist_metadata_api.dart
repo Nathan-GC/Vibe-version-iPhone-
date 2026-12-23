@@ -8,6 +8,7 @@ import '../../../core/networking/metadata_api_client/label_cleaner.dart';
 import '../../../core/networking/metadata_api_client/metadata_api_client.dart';
 import '../../../core/networking/metadata_api_client/online_album_result.dart';
 import '../../../core/networking/metadata_api_client/online_track_result.dart';
+import '../../../core/storage/metadata_extractor/artist_name_normalizer.dart';
 import '../domain/album_group.dart';
 import '../domain/artist_metadata.dart';
 
@@ -32,18 +33,58 @@ class ArtistMetadataApi {
   final Dio _dio;
   final MetadataApiClient _metadataApiClient;
 
-  final Map<String, List<OnlineTrackResult>> _topTracksCache = {};
+  // Requêtes en cours ou réussies, par artiste : deux demandes simultanées n'en
+  // font qu'une, un échec est oublié.
+  final Map<String, Future<List<OnlineTrackResult>>> _songsCache = {};
+  final Map<String, Future<List<OnlineTrackResult>>> _catalogCache = {};
   final Map<String, List<AlbumGroup>> _albumsCache = {};
   final Map<String, ArtistMetadata?> _metadataCache = {};
 
-  /// "Morceaux populaires" (Profil Artiste).
-  Future<List<OnlineTrackResult>> fetchTopTracks(String artistName, {int limit = 10}) async {
-    final List<OnlineTrackResult>? cached = _topTracksCache[artistName];
-    if (cached != null) return cached;
+  /// "Morceaux populaires" (Profil Artiste) : les [limit] premiers titres
+  /// DIFFÉRENTS, ceux que l'utilisateur possède compris.
+  Future<List<OnlineTrackResult>> fetchTopTracks(String artistName, {int limit = 5}) async {
+    final Map<String, OnlineTrackResult> byTitle = {};
+    for (final OnlineTrackResult song in await fetchArtistSongs(artistName)) {
+      byTitle.putIfAbsent(songTitleKey(song.title), () => song);
+    }
+    return byTitle.values.take(limit).toList();
+  }
 
-    final List<OnlineTrackResult> results = await _metadataApiClient.searchByArtist(artistName, limit: limit);
-    _topTracksCache[artistName] = results;
-    return results;
+  /// Première des deux requêtes par artiste (P5) : 200 titres, dans l'ordre de
+  /// popularité. Une seule tentative.
+  Future<List<OnlineTrackResult>> fetchArtistSongs(String artistName) {
+    return _once(
+      _songsCache,
+      artistName,
+      () => _metadataApiClient.searchByArtist(artistName, limit: 200, retryOnFailure: false),
+    );
+  }
+
+  /// Seconde requête : tous les titres de l'artiste, ceux où il n'est qu'invité
+  /// compris, d'après l'`artistId` du premier résultat à son nom exact — vide
+  /// s'il n'y en a aucun.
+  Future<List<OnlineTrackResult>> fetchArtistCatalog(String artistName) {
+    return _once(_catalogCache, artistName, () async {
+      final String key = ArtistNameNormalizer.normalizeForGrouping(artistName);
+      for (final OnlineTrackResult song in await fetchArtistSongs(artistName)) {
+        final int? id = song.artistId;
+        if (id == null || ArtistNameNormalizer.normalizeForGrouping(song.artist) != key) continue;
+        return _metadataApiClient.lookupArtistSongs(id, retryOnFailure: false);
+      }
+      return const [];
+    });
+  }
+
+  Future<List<OnlineTrackResult>> _once(
+    Map<String, Future<List<OnlineTrackResult>>> cache,
+    String artistName,
+    Future<List<OnlineTrackResult>> Function() load,
+  ) {
+    final String key = ArtistNameNormalizer.normalizeForGrouping(artistName);
+    return cache[key] ??= load().onError((Object error, StackTrace stackTrace) {
+      cache.remove(key);
+      Error.throwWithStackTrace(error, stackTrace);
+    });
   }
 
   /// "Discographie & Albums" (Profil Artiste), triée du plus récent au plus

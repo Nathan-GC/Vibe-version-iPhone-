@@ -40,6 +40,13 @@ void main() {
       expect(ArtistNameNormalizer.pickCanonical({'Celine Dion', celineNfc}), celineNfc);
       expect(ArtistNameNormalizer.pickCanonical({celineNfd, 'Celine Dion'}), celineNfc, reason: 'recomposé en NFC');
     });
+
+    test('a single spelling is kept as written', () {
+      for (final String name in ['AC/DC', 'Christine and the Queens', 'nirvana', celineNfc]) {
+        expect(ArtistNameNormalizer.pickCanonical({name}), name);
+      }
+      expect(ArtistNameNormalizer.dedupeCaseInsensitive(['AC/DC', 'daft punk', 'DAFT PUNK']), ['AC/DC', 'Daft Punk']);
+    });
   });
 
   test('the import match key (JSON playlists, greyed tracks) ignores the Unicode form too', () {

@@ -117,14 +117,15 @@ void main() {
       expect((await tracks.fetchAllTracks()).map((t) => t.id), ['b']);
       final DriftArtistRepository artists = DriftArtistRepository(db);
       expect(await artists.fetchAllArtistNames(), ['Other Artist']);
-      expect((await artists.fetchTopArtistPlaylists()).map((p) => p.artistName), ['Other Artist']);
+      expect((await artists.fetchAllArtistsWithTrackCount()).map((a) => a.artistName), ['Other Artist']);
       expect(await artists.watchArtistTracks('Protected Artist').first, isEmpty);
     });
 
     test('search does not find it', () async {
       final List<SearchResult> results = await SearchRepository(db, _OfflineMetadataApiClient()).search('Song a');
 
-      expect(results.whereType<TrackSearchResult>(), isEmpty);
+      // Recherche par mots : « Song b », d'un artiste contenant « a », peut sortir.
+      expect(results.whereType<TrackSearchResult>().map((r) => r.track.id), isNot(contains('a')));
     });
 
     test('it leaves every playlist and can never be added back to one', () async {
@@ -273,6 +274,31 @@ void main() {
 
       expect((await track('a')).toJson(), before.toJson());
       expect(await idsIn(kAllImportedPlaylistId), contains('a'));
+    });
+
+    test('a hidden title stays hidden after a round trip, in that playlist only', () async {
+      await DriftPlaylistRepository(db).setHidden('p', 'a', hidden: true);
+      await blacklist.blacklist([await track('a')], reason: BlacklistReason.manual);
+
+      await blacklist.restore(await onlyEntry());
+
+      expect((await DriftPlaylistRepository(db).fetchOrderedTracks('p')).map((t) => t.id), ['b']);
+      expect((await DriftPlaylistRepository(db).fetchOrderedTracks('q')).map((t) => t.id), ['b', 'a']);
+    });
+
+    test('a snapshot written before hidden titles (no hidden key) restores them as visible', () async {
+      await blacklist.blacklist([await track('a')], reason: BlacklistReason.manual);
+      final BlacklistedTrack entry = await onlyEntry();
+      final Map<String, dynamic> snapshot = jsonDecode(entry.trackSnapshot) as Map<String, dynamic>;
+      for (final Object? link in snapshot['playlists'] as List<dynamic>) {
+        (link as Map<String, dynamic>).remove('hidden');
+      }
+      await (db.update(db.blacklistedTracks)..where((b) => b.filePath.equals(entry.filePath)))
+          .write(BlacklistedTracksCompanion(trackSnapshot: Value(jsonEncode(snapshot))));
+
+      expect(await blacklist.restore(await onlyEntry()), RestoreOutcome.restored);
+
+      expect((await DriftPlaylistRepository(db).fetchOrderedTracks('p')).map((t) => t.id), ['a', 'b']);
     });
 
     test('a snapshot written before schema v22 (no identityLocked / overwriteOnEnrich keys) still restores', () async {

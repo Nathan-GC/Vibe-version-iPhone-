@@ -5,6 +5,8 @@ class OnlineTrackResult {
     required this.artist,
     this.album,
     this.releaseYear,
+    this.releaseDate,
+    this.artistId,
     this.previewUrl,
     this.coverArtUrl,
     this.genre,
@@ -20,12 +22,17 @@ class OnlineTrackResult {
   final String artist;
   final String? album;
   final int? releaseYear;
+  // Date de parution `AAAA-MM-JJ`, ou partielle (MusicBrainz) — range les
+  // titres d'un artiste du plus ancien au plus récent.
+  final String? releaseDate;
+  // `artistId` iTunes : permet de demander tous les titres de l'artiste.
+  final int? artistId;
   final String? previewUrl;
   final String? coverArtUrl;
   // `primaryGenreName` iTunes — alimente l'enrichissement automatique des
   // mots-clés de morceau (genre/mood/époque), voir MusicKeywordEnricher.
   final String? genre;
-  // `trackExplicitness == 'explicit'` — affiché en badge (OnlineTrackCard).
+  // `trackExplicitness == 'explicit'` — mention « explicite » (OnlineTrackRow).
   final bool isExplicit;
   // `trackNumber`/`discNumber`/`trackCount` iTunes — organisation de la
   // bibliothèque locale par ordre officiel d'album une fois enrichie

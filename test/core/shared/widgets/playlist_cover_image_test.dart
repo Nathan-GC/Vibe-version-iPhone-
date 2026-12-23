@@ -20,19 +20,25 @@ void main() {
 
   tearDown(() => db.close());
 
-  Future<void> pumpWith(WidgetTester tester, List<String> covers) async {
+  Future<void> pumpWith(
+    WidgetTester tester,
+    List<String> covers, {
+    List<String>? albums,
+    Set<int> hidden = const {},
+  }) async {
     final List<PlaylistEditorEntry> entries = [];
     for (int i = 0; i < covers.length; i++) {
       await db.into(db.tracks).insert(TracksCompanion.insert(
           id: 't$i',
           title: 'T$i',
-          album: '',
+          album: albums?[i] ?? '',
           artists: const ['A'],
           durationSeconds: 100,
           filePath: '/m/$i.mp3',
           coverArtPath: Value(covers[i])));
       final Track track = await (db.select(db.tracks)..where((t) => t.id.equals('t$i'))).getSingle();
-      entries.add(PlaylistEditorEntry(track: track, isPendingPlacement: false, position: i));
+      entries
+          .add(PlaylistEditorEntry(track: track, isPendingPlacement: false, position: i, hidden: hidden.contains(i)));
     }
     await tester.pumpWidget(ProviderScope(
       overrides: [playlistEditorEntriesProvider('p').overrideWith((ref) => Stream.value(entries))],
@@ -58,6 +64,18 @@ void main() {
     expect(images(tester), hasLength(4));
   });
 
+  testWidgets('une seule pochette par album, même si chaque titre a son fichier', (tester) async {
+    await pumpWith(
+      tester,
+      ['/c/1.jpg', '/c/2.jpg', '/c/3.jpg', '/c/4.jpg', '/c/5.jpg', '/c/6.jpg'],
+      albums: ['The Wall', 'the wall ', 'Animals', 'Meddle', 'Animals', 'More'],
+    );
+    final List<String> shown = [
+      for (final Image image in images(tester)) (image.image as ResizeImage).imageProvider.toString()
+    ];
+    expect(shown, [contains('1.jpg'), contains('3.jpg'), contains('4.jpg'), contains('6.jpg')]);
+  });
+
   testWidgets('pochettes http seulement -> repli Vibe, aucun NetworkImage', (tester) async {
     await pumpWith(tester, ['https://x.test/a.jpg', 'http://x.test/b.jpg']);
     expect(images(tester), isEmpty);
@@ -67,5 +85,12 @@ void main() {
   testWidgets('aucun NetworkImage même mêlé à des locales', (tester) async {
     await pumpWith(tester, ['https://x.test/a.jpg', '/c/1.jpg']);
     expect(images(tester).map((i) => i.image), everyElement(isNot(isA<NetworkImage>())));
+  });
+
+  testWidgets('la pochette d\'un titre masqué n\'entre pas dans la mosaïque', (tester) async {
+    await pumpWith(tester, ['/c/1.jpg', '/c/2.jpg', '/c/3.jpg', '/c/4.jpg'], hidden: {0});
+    expect(find.byType(GridView), findsNothing);
+    expect(images(tester), hasLength(1));
+    expect((images(tester).single.image as ResizeImage).imageProvider.toString(), contains('2.jpg'));
   });
 }

@@ -12,24 +12,30 @@ import '../../../core/storage/database/app_database.dart';
 ///
 /// [addedSinceSave] : morceau ajouté depuis le dernier enregistrement de
 /// l'éditeur (complet ou partiel) — toujours `false` pour un titre grisé.
+///
+/// [hidden] : masqué dans cette playlist, sauté à la lecture mais gardé à sa
+/// place — toujours `false` pour un titre grisé.
 class PlaylistEditorEntry {
   const PlaylistEditorEntry({
     required Track this.track,
     required this.isPendingPlacement,
     required this.position,
     this.addedSinceSave = false,
+    this.hidden = false,
   }) : missing = null;
 
   PlaylistEditorEntry.missing(PlaylistMissingTrack this.missing)
       : track = null,
         isPendingPlacement = false,
         addedSinceSave = false,
+        hidden = false,
         position = missing.position;
 
   final Track? track;
   final PlaylistMissingTrack? missing;
   final bool isPendingPlacement;
   final bool addedSinceSave;
+  final bool hidden;
   final int position;
 
   bool get isMissing => missing != null;

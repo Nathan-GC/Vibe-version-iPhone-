@@ -1,3 +1,4 @@
+import 'package:drift/drift.dart' show Value;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -61,7 +62,7 @@ void main() {
       overrides: [
         playerControllerProvider.overrideWith(_PlayingPlayerController.new),
         playlistByIdProvider.overrideWith((ref, id) => Stream.value(playlist)),
-        playlistsProvider.overrideWith((ref) => Stream.value([playlist])),
+        allPlaylistsProvider.overrideWith((ref) => Stream.value([playlist])),
         queueTracksProvider.overrideWith((ref) async => const <Track>[]),
       ],
       child: MaterialApp(theme: identity, home: const MasterPlayerScreen()),
@@ -85,5 +86,25 @@ void main() {
     expect(Theme.of(tester.element(find.byType(QueueScreen))).colorScheme.primary, expected.primary);
     // Ses textes ont la couleur des boutons du Lecteur, pas une nuance dérivée.
     expect(tester.widget<QueueScreen>(find.byType(QueueScreen)).color, vibeAccent);
+  });
+
+  testWidgets('an artist playlist wears its Vibe at once, before its own stream answers', (tester) async {
+    final Playlist playlist = _playlist(accentHex: 'FFFF0000').copyWith(artistKey: const Value('queen'));
+
+    await tester.pumpWidget(ProviderScope(
+      overrides: [
+        playerControllerProvider.overrideWith(_PlayingPlayerController.new),
+        playlistByIdProvider.overrideWith((ref, id) => const Stream<Playlist?>.empty()),
+        allPlaylistsProvider.overrideWith((ref) => Stream.value([playlist])),
+        queueTracksProvider.overrideWith((ref) async => const <Track>[]),
+      ],
+      child: const MaterialApp(home: MasterPlayerScreen()),
+    ));
+    await tester.pump();
+
+    expect(
+      Theme.of(tester.element(find.byType(ProgressSlider))).colorScheme.primary,
+      ColorScheme.fromSeed(seedColor: playlist.resolvedVibe.accentColor).primary,
+    );
   });
 }

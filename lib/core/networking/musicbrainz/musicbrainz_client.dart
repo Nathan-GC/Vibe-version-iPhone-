@@ -1,6 +1,7 @@
 import 'package:dio/dio.dart';
 
 import '../../shared/constants/app_constants.dart';
+import '../../storage/database/release_date.dart';
 import '../app_dio.dart';
 import '../metadata_api_client/online_track_result.dart';
 
@@ -72,6 +73,7 @@ class MusicBrainzClient {
       artist: artist,
       album: release?['title'] as String?,
       releaseYear: (date != null && date.length >= 4) ? int.tryParse(date.substring(0, 4)) : null,
+      releaseDate: parseReleaseDate(date),
       genre: tags.isEmpty ? null : tags.first['name'] as String?,
       coverArtUrl:
           releaseGroupId == null ? null : 'https://coverartarchive.org/release-group/$releaseGroupId/front-500',
@@ -99,6 +101,7 @@ class MusicBrainzClient {
       artist: result.artist,
       album: result.album,
       releaseYear: result.releaseYear,
+      releaseDate: result.releaseDate,
       genre: result.genre,
     );
   }

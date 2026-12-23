@@ -12,7 +12,7 @@ import '../../storage/database/app_database.dart';
 /// implémentation de l'écoute et de la suppression physique.
 
 /// Section 6.1 — extrait audio du fichier LOCAL (contrairement aux 20-30s
-/// en ligne de [OnlineTrackCard]) : bascule lecture/arrêt, et démarre après
+/// en ligne de [OnlineTrackRow]) : bascule lecture/arrêt, et démarre après
 /// le silence de tête déjà détecté (`trimStartMs`, voir
 /// SilenceTrimmerService) plutôt qu'au tout début du fichier.
 Future<void> toggleLocalTrackPreview(WidgetRef ref, Track track) {

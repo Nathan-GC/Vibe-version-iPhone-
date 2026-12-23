@@ -2,8 +2,12 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../features/library/data/library_providers.dart';
-import '../../identity/track_match_key.dart';
+import '../../identity/track_search.dart';
 import '../../storage/database/app_database.dart';
+import 'fast_scrollbar.dart';
+import 'list_search_field.dart';
+import 'track_cover.dart';
+import 'track_row.dart';
 
 /// Recherche d'un morceau de la bibliothèque locale pour l'associer à un
 /// titre importé (fenêtre de matching manuel, titre grisé de l'éditeur).
@@ -56,24 +60,20 @@ class _LocalTrackPickerSheetState extends ConsumerState<LocalTrackPickerSheet> {
 
   late final TextEditingController _controller = TextEditingController(text: widget.initialQuery);
   late String _query = widget.initialQuery;
+  final ScrollController _scrollController = ScrollController();
 
   @override
   void dispose() {
     _controller.dispose();
+    _scrollController.dispose();
     super.dispose();
   }
 
-  List<Track> _filter(List<Track> library) {
-    final List<String> words = foldDiacritics(_query).split(RegExp(r'\s+')).where((word) => word.isNotEmpty).toList();
-    if (words.isEmpty) return library.take(_maxResults).toList();
-    return library
-        .where((track) {
-          final String haystack = foldDiacritics('${track.title} ${track.artists.join(' ')} ${track.album}');
-          return words.every(haystack.contains);
-        })
-        .take(_maxResults)
-        .toList();
-  }
+  List<Track> _filter(List<Track> library) => library
+      .where(
+          (track) => trackMatchesSearch(title: track.title, artists: track.artists, album: track.album, query: _query))
+      .take(_maxResults)
+      .toList();
 
   @override
   Widget build(BuildContext context) {
@@ -91,24 +91,9 @@ class _LocalTrackPickerSheetState extends ConsumerState<LocalTrackPickerSheet> {
             ),
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 16),
-              child: TextField(
+              child: ListSearchField(
                 controller: _controller,
-                decoration: InputDecoration(
-                  prefixIcon: const Icon(Icons.search),
-                  hintText: 'Titre, artiste ou album',
-                  border: const OutlineInputBorder(),
-                  isDense: true,
-                  suffixIcon: _query.isEmpty
-                      ? null
-                      : IconButton(
-                          icon: const Icon(Icons.clear),
-                          tooltip: 'Effacer',
-                          onPressed: () => setState(() {
-                            _controller.clear();
-                            _query = '';
-                          }),
-                        ),
-                ),
+                hintText: 'Titre, artiste ou album',
                 onChanged: (value) => setState(() => _query = value),
               ),
             ),
@@ -118,25 +103,25 @@ class _LocalTrackPickerSheetState extends ConsumerState<LocalTrackPickerSheet> {
                 data: (tracks) {
                   final List<Track> results = _filter(tracks);
                   if (results.isEmpty) return const Center(child: Text('Aucun morceau ne correspond.'));
-                  return ListView.builder(
-                    itemCount: results.length,
-                    itemBuilder: (context, index) {
-                      final Track track = results[index];
-                      final bool unavailable = widget.unavailableIds.contains(track.id);
-                      return ListTile(
-                        enabled: !unavailable,
-                        leading: const Icon(Icons.music_note_outlined),
-                        title: Text(track.title, maxLines: 1, overflow: TextOverflow.ellipsis),
-                        subtitle: Text(
-                          unavailable
-                              ? widget.unavailableLabel
-                              : [track.artists.join(', '), if (track.album.isNotEmpty) track.album].join(' · '),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                        onTap: () => Navigator.of(context).pop(track),
-                      );
-                    },
+                  return FastScrollbar(
+                    controller: _scrollController,
+                    child: ListView.builder(
+                      controller: _scrollController,
+                      itemExtent: TrackRow.extentOf(context),
+                      itemCount: results.length,
+                      itemBuilder: (context, index) {
+                        final Track track = results[index];
+                        final bool unavailable = widget.unavailableIds.contains(track.id);
+                        return TrackRow(
+                          key: ValueKey(track.id),
+                          title: track.title,
+                          subtitle: unavailable ? widget.unavailableLabel : trackSubtitle(track.artists, track.album),
+                          cover: TrackCover(path: track.coverArtPath),
+                          dimmed: unavailable,
+                          onTap: unavailable ? null : () => Navigator.of(context).pop(track),
+                        );
+                      },
+                    ),
                   );
                 },
                 loading: () => const Center(child: CircularProgressIndicator()),

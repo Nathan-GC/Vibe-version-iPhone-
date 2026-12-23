@@ -1,4 +1,4 @@
-import 'package:drift/drift.dart' show OrderingTerm;
+import 'package:drift/drift.dart' show OrderingTerm, Value;
 import 'package:drift/native.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -84,6 +84,25 @@ void main() {
     await tester.tap(find.text('Annuler'));
     await settle(tester);
     expect(await rows(tester), isEmpty);
+
+    await dispose(tester);
+  });
+
+  testWidgets('a hidden title is shown again, then Annuler hides it instead of removing it', (tester) async {
+    await tester.runAsync(() => db.into(db.playlistTracks).insert(
+          PlaylistTracksCompanion.insert(playlistId: 'p', trackId: 't1', position: 5, hidden: const Value(true)),
+        ));
+    await openSheet(tester);
+    await tester.tap(find.text('Mix'));
+    await settle(tester);
+
+    expect(find.text('"Ma chanson" est réaffiché dans la playlist "Mix"'), findsOneWidget);
+    expect((await rows(tester)).single.hidden, isFalse);
+
+    await tester.tap(find.text('Annuler'));
+    await settle(tester);
+    final PlaylistTrack after = (await rows(tester)).single;
+    expect((after.hidden, after.position), (true, 5));
 
     await dispose(tester);
   });

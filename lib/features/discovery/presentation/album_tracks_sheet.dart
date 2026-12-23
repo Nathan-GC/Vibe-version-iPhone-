@@ -3,7 +3,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/networking/metadata_api_client/online_track_result.dart';
 import '../../../core/platform/app_platform.dart';
-import '../../../core/shared/widgets/online_track_card.dart';
+import '../../../core/shared/widgets/add_to_playlist_sheet.dart';
+import '../../../core/shared/widgets/online_track_row.dart';
+import '../../../core/shared/widgets/track_cover.dart';
 import '../../../core/storage/database/app_database.dart';
 import '../data/artist_providers.dart';
 import '../domain/album_group.dart';
@@ -51,16 +53,7 @@ class AlbumTracksSheet extends ConsumerWidget {
             child: Row(
               children: [
                 if (album.artworkUrl != null) ...[
-                  ClipRRect(
-                    borderRadius: BorderRadius.circular(6),
-                    child: Image.network(
-                      album.artworkUrl!,
-                      width: 48,
-                      height: 48,
-                      fit: BoxFit.cover,
-                      semanticLabel: "Pochette de l'album ${album.album}",
-                    ),
-                  ),
+                  TrackCover.online(url: album.artworkUrl),
                   const SizedBox(width: 12),
                 ],
                 Expanded(
@@ -93,7 +86,7 @@ class AlbumTracksSheet extends ConsumerWidget {
                             : ListView.builder(
                                 shrinkWrap: true,
                                 itemCount: data.length,
-                                itemBuilder: (context, index) => _DiscographyTrackCard(track: data[index]),
+                                itemBuilder: (context, index) => _DiscographyTrackRow(track: data[index]),
                               ),
                         loading: () => Padding(
                           padding: const EdgeInsets.all(24),
@@ -113,22 +106,18 @@ class AlbumTracksSheet extends ConsumerWidget {
 /// Titre de la discographie en ligne : le bouton "+" ne s'affiche que si le
 /// morceau est déjà présent dans la bibliothèque locale — l'app est
 /// locale-first et ne peut télécharger que 30s d'extrait, ajouter un titre
-/// non possédé à une playlist n'aurait donc aucun sens (voir
-/// online_track_actions.dart).
-class _DiscographyTrackCard extends ConsumerWidget {
-  const _DiscographyTrackCard({required this.track});
+/// non possédé à une playlist n'aurait donc aucun sens.
+class _DiscographyTrackRow extends ConsumerWidget {
+  const _DiscographyTrackRow({required this.track});
 
   final OnlineTrackResult track;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final AsyncValue<Track?> localMatch =
-        ref.watch(localTrackMatchProvider((title: track.title, artist: track.artist)));
-    final bool isLocal = localMatch.value != null;
-
-    return OnlineTrackCard(
+    final Track? local = ref.watch(localTrackMatchProvider((title: track.title, artist: track.artist))).value;
+    return OnlineTrackRow(
       track: track,
-      onAdd: isLocal ? () => addOnlineTrackToPlaylist(context, ref, track) : null,
+      onAdd: local == null ? null : () => AddToPlaylistSheet.show(context, local.id),
     );
   }
 }

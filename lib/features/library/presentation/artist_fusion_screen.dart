@@ -4,7 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/identity/track_match_key.dart';
 import '../../../core/storage/database/track_repository.dart';
 import '../../discovery/data/artist_providers.dart';
-import '../../discovery/domain/top_artist_playlist.dart';
+import '../../discovery/domain/artist_track_count.dart';
 
 /// Fusion d'artistes — déplacée des Réglages vers la zone d'importation de
 /// la Bibliothèque (bouton sous "Importer des MP3", voir LibraryScreen) :
@@ -239,7 +239,7 @@ class _ArtistFusionScreenState extends ConsumerState<ArtistFusionScreen> {
   }
 
   Widget _buildManual(BuildContext context) {
-    final AsyncValue<List<TopArtistPlaylist>> artists = ref.watch(allArtistsWithTrackCountProvider);
+    final AsyncValue<List<ArtistTrackCount>> artists = ref.watch(allArtistsWithTrackCountProvider);
     final String foldedQuery = foldForArtistSearch(_query);
 
     return Column(
@@ -286,14 +286,14 @@ class _ArtistFusionScreenState extends ConsumerState<ArtistFusionScreen> {
           child: artists.when(
             data: (data) {
               if (data.isEmpty) return const Center(child: Text('Aucun artiste.'));
-              final List<TopArtistPlaylist> filtered = foldedQuery.isEmpty
+              final List<ArtistTrackCount> filtered = foldedQuery.isEmpty
                   ? data
                   : data.where((a) => foldForArtistSearch(a.artistName).contains(foldedQuery)).toList();
               if (filtered.isEmpty) return const Center(child: Text('Aucun artiste ne correspond.'));
               return ListView.builder(
                 itemCount: filtered.length,
                 itemBuilder: (context, index) {
-                  final TopArtistPlaylist artist = filtered[index];
+                  final ArtistTrackCount artist = filtered[index];
                   final bool selected = _selected.contains(artist.artistName);
                   return ListTile(
                     selected: selected,

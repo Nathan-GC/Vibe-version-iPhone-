@@ -1,33 +1,113 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/audio_engine/player_controller.dart';
+import '../../../core/networking/metadata_api_client/metadata_api_client.dart' show songTitleKey;
 import '../../../core/networking/metadata_api_client/online_track_result.dart';
-import '../../../core/shared/widgets/add_to_playlist_sheet.dart';
-import '../../../core/shared/widgets/online_track_card.dart';
+import '../../../core/networking/metadata_api_client/track_match_confidence.dart';
+import '../../../core/shared/widgets/fast_scrollbar.dart';
+import '../../../core/shared/widgets/online_track_row.dart';
 import '../../../core/shared/widgets/skeleton_loader.dart';
+import '../../../core/shared/widgets/track_cover.dart';
 import '../../../core/storage/database/app_database.dart';
+import '../../carousels/data/artist_playlist_providers.dart';
+import '../../carousels/data/artist_playlist_repository.dart';
+import '../../playlists/data/playlist_providers.dart';
+import '../../playlists/data/playlist_repository.dart';
 import '../data/artist_providers.dart';
 import '../domain/album_group.dart';
 import '../domain/artist_filter.dart';
 import '../domain/artist_metadata.dart';
 import '../domain/artist_sort.dart';
 import 'album_tracks_sheet.dart';
-import 'online_track_actions.dart';
+import 'owned_track_row.dart';
 
 /// Tab 1 : profil d'un artiste — agrège tous les morceaux où il est crédité
 /// (y compris en featuring), avec filtres/tri et shimmer de chargement.
-class ArtistProfileScreen extends ConsumerStatefulWidget {
+class ArtistProfileScreen extends StatelessWidget {
   const ArtistProfileScreen({super.key, required this.artistName});
 
   final String artistName;
 
+  /// Seule façon d'écrire l'adresse de la fiche : un « / », « ? », « # » ou
+  /// « % » dans un nom la casserait (P12).
+  static String locationFor(String artistName) => '/discovery/artist/${Uri.encodeComponent(artistName)}';
+
   @override
-  ConsumerState<ArtistProfileScreen> createState() => _ArtistProfileScreenState();
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: Text(artistName)),
+      body: ArtistProfileView(artistName: artistName),
+    );
+  }
 }
 
-class _ArtistProfileScreenState extends ConsumerState<ArtistProfileScreen> {
+const EdgeInsets _inset = EdgeInsets.symmetric(horizontal: 16);
+
+/// Contenu de la fiche artiste, sans `Scaffold` : sert aussi à la page
+/// « Artiste » d'une playlist d'artiste.
+class ArtistProfileView extends ConsumerStatefulWidget {
+  const ArtistProfileView({super.key, required this.artistName});
+
+  final String artistName;
+
+  @override
+  ConsumerState<ArtistProfileView> createState() => _ArtistProfileViewState();
+}
+
+class _ArtistProfileViewState extends ConsumerState<ArtistProfileView> {
   ArtistFilter _filter = ArtistFilter.all;
   ArtistSort _sort = ArtistSort.chronological;
+  final ScrollController _scrollController = ScrollController();
+
+  @override
+  void dispose() {
+    _scrollController.dispose();
+    super.dispose();
+  }
+
+  /// Lecture entière d'un titre possédé, dans la playlist de l'artiste (sa Vibe,
+  /// ses titres masqués). [order] : la liste affichée, sinon l'ordre de la
+  /// playlist. Un titre masqué touché ici est lu quand même, en premier.
+  Future<void> _play(Track track, {List<Track>? order}) async {
+    final ArtistPlaylistRepository artists = ref.read(artistPlaylistRepositoryProvider);
+    final PlaylistRepository playlists = ref.read(playlistRepositoryProvider);
+    final PlayerController player = ref.read(playerControllerProvider.notifier);
+    final Playlist playlist = await artists.ensure(widget.artistName);
+    final List<Track> playable = await playlists.fetchOrderedTracks(playlist.id);
+    final Set<String> playableIds = {for (final Track t in playable) t.id};
+    final List<Track> queue = order?.where((t) => playableIds.contains(t.id)).toList() ?? playable;
+    int index = queue.indexWhere((t) => t.id == track.id);
+    if (index < 0) {
+      queue.insert(0, track);
+      index = 0;
+    }
+    await player.playPlaylist(playlist.id, queue, startIndex: index);
+  }
+
+  Widget _row(Track track, {List<Track>? order}) =>
+      OwnedTrackRow(track: track, onTap: () => _play(track, order: order));
+
+  List<Widget> _libraryRows(List<Track> tracks) {
+    if (_filter != ArtistFilter.albums) {
+      if (tracks.isEmpty) return const [Padding(padding: _inset, child: Text('Aucun morceau.'))];
+      return [for (final Track track in tracks) _row(track, order: tracks)];
+    }
+    final List<AlbumGroup> groups = groupTracksByAlbum(tracks);
+    if (groups.isEmpty) return const [Padding(padding: _inset, child: Text('Aucun album.'))];
+    // L'ordre affiché est celui des albums, pas celui de la liste reçue.
+    final List<Track> shown = [for (final AlbumGroup group in groups) ...group.tracks];
+    return [
+      for (final AlbumGroup group in groups) ...[
+        Padding(
+          padding: _inset,
+          child: Text('${group.album} (${group.releaseYear})', style: Theme.of(context).textTheme.titleMedium),
+        ),
+        for (final Track track in group.tracks) _row(track, order: shown),
+        const SizedBox(height: 16),
+      ],
+    ];
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -35,39 +115,40 @@ class _ArtistProfileScreenState extends ConsumerState<ArtistProfileScreen> {
     final AsyncValue<List<Track>> tracks = ref.watch(
       artistTracksProvider((artistName: widget.artistName, filter: _filter, sort: _sort)),
     );
-    // Section 5.3 : les extraits en ligne ne doivent suggérer que des titres
-    // absents de la bibliothèque locale — comparaison sur tous les morceaux
-    // locaux de l'artiste (`ArtistFilter.all`), indépendamment du filtre/tri
-    // actuellement sélectionné dans les chips ci-dessous.
-    final AsyncValue<List<Track>> allLocalTracks = ref.watch(
+    // Tous les titres possédés, quels que soient le filtre et le tri choisis :
+    // ils servent à les reconnaître parmi les plus connus.
+    final AsyncValue<List<Track>> owned = ref.watch(
       artistTracksProvider((artistName: widget.artistName, filter: ArtistFilter.all, sort: ArtistSort.chronological)),
     );
-    final Set<String> localTrackTitles = {
-      for (final track in allLocalTracks.value ?? const <Track>[]) track.title.trim().toLowerCase(),
-    };
 
-    return Scaffold(
-      appBar: AppBar(title: Text(widget.artistName)),
-      body: ListView(
-        padding: const EdgeInsets.all(16),
+    return FastScrollbar(
+      controller: _scrollController,
+      child: ListView(
+        controller: _scrollController,
+        padding: const EdgeInsets.symmetric(vertical: 16),
         children: [
-          _ArtistHeader(metadata: metadata),
+          Padding(padding: _inset, child: _ArtistHeader(metadata: metadata)),
           const SizedBox(height: 20),
-          _TopTracksSection(artistName: widget.artistName, localTrackTitles: localTrackTitles),
+          _TopTracksSection(artistName: widget.artistName, owned: owned.value ?? const [], ownedRow: _row),
           const SizedBox(height: 20),
-          _DiscographySection(artistName: widget.artistName),
+          Padding(padding: _inset, child: _DiscographySection(artistName: widget.artistName)),
           const SizedBox(height: 20),
-          Text('Dans ta bibliothèque', style: Theme.of(context).textTheme.titleMedium),
+          Padding(
+            padding: _inset,
+            child: Text('Dans ta bibliothèque', style: Theme.of(context).textTheme.titleMedium),
+          ),
           const SizedBox(height: 12),
-          _FilterChips(selected: _filter, onChanged: (f) => setState(() => _filter = f)),
+          Padding(
+            padding: _inset,
+            child: _FilterChips(selected: _filter, onChanged: (f) => setState(() => _filter = f)),
+          ),
           const SizedBox(height: 12),
-          _SortDropdown(selected: _sort, onChanged: (s) => setState(() => _sort = s)),
+          Padding(padding: _inset, child: _SortDropdown(selected: _sort, onChanged: (s) => setState(() => _sort = s))),
           const SizedBox(height: 16),
-          tracks.when(
-            data: (data) =>
-                _filter == ArtistFilter.albums ? _AlbumSections(tracks: data) : _FlatTrackList(tracks: data),
-            loading: () => Column(children: List.generate(6, (_) => const SkeletonLoader())),
-            error: (error, _) => Text('Erreur de chargement : $error'),
+          ...tracks.when(
+            data: _libraryRows,
+            loading: () => [for (int i = 0; i < 6; i++) const Padding(padding: _inset, child: SkeletonLoader())],
+            error: (error, _) => [Padding(padding: _inset, child: Text('Erreur de chargement : $error'))],
           ),
         ],
       ),
@@ -89,17 +170,7 @@ class _ArtistHeader extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             if (data.artworkUrl != null) ...[
-              ClipRRect(
-                borderRadius: BorderRadius.circular(12),
-                child: Image.network(
-                  data.artworkUrl!,
-                  semanticLabel: 'Illustration de ${data.name}',
-                  width: 64,
-                  height: 64,
-                  fit: BoxFit.cover,
-                  errorBuilder: (context, error, stackTrace) => const SizedBox(width: 64, height: 64),
-                ),
-              ),
+              TrackCover.online(url: data.artworkUrl, size: 64),
               const SizedBox(width: 12),
             ],
             Expanded(
@@ -128,16 +199,26 @@ class _ArtistHeader extends StatelessWidget {
   }
 }
 
-/// "Morceaux populaires" — top titres iTunes de l'artiste (découverte, pas la
-/// bibliothèque locale). Cartes réutilisant [OnlineTrackCard] telles quelles :
-/// extrait 30s, badge explicite, bouton "+" (voir online_track_actions.dart).
-/// Section 5.3 : ne montre que les titres absents de [localTrackTitles],
-/// jamais un doublon d'un morceau déjà téléchargé.
+/// « Titres les plus connus » : les premiers titres iTunes de l'artiste, dans
+/// cet ordre. Un titre possédé se lit en entier ; les autres, en extrait.
 class _TopTracksSection extends ConsumerWidget {
-  const _TopTracksSection({required this.artistName, required this.localTrackTitles});
+  const _TopTracksSection({required this.artistName, required this.owned, required this.ownedRow});
 
   final String artistName;
-  final Set<String> localTrackTitles;
+  final List<Track> owned;
+  final Widget Function(Track track) ownedRow;
+
+  /// Même titre sans mention d'édition ni invité, et même version : « Under
+  /// Pressure (feat. David Bowie) » est « Under Pressure », un live non.
+  Track? _ownedVersionOf(OnlineTrackResult online) {
+    final String key = songTitleKey(online.title);
+    for (final Track track in owned) {
+      if (songTitleKey(track.title) == key && TrackMatchConfidence.sameVersionKeywords(track.title, online.title)) {
+        return track;
+      }
+    }
+    return null;
+  }
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -145,23 +226,29 @@ class _TopTracksSection extends ConsumerWidget {
     final Color accent = Theme.of(context).colorScheme.primary;
 
     return topTracks.when(
-      data: (allData) {
-        final List<OnlineTrackResult> data =
-            allData.where((track) => !localTrackTitles.contains(track.title.trim().toLowerCase())).toList();
+      data: (data) {
         if (data.isEmpty) return const SizedBox.shrink();
         return Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text('Morceaux populaires', style: Theme.of(context).textTheme.titleMedium?.copyWith(color: accent)),
-            const SizedBox(height: 8),
-            ...data.map(
-              (track) => OnlineTrackCard(track: track, onAdd: () => addOnlineTrackToPlaylist(context, ref, track)),
+            Padding(
+              padding: _inset,
+              child: Text(
+                'Titres les plus connus',
+                style: Theme.of(context).textTheme.titleMedium?.copyWith(color: accent),
+              ),
             ),
+            const SizedBox(height: 8),
+            for (final OnlineTrackResult online in data)
+              switch (_ownedVersionOf(online)) {
+                final Track local => ownedRow(local),
+                null => OnlineTrackRow(track: online),
+              },
           ],
         );
       },
       loading: () => Padding(
-        padding: const EdgeInsets.symmetric(vertical: 12),
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
         child: LinearProgressIndicator(color: accent),
       ),
       // Discret : cette section est un bonus de découverte, pas une donnée
@@ -192,7 +279,8 @@ class _DiscographySection extends ConsumerWidget {
             Text('Discographie', style: Theme.of(context).textTheme.titleMedium?.copyWith(color: accent)),
             const SizedBox(height: 8),
             SizedBox(
-              height: 190,
+              // Suit la taille du texte : en dur, les légendes débordaient.
+              height: 146 + MediaQuery.textScalerOf(context).scale(44),
               child: ListView.separated(
                 scrollDirection: Axis.horizontal,
                 itemCount: data.length,
@@ -227,26 +315,7 @@ class _AlbumTile extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            ClipRRect(
-              borderRadius: BorderRadius.circular(8),
-              child: AspectRatio(
-                aspectRatio: 1,
-                child: album.artworkUrl != null
-                    ? Image.network(
-                        album.artworkUrl!,
-                        semanticLabel: 'Pochette de ${album.album}',
-                        fit: BoxFit.cover,
-                        errorBuilder: (context, error, stackTrace) => Container(
-                          color: Theme.of(context).colorScheme.surfaceContainerHighest,
-                          child: const Icon(Icons.album_outlined),
-                        ),
-                      )
-                    : Container(
-                        color: Theme.of(context).colorScheme.surfaceContainerHighest,
-                        child: const Icon(Icons.album_outlined),
-                      ),
-              ),
-            ),
+            TrackCover.online(url: album.artworkUrl, size: 140),
             const SizedBox(height: 6),
             Text(album.album,
                 maxLines: 1, overflow: TextOverflow.ellipsis, style: Theme.of(context).textTheme.bodyMedium),
@@ -292,97 +361,24 @@ class _SortDropdown extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Row(
+    // Passe à la ligne en grand texte.
+    return Wrap(
+      crossAxisAlignment: WrapCrossAlignment.center,
       children: [
         const Text('Trier par : '),
-        DropdownButton<ArtistSort>(
-          value: selected,
-          items: ArtistSort.values.map((sort) => DropdownMenuItem(value: sort, child: Text(sort.label))).toList(),
-          onChanged: (value) {
-            if (value != null) onChanged(value);
-          },
+        // Large comme son plus long choix, sans dépasser l'écran en grand texte.
+        IntrinsicWidth(
+          child: DropdownButton<ArtistSort>(
+            isExpanded: true,
+            itemHeight: null,
+            value: selected,
+            items: ArtistSort.values.map((sort) => DropdownMenuItem(value: sort, child: Text(sort.label))).toList(),
+            onChanged: (value) {
+              if (value != null) onChanged(value);
+            },
+          ),
         ),
       ],
-    );
-  }
-}
-
-class _FlatTrackList extends StatelessWidget {
-  const _FlatTrackList({required this.tracks});
-
-  final List<Track> tracks;
-
-  @override
-  Widget build(BuildContext context) {
-    if (tracks.isEmpty) return const Text('Aucun morceau.');
-    return Column(children: tracks.map((track) => _TrackTile(track: track)).toList());
-  }
-}
-
-class _AlbumSections extends StatelessWidget {
-  const _AlbumSections({required this.tracks});
-
-  final List<Track> tracks;
-
-  @override
-  Widget build(BuildContext context) {
-    final List<AlbumGroup> groups = groupTracksByAlbum(tracks);
-    if (groups.isEmpty) return const Text('Aucun album.');
-
-    return Column(
-      children: groups.map((group) {
-        return Padding(
-          padding: const EdgeInsets.only(bottom: 16),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text('${group.album} (${group.releaseYear})', style: Theme.of(context).textTheme.titleMedium),
-              ...group.tracks.map((track) => _TrackTile(track: track)),
-            ],
-          ),
-        );
-      }).toList(),
-    );
-  }
-}
-
-/// Morceau de la bibliothèque locale de l'artiste — contrairement aux cartes
-/// de découverte ([OnlineTrackCard], "Morceaux populaires"/discographie), ce
-/// morceau est déjà possédé : le bouton "+" ajoute donc directement, sans
-/// passer par la résolution de correspondance locale d'`addOnlineTrackToPlaylist`.
-class _TrackTile extends StatelessWidget {
-  const _TrackTile({required this.track});
-
-  final Track track;
-
-  @override
-  Widget build(BuildContext context) {
-    final bool isCollaboration = track.artists.length > 1;
-    return ListTile(
-      leading: track.trackNumber > 0
-          ? SizedBox(
-              width: 24,
-              child: Text(
-                '${track.trackNumber}',
-                textAlign: TextAlign.center,
-                style: Theme.of(context).textTheme.bodySmall,
-              ),
-            )
-          : null,
-      title: Text(track.title),
-      subtitle: isCollaboration ? Text(track.artists.join(', ')) : null,
-      trailing: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          if (isCollaboration)
-            const Padding(padding: EdgeInsets.only(right: 4), child: Icon(Icons.people_outline, size: 18)),
-          IconButton(
-            icon: const Icon(Icons.add_circle_outline),
-            tooltip: 'Ajouter à une playlist',
-            onPressed: () => AddToPlaylistSheet.show(context, track.id),
-          ),
-        ],
-      ),
     );
   }
 }

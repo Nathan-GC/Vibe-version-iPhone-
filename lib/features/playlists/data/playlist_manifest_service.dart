@@ -89,11 +89,16 @@ class PlaylistManifestService {
 
   /// "Accepter la mise à jour" : remplace le contenu de la playlist (morceaux
   /// ET titres grisés) par celui du manifeste entrant, met à jour `version`.
+  /// Un titre masqué toujours présent le reste.
   Future<Playlist> applyUpdate(String playlistId, PlaylistManifest incoming, List<String?> resolution) async {
     await _db.transaction(() async {
+      final List<PlaylistTrack> hiddenRows = await (_db.select(_db.playlistTracks)
+            ..where((t) => t.playlistId.equals(playlistId) & t.hidden.equals(true)))
+          .get();
       await (_db.delete(_db.playlistTracks)..where((t) => t.playlistId.equals(playlistId))).go();
       await (_db.delete(_db.playlistMissingTracks)..where((m) => m.playlistId.equals(playlistId))).go();
-      await _writeEntries(playlistId, incoming.tracks, resolution);
+      await _writeEntries(playlistId, incoming.tracks, resolution,
+          hidden: {for (final PlaylistTrack row in hiddenRows) row.trackId});
       await (_db.update(_db.playlists)..where((p) => p.id.equals(playlistId)))
           .write(PlaylistsCompanion(version: Value(incoming.version)));
     });
@@ -149,7 +154,8 @@ class PlaylistManifestService {
   /// `resolution[i]` est renseigné, titre grisé sinon. Un morceau déjà placé
   /// plus haut (doublon) n'est pas réinséré — clé primaire (playlist,
   /// morceau).
-  Future<void> _writeEntries(String playlistId, List<ManifestTrackRef> refs, List<String?> resolution) async {
+  Future<void> _writeEntries(String playlistId, List<ManifestTrackRef> refs, List<String?> resolution,
+      {Set<String> hidden = const {}}) async {
     if (resolution.length != refs.length) {
       throw ArgumentError('Résolution incomplète : ${resolution.length} choix pour ${refs.length} titres');
     }
@@ -167,6 +173,7 @@ class PlaylistManifestService {
           trackId: trackId,
           position: i,
           isPendingPlacement: const Value(false),
+          hidden: Value(hidden.contains(trackId)),
         ));
       } else {
         missing.add(PlaylistMissingTracksCompanion.insert(

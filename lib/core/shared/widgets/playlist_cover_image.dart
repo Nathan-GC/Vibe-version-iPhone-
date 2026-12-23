@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -13,9 +14,10 @@ import 'local_cover_image.dart';
 
 /// Visuel de couverture d'une playlist (Design System — PlaylistCard) :
 /// pochette personnalisée si définie (`playlist.coverImagePath`), sinon un
-/// composite 2x2 de 4 pochettes locales distinctes (1 à 3 : la première en pleine carte), sinon un repli
-/// générique stylisé selon la Vibe de la playlist (aucun morceau avec
-/// pochette, ou playlist vide). Toujours carrée — enrober dans un
+/// composite 2x2 des pochettes locales de 4 albums (1 à 3 : la première en
+/// pleine carte), sinon un repli générique stylisé selon la Vibe de la playlist (aucun morceau avec
+/// pochette, ou playlist vide ; une silhouette pour un artiste). Les titres masqués
+/// ne comptent pas. Toujours carrée — enrober dans un
 /// `AspectRatio(aspectRatio: 1)` si le parent n'impose pas déjà ce ratio.
 ///
 /// Images décodées à taille de vignette (Lot 1.1) : en pleine résolution,
@@ -65,19 +67,26 @@ class _CompositeFallback extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final AsyncValue<List<PlaylistEditorEntry>> entries = ref.watch(playlistEditorEntriesProvider(playlist.id));
-    // On filtre AVANT de limiter : des titres sans pochette en tête ne doivent
-    // pas empêcher la mosaïque. Doublons écartés (même album répété), et seules
-    // les pochettes locales comptent (une URL http n'est jamais chargée).
-    final List<String> covers = (entries.value ?? const [])
-        .map((entry) => entry.track?.coverArtPath ?? '')
-        .where((path) => path.isNotEmpty && !isRemoteCoverPath(path))
-        .toSet()
-        .take(4)
-        .toList();
+    // Une seule pochette par album : chaque titre a son propre fichier, même
+    // quand l'image est la même. On filtre AVANT de limiter : des titres sans
+    // pochette en tête ne doivent pas empêcher la mosaïque. Seules les pochettes
+    // locales comptent (une URL http n'est jamais chargée).
+    final Map<String, String> coverOfAlbum = {};
+    for (final PlaylistEditorEntry(:track, :hidden) in entries.value ?? const []) {
+      final String path = track?.coverArtPath ?? '';
+      if (hidden || path.isEmpty || isRemoteCoverPath(path) || coverOfAlbum.containsValue(path)) continue;
+      final String album = track!.album.trim().toLowerCase();
+      coverOfAlbum.putIfAbsent(album.isEmpty ? path : album, () => path);
+      if (coverOfAlbum.length == 4) break;
+    }
+    final List<String> covers = coverOfAlbum.values.toList();
 
     final Widget child;
     if (covers.isEmpty) {
-      child = _VibePlaceholder(vibe: playlist.resolvedVibe);
+      child = _VibePlaceholder(
+        vibe: playlist.resolvedVibe,
+        icon: playlist.artistKey == null ? Icons.queue_music : Icons.person_outline,
+      );
     } else if (covers.length < 4) {
       // 1 à 3 pochettes : la première en pleine carte plutôt qu'un quart d'image.
       child = _CoverTile(path: covers.first, decodeWidth: PlaylistCoverImage._coverDecodeWidth);
@@ -98,6 +107,8 @@ class _CompositeGrid extends StatelessWidget {
   Widget build(BuildContext context) {
     return GridView.count(
       crossAxisCount: 2,
+      // Sinon la grille reprend les marges système (barre d'état) dans la pochette.
+      padding: EdgeInsets.zero,
       physics: const NeverScrollableScrollPhysics(),
       children: [
         for (final String path in coverPaths) _CoverTile(path: path, decodeWidth: PlaylistCoverImage._tileDecodeWidth)
@@ -128,9 +139,10 @@ class _CoverTile extends StatelessWidget {
 }
 
 class _VibePlaceholder extends StatelessWidget {
-  const _VibePlaceholder({required this.vibe});
+  const _VibePlaceholder({required this.vibe, required this.icon});
 
   final VibeVisual vibe;
+  final IconData icon;
 
   @override
   Widget build(BuildContext context) {
@@ -138,7 +150,12 @@ class _VibePlaceholder extends StatelessWidget {
       decoration: BoxDecoration(
         gradient: LinearGradient(colors: vibe.gradientColors, begin: Alignment.topLeft, end: Alignment.bottomRight),
       ),
-      child: Center(child: Icon(Icons.queue_music, color: vibe.accentColor, size: 40)),
+      // L'icône suit la taille : 40 dp sur une carte, moins dans une liste.
+      child: LayoutBuilder(
+        builder: (context, box) => Center(
+          child: Icon(icon, color: vibe.accentColor, size: math.min(40, box.maxWidth * 0.45)),
+        ),
+      ),
     );
   }
 }

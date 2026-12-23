@@ -1,3 +1,4 @@
+import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:playlist_app/core/storage/database/app_database.dart';
@@ -45,5 +46,18 @@ void main() {
 
     expect((await read('a')).toJson(), before.copyWith(windowRain: false).toJson());
     expect((await read('b')).toJson(), other.toJson());
+  });
+
+  test('updateWindowBackgroundImagePath writes and clears only the window image column', () async {
+    await db.update(db.playlists).write(const PlaylistsCompanion(customBackgroundImagePath: Value('/c.jpg')));
+
+    await repo.updateWindowBackgroundImagePath('a', '/m/window_backgrounds/a_1.jpg');
+    expect((await read('a')).windowBackgroundImagePath, '/m/window_backgrounds/a_1.jpg');
+    expect((await read('a')).customBackgroundImagePath, '/c.jpg');
+    expect((await read('a')).vibeStyle, VibePreset.newOled);
+
+    await repo.updateWindowBackgroundImagePath('a', '');
+    expect((await read('a')).windowBackgroundImagePath, '');
+    expect((await read('a')).customBackgroundImagePath, '/c.jpg');
   });
 }

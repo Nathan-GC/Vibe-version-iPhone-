@@ -27,6 +27,8 @@ class TrackActionsSheet extends ConsumerWidget {
     this.currentPlaylistId,
     this.onChanged,
     this.showChangeCategory = false,
+    this.isHidden = false,
+    this.onToggleHidden,
   });
 
   final Track track;
@@ -48,12 +50,19 @@ class TrackActionsSheet extends ConsumerWidget {
   /// qui affiche et filtre ces catégories.
   final bool showChangeCategory;
 
+  /// Titre masqué dans la playlist affichée, et geste « Masquer » / « Réafficher »
+  /// (page d'édition). Sans geste, la ligne n'est pas proposée.
+  final bool isHidden;
+  final VoidCallback? onToggleHidden;
+
   static Future<void> show(
     BuildContext context,
     Track track, {
     String? currentPlaylistId,
     VoidCallback? onChanged,
     bool showChangeCategory = false,
+    bool isHidden = false,
+    VoidCallback? onToggleHidden,
   }) {
     return showModalBottomSheet<void>(
       context: context,
@@ -69,6 +78,8 @@ class TrackActionsSheet extends ConsumerWidget {
         currentPlaylistId: currentPlaylistId,
         onChanged: onChanged,
         showChangeCategory: showChangeCategory,
+        isHidden: isHidden,
+        onToggleHidden: onToggleHidden,
       ),
     );
   }
@@ -172,6 +183,15 @@ class TrackActionsSheet extends ConsumerWidget {
               title: const Text('Ajouter à une playlist'),
               onTap: () => _addToPlaylist(context),
             ),
+            if (onToggleHidden != null)
+              ListTile(
+                leading: Icon(isHidden ? Icons.visibility_outlined : Icons.visibility_off_outlined),
+                title: Text(isHidden ? 'Réafficher' : 'Masquer dans cette playlist'),
+                onTap: () {
+                  Navigator.of(context).pop();
+                  onToggleHidden!();
+                },
+              ),
             if (currentPlaylistId != null)
               ListTile(
                 leading: const Icon(Icons.playlist_remove),

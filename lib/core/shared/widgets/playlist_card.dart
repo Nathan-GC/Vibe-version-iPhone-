@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../../features/carousels/data/artist_playlist_providers.dart';
 import '../../../features/playlists/data/playlist_providers.dart';
 import '../../../features/playlists/domain/playlist_editor_entry.dart';
 import '../../audio_engine/player_controller.dart';
@@ -25,6 +26,8 @@ final Set<String> _launchingPlaylistIds = {};
 Future<void> playPlaylistAndNavigate(BuildContext context, WidgetRef ref, Playlist playlist) async {
   if (!_launchingPlaylistIds.add(playlist.id)) return;
   try {
+    // Le contenu d'une playlist d'artiste suit la bibliothèque : à jour avant de jouer.
+    if (playlist.artistKey != null) await ref.read(artistPlaylistRepositoryProvider).sync(playlist.id);
     final List<Track> tracks = await ref.read(playlistRepositoryProvider).fetchOrderedTracks(playlist.id);
     if (tracks.isEmpty) {
       if (context.mounted) {
@@ -42,36 +45,82 @@ Future<void> playPlaylistAndNavigate(BuildContext context, WidgetRef ref, Playli
   }
 }
 
+/// Sous-titre d'une playlist : « 12 titres », « 12 titres · 3 introuvables ».
+/// Les titres masqués ne comptent pas, ni l'auteur ni la version n'apparaissent.
+String playlistCountLabel(List<PlaylistEditorEntry> entries) {
+  final int missing = entries.where((e) => e.isMissing).length;
+  final int count = entries.where((e) => !e.isMissing && !e.hidden).length;
+  return '$count titre${count > 1 ? 's' : ''}'
+      '${missing > 0 ? ' · $missing introuvable${missing > 1 ? 's' : ''}' : ''}';
+}
+
+const double _titleHeight = 1.25;
+const double _subtitleHeight = 1.35;
+
+double _lineHeight(TextScaler scaler, TextStyle style, double height) =>
+    (scaler.scale(style.fontSize!) * height).ceilToDouble();
+
+/// En grand texte, un titre ou « · 3 introuvables » ne tient plus sur une ligne.
+int _lines(TextScaler scaler) => scaler.scale(10) > 13 ? 2 : 1;
+
 /// Carte verticale d'une playlist (Design System, charte Spotify) : pochette
-/// carrée en haut, titre en gras et sous-titre gris en dessous. Utilisée
-/// aussi bien dans les carrousels horizontaux (Mon espace, Découverte) qu'en
-/// grille.
+/// carrée en haut, titre en gras et sous-titre gris en dessous.
 ///
-/// Convention de gestes commune à toute l'app (retest QA 61b5cf1) :
-///  - appui simple, n'importe où sur la carte (pochette, titre,
-///    sous-titre) = LECTURE immédiate ([onTap], en pratique
+/// Gestes, les mêmes dans tous les carrousels :
+///  - appui simple = LECTURE immédiate ([onTap], en pratique
 ///    [playPlaylistAndNavigate]) ;
-///  - appui long = SEUL accès à la vue détaillée ([onLongPress] : éditeur de
-///    playlist, fiche artiste, feuille d'actions d'un morceau).
-/// Exception : les listes réordonnables (éditeur de playlist, carrousel de
-/// Mon espace — [onLongPress] null) où l'appui long reste réservé au
-/// glisser-déposer.
+///  - appui long = page d'édition ([onLongPress]).
+/// Pendant la modification d'un carrousel, les deux sont nuls : l'appui ne
+/// lance rien et maintenir une carte la déplace.
 ///
-/// Une seule zone tactile (un seul InkWell) : l'ancienne distinction
-/// pochette = lecture / titre = édition (Section 3.3) est abandonnée.
+/// Une seule zone tactile (un seul InkWell).
 class PlaylistCard extends StatelessWidget {
-  const PlaylistCard({super.key, required this.playlist, required this.onTap, this.onLongPress, this.width = 152});
+  const PlaylistCard({
+    super.key,
+    required this.playlist,
+    required this.onTap,
+    this.onLongPress,
+    this.subtitle,
+    this.width = defaultWidth,
+  });
+
+  static const double defaultWidth = 152;
 
   final Playlist playlist;
-  final VoidCallback onTap;
-
-  /// Null = aucun geste d'appui long sur la carte (ex. carrousel réordonnable
-  /// de Mon espace, où l'appui long démarre le glisser-déposer).
+  final VoidCallback? onTap;
   final VoidCallback? onLongPress;
+
+  /// Remplace le nombre de titres (carrousels d'artistes).
+  final String? subtitle;
   final double width;
+
+  /// Hauteur d'une carte à l'échelle de texte courante, pour les listes
+  /// horizontales : en dur, elle débordait en grand texte.
+  static double heightOf(BuildContext context, {double width = defaultWidth}) {
+    final TextScaler scaler = MediaQuery.textScalerOf(context);
+    final TextTheme theme = Theme.of(context).textTheme;
+    final double text = _lineHeight(scaler, theme.titleMedium!, _titleHeight) +
+        _lineHeight(scaler, theme.bodySmall!, _subtitleHeight);
+    return width + AppSpacing.s + 2 + text * _lines(scaler);
+  }
 
   @override
   Widget build(BuildContext context) {
+    final TextTheme theme = Theme.of(context).textTheme;
+    final int lines = _lines(MediaQuery.textScalerOf(context));
+    final TextStyle titleStyle = theme.titleMedium!.copyWith(height: _titleHeight);
+    final TextStyle subtitleStyle = theme.bodySmall!.copyWith(height: _subtitleHeight);
+
+    // Strut forcé : un emoji ou un caractère d'une police de repli ne doit pas
+    // dépasser la hauteur annoncée par [heightOf].
+    Widget text(String value, TextStyle style) => Text(
+          value,
+          maxLines: lines,
+          overflow: TextOverflow.ellipsis,
+          style: style,
+          strutStyle: StrutStyle.fromTextStyle(style, forceStrutHeight: true),
+        );
+
     return SizedBox(
       width: width,
       child: InkWell(
@@ -86,51 +135,19 @@ class PlaylistCard extends StatelessWidget {
               child: PlaylistCoverImage(playlist: playlist),
             ),
             const SizedBox(height: AppSpacing.s),
-            Text(
-              playlist.title,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: Theme.of(context).textTheme.titleMedium,
-            ),
+            text(playlist.title, titleStyle),
             const SizedBox(height: 2),
-            _PlaylistSubtitle(playlist: playlist),
+            Consumer(
+              builder: (context, ref, _) {
+                // Flux pas encore chargé : rien, plutôt qu'un « 0 titre » un instant.
+                final List<PlaylistEditorEntry>? entries =
+                    subtitle == null ? ref.watch(playlistEditorEntriesProvider(playlist.id)).value : null;
+                return text(subtitle ?? (entries == null ? '' : playlistCountLabel(entries)), subtitleStyle);
+              },
+            ),
           ],
         ),
       ),
-    );
-  }
-}
-
-class _PlaylistSubtitle extends ConsumerWidget {
-  const _PlaylistSubtitle({required this.playlist});
-
-  final Playlist playlist;
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final AsyncValue<List<PlaylistEditorEntry>> entries = ref.watch(playlistEditorEntriesProvider(playlist.id));
-    final List<PlaylistEditorEntry>? loaded = entries.value;
-    final String by = playlist.originalCreator == null ? 'Toi' : '@${playlist.originalCreator}';
-    // Flux pas encore chargé : pas de compteur (sinon "0 morceau" un instant).
-    if (loaded == null) {
-      return Text(
-        'Par $by',
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
-        style: Theme.of(context).textTheme.bodySmall,
-      );
-    }
-    final List<PlaylistEditorEntry> all = loaded;
-    // Morceaux lisibles d'un côté, titres importés introuvables (grisés) de
-    // l'autre : ces derniers ne sont jamais joués.
-    final int missing = all.where((e) => e.isMissing).length;
-    final int count = all.length - missing;
-
-    return Text(
-      'Par $by • $count morceau${count > 1 ? 'x' : ''}${missing > 0 ? ' · $missing grisé${missing > 1 ? 's' : ''}' : ''}',
-      maxLines: 1,
-      overflow: TextOverflow.ellipsis,
-      style: Theme.of(context).textTheme.bodySmall,
     );
   }
 }

@@ -14,7 +14,7 @@ part 'preview_player_controller.g.dart';
 ///
 /// `keepAlive: true` — sans ça, ce Notifier est auto-dispose et n'est gardé
 /// en vie que tant qu'un widget le `watch` en continu ; les seuls watchers
-/// sont des `OnlineTrackCard` imbriqués dans des listes issues de providers
+/// sont des `OnlineTrackRow` imbriqués dans des listes issues de providers
 /// réseau (résultats de recherche, top titres d'artiste...) qui se
 /// reconstruisent fréquemment, au risque de faire tomber brièvement le
 /// nombre d'abonnés à 0 et déclencher un dispose en plein chargement.
@@ -42,7 +42,7 @@ class PreviewPlayerController extends _$PreviewPlayerController {
     return null;
   }
 
-  /// [urlOrPath] : URL distante (previews iTunes 20-30s, [OnlineTrackCard])
+  /// [urlOrPath] : URL distante (previews iTunes 20-30s, [OnlineTrackRow])
   /// ou chemin de fichier local (extrait d'un morceau déjà téléchargé,
   /// Section 6.1, voir TrackActionsSheet) — distingués par le même critère
   /// "http" que partout ailleurs dans l'app (ex. Tracks.coverArtPath).

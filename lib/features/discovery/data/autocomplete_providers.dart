@@ -2,12 +2,11 @@ import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/networking/metadata_api_client/metadata_api_client.dart';
-import '../../../core/storage/database/database_provider.dart';
-import '../domain/autocomplete_suggestion.dart';
 import 'autocomplete_repository.dart';
+import 'search_providers.dart';
 
 final Provider<AutocompleteRepository> autocompleteRepositoryProvider = Provider<AutocompleteRepository>((ref) {
-  return AutocompleteRepository(ref.watch(appDatabaseProvider), MetadataApiClient());
+  return AutocompleteRepository(ref.watch(searchRepositoryProvider), MetadataApiClient());
 });
 
 /// Texte tapé en direct, à chaque frappe — pilote seulement l'affichage
@@ -35,17 +34,15 @@ class DebouncedAutocompleteQuery extends Notifier<String> {
 final NotifierProvider<DebouncedAutocompleteQuery, String> debouncedAutocompleteQueryProvider =
     NotifierProvider<DebouncedAutocompleteQuery, String>(DebouncedAutocompleteQuery.new);
 
-/// Suggestions d'autocomplétion pour le texte débouncé courant. `autoDispose`
-/// recrée ce provider à chaque changement de texte — l'ancienne instance est
-/// alors disposée, ce qui annule son `CancelToken` Dio encore en vol (voir
-/// `ref.onDispose` ci-dessous) : la réponse obsolète ne peut jamais s'afficher
-/// après une réponse plus récente.
-final autocompleteSuggestionsProvider = FutureProvider.autoDispose<List<AutocompleteSuggestion>>((ref) async {
-  final String query = ref.watch(debouncedAutocompleteQueryProvider);
-  if (query.trim().length < 2) return const [];
+/// Suggestions pour le texte débouncé courant : celles de la bibliothèque, puis
+/// complétées en ligne. Chaque changement de texte annule la requête en vol :
+/// une réponse périmée ne s'affiche jamais après une plus récente.
+final autocompleteSuggestionsProvider = StreamProvider.autoDispose<Suggestions>((ref) {
+  final String query = ref.watch(debouncedAutocompleteQueryProvider).trim();
+  if (query.length < 2) return Stream.value((library: const [], online: const []));
 
   final CancelToken cancelToken = CancelToken();
-  ref.onDispose(() => cancelToken.cancel());
+  ref.onDispose(cancelToken.cancel);
 
   return ref.watch(autocompleteRepositoryProvider).suggest(query, cancelToken: cancelToken);
 });

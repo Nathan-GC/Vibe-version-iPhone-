@@ -7,6 +7,9 @@ enum AddTrackResult {
   /// Morceau inséré en dernière position de la playlist.
   added,
 
+  /// Morceau masqué dans cette playlist : réaffiché à sa place.
+  shownAgain,
+
   /// Morceau déjà dans la playlist : rien n'est écrit, sa position est conservée.
   alreadyPresent,
 
@@ -32,15 +35,24 @@ class PlaylistTrackRepository {
   /// renvoyait en fin de playlist) : [AddTrackResult.alreadyPresent], position
   /// inchangée. Un ajout est marqué `added_since_save` jusqu'à la prochaine
   /// sauvegarde de l'éditeur.
+  ///
+  /// Un titre masqué est réaffiché à sa place ([AddTrackResult.shownAgain]) :
+  /// l'utilisateur demande explicitement à l'avoir.
   Future<AddTrackResult> addTrack(String playlistId, String trackId) {
     return _db.transaction(() async {
       if ((await _inLibrary([trackId])).isEmpty) return AddTrackResult.notInLibrary;
-      final bool present = await (_db.selectOnly(_db.playlistTracks)
-            ..addColumns([_db.playlistTracks.trackId])
-            ..where(_db.playlistTracks.playlistId.equals(playlistId) & _db.playlistTracks.trackId.equals(trackId)))
-          .get()
-          .then((rows) => rows.isNotEmpty);
-      if (present) return AddTrackResult.alreadyPresent;
+      final PlaylistTrack? present = await (_db.select(_db.playlistTracks)
+            ..where((t) => t.playlistId.equals(playlistId) & t.trackId.equals(trackId)))
+          .getSingleOrNull();
+      if (present != null) {
+        if (!present.hidden) return AddTrackResult.alreadyPresent;
+        // Pas `added_since_save` : « quitter sans enregistrer » retirerait le
+        // titre au lieu de le remasquer.
+        await (_db.update(_db.playlistTracks)
+              ..where((t) => t.playlistId.equals(playlistId) & t.trackId.equals(trackId)))
+            .write(const PlaylistTracksCompanion(hidden: Value(false)));
+        return AddTrackResult.shownAgain;
+      }
       final int nextPosition = await _nextPosition(playlistId);
       await _db.into(_db.playlistTracks).insert(
             PlaylistTracksCompanion.insert(

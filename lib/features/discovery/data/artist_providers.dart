@@ -7,8 +7,8 @@ import '../domain/album_group.dart';
 import '../domain/artist_filter.dart';
 import '../domain/artist_metadata.dart';
 import '../domain/artist_sort.dart';
+import '../domain/artist_track_count.dart';
 import '../domain/playlist_artist_candidate.dart';
-import '../domain/top_artist_playlist.dart';
 import 'artist_metadata_api.dart';
 import 'artist_repository.dart';
 import 'drift_artist_repository.dart';
@@ -49,21 +49,16 @@ final albumTracksProvider = FutureProvider.autoDispose.family<List<OnlineTrackRe
 });
 
 /// Artistes avec leurs compteurs (total / manquants) pour la playlist donnée —
-/// filtre de "Ajouter par artiste". Pas de flux réactif : la feuille se ferme
-/// dès qu'un artiste est ajouté.
+/// filtre de "Ajouter par artiste", et sans playlist (`null`) liste de la
+/// feuille d'un carrousel d'artistes. Pas de flux réactif : la bibliothèque ne
+/// change pas pendant qu'une de ces feuilles est ouverte.
 final artistsForPlaylistProvider =
-    FutureProvider.autoDispose.family<List<PlaylistArtistCandidate>, String>((ref, playlistId) {
+    FutureProvider.autoDispose.family<List<PlaylistArtistCandidate>, String?>((ref, playlistId) {
   return ref.watch(artistRepositoryProvider).fetchArtistsForPlaylist(playlistId);
-});
-
-/// Carrousel "Suggestions d'artistes" de Découverte (Section 5.2) — remplace
-/// l'ancien moteur basé sur les mots-clés (supprimé, voir Section 5.1).
-final topArtistPlaylistsProvider = FutureProvider.autoDispose<List<TopArtistPlaylist>>((ref) {
-  return ref.watch(artistRepositoryProvider).fetchTopArtistPlaylists();
 });
 
 /// Écran de Fusion Manuelle (Section 4, Réglages) — `autoDispose` : inutile
 /// de garder cette liste en mémoire une fois l'écran fermé.
-final allArtistsWithTrackCountProvider = FutureProvider.autoDispose<List<TopArtistPlaylist>>((ref) {
+final allArtistsWithTrackCountProvider = FutureProvider.autoDispose<List<ArtistTrackCount>>((ref) {
   return ref.watch(artistRepositoryProvider).fetchAllArtistsWithTrackCount();
 });

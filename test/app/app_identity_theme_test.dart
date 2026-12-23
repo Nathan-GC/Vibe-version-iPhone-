@@ -74,7 +74,7 @@ void main() {
         purgeCheckOnLaunchProvider.overrideWith((ref) async {}),
         playerControllerProvider.overrideWith(() => player),
         playlistByIdProvider.overrideWith((ref, id) => Stream.value(playlists[id])),
-        playlistsProvider.overrideWith((ref) => Stream.value(playlists.values.toList())),
+        allPlaylistsProvider.overrideWith((ref) => Stream.value(playlists.values.toList())),
       ],
       child: const PlaylistApp(),
     ));

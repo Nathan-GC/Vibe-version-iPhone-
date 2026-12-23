@@ -3,9 +3,12 @@ import 'package:drift/native.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:playlist_app/core/audio_engine/player_controller.dart';
 import 'package:playlist_app/core/storage/database/app_database.dart';
 import 'package:playlist_app/core/storage/database/database_provider.dart';
 import 'package:playlist_app/features/playlists/presentation/editor/playlist_editor_screen.dart';
+
+import 'editor_harness.dart' show FakePlayer;
 
 void main() {
   late AppDatabase db;
@@ -38,13 +41,16 @@ void main() {
     addTearDown(tester.view.reset);
 
     await tester.pumpWidget(ProviderScope(
-      overrides: [appDatabaseProvider.overrideWithValue(db)],
+      overrides: [
+        appDatabaseProvider.overrideWithValue(db),
+        playerControllerProvider.overrideWith(FakePlayer.new),
+      ],
       child: const MaterialApp(home: PlaylistEditorScreen(playlistId: 'p')),
     ));
     await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
     await tester.pumpAndSettle();
 
-    await tester.tap(find.byTooltip('Réorganisation intelligente'));
+    await tester.tap(find.text('Réorganiser'));
     await tester.pumpAndSettle();
     // Temps 1 : sélection par simple appui (le long-appui reste aux actions du titre).
     for (final String title in ['Track 2', 'Track 5', 'Track 8']) {

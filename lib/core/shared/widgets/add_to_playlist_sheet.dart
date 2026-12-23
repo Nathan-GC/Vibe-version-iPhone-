@@ -5,6 +5,7 @@ import '../../storage/database/app_database.dart';
 import '../../storage/database/track_repository.dart';
 import '../../theme/vibe_engine/vibe_engine.dart';
 import '../../../features/playlists/data/playlist_providers.dart';
+import '../../../features/playlists/data/playlist_repository.dart';
 import '../../../features/playlists/data/playlist_track_repository.dart';
 
 /// Tronque un titre à [maxLength] caractères, suivi de « … » s'il est plus long.
@@ -62,24 +63,33 @@ class AddToPlaylistSheet extends ConsumerWidget {
                     final NavigatorState navigator = Navigator.of(context);
                     final Color errorColor = Theme.of(context).colorScheme.error;
                     final PlaylistTrackRepository playlistTracks = ref.read(playlistTrackRepositoryProvider);
+                    final PlaylistRepository playlistRepository = ref.read(playlistRepositoryProvider);
                     final TrackRepository tracks = ref.read(trackRepositoryProvider);
 
                     final AddTrackResult result = await playlistTracks.addTrack(playlist.id, trackId);
                     final String title = (await tracks.findById(trackId))?.title ?? '';
                     navigator.pop();
 
-                    final SnackBar snackBar = switch (result) {
-                      AddTrackResult.added => SnackBar(
-                          content: Text('"${truncateTitle(title)}" a été ajouté à la playlist "${playlist.title}"'),
-                          action: SnackBarAction(
-                            label: 'Annuler',
-                            onPressed: () => playlistTracks.removeTrack(playlist.id, trackId),
-                          ),
+                    SnackBar undoable(String message, VoidCallback undo) => SnackBar(
+                          content: Text(message),
+                          action: SnackBarAction(label: 'Annuler', onPressed: undo),
                           // Un SnackBar à action est `persist` par défaut : sans
                           // ceci il ne se ferme jamais et l'alerte suivante
                           // (doublon) resterait invisible en file derrière.
                           persist: false,
                           duration: const Duration(seconds: 4),
+                        );
+
+                    final SnackBar snackBar = switch (result) {
+                      AddTrackResult.added => undoable(
+                          '"${truncateTitle(title)}" a été ajouté à la playlist "${playlist.title}"',
+                          () => playlistTracks.removeTrack(playlist.id, trackId),
+                        ),
+                      // Il était dans la playlist : annuler le remasque, le
+                      // retirer lui ferait perdre sa place.
+                      AddTrackResult.shownAgain => undoable(
+                          '"${truncateTitle(title)}" est réaffiché dans la playlist "${playlist.title}"',
+                          () => playlistRepository.setHidden(playlist.id, trackId, hidden: true),
                         ),
                       AddTrackResult.alreadyPresent => SnackBar(
                           content: const Text('Ce titre est déjà présent dans la playlist'),

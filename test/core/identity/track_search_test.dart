@@ -32,6 +32,15 @@ void main() {
     expect(matches('love adele'), isFalse);
   });
 
+  test('ignores punctuation, except when there is nothing else', () {
+    expect(matches('acdc', title: 'Thunderstruck', artists: const ['AC/DC']), isTrue);
+    expect(matches('ac/dc', title: 'Thunderstruck', artists: const ['ACDC']), isTrue);
+    expect(matches('dont stop', title: 'Don\'t Stop Me Now'), isTrue);
+    expect(matches('don’t', title: 'Don\'t Stop Me Now'), isTrue);
+    expect(matches('!!!', artists: const ['!!!']), isTrue);
+    expect(matches('!!!'), isFalse);
+  });
+
   test('an empty or blank query matches everything', () {
     expect(matches(''), isTrue);
     expect(matches('   '), isTrue);
@@ -39,5 +48,14 @@ void main() {
 
   test('does not match on unrelated text', () {
     expect(matches('daft punk'), isFalse);
+  });
+
+  test('matches on the album only when it is given', () {
+    bool withAlbum(String query) =>
+        trackMatchesSearch(title: 'Halo', artists: const ['Beyoncé'], album: 'Été à Paris', query: query);
+    expect(withAlbum('ete paris'), isTrue);
+    expect(withAlbum('halo ete'), isTrue);
+    expect(withAlbum('londres'), isFalse);
+    expect(matches('paris'), isFalse);
   });
 }

@@ -10,10 +10,12 @@ import '../../theme/vibe_engine/vibe_engine.dart';
 import '../metadata_extractor/artist_name_normalizer.dart';
 import '../scanner/scanned_track.dart';
 import 'app_database.dart';
+import 'artist_playlist_follower.dart';
 import 'database_provider.dart';
 import 'library_category.dart';
 import 'missing_playlist_track_reconciler.dart';
 import 'quick_rename_change.dart';
+import 'release_date.dart';
 import 'track_enricher.dart';
 
 final Provider<TrackRepository> trackRepositoryProvider = Provider<TrackRepository>((ref) {
@@ -31,7 +33,7 @@ const String kAllImportedPlaylistId = 'all-imported-tracks';
 
 /// Appartenance d'un morceau à une playlist, mémorisée à sa mise en liste
 /// noire pour l'y remettre à l'identique (BlacklistRepository.restore).
-typedef PlaylistLink = ({String playlistId, int position, bool isPendingPlacement});
+typedef PlaylistLink = ({String playlistId, int position, bool isPendingPlacement, bool hidden});
 
 /// Écrit un [ScannedTrack] en base et tient `track_artists` synchronisé avec
 /// le tableau `artists` de la track — c'est ce qui permet à un morceau en
@@ -238,6 +240,7 @@ class TrackRepository {
           trackId: trackId,
           position: link.position,
           isPendingPlacement: Value(link.isPendingPlacement),
+          hidden: Value(link.hidden),
         ));
   }
 
@@ -491,8 +494,11 @@ class TrackRepository {
     final String normalizedArtist = ArtistNameNormalizer.normalize(artist);
 
     await _db.transaction(() async {
+      final String date = (await findById(trackId))?.releaseDate ?? '';
+      final bool dateContradicted = releaseYear != null && date.isNotEmpty && !date.startsWith('$releaseYear');
       await (_db.update(_db.tracks)..where((t) => t.id.equals(trackId))).write(
         TracksCompanion(
+          releaseDate: dateContradicted ? const Value('') : const Value.absent(),
           title: Value(title),
           artists: Value([normalizedArtist]),
           album: album == null ? const Value.absent() : Value(album),
@@ -654,6 +660,7 @@ class TrackRepository {
 
     await (_db.update(_db.tracks)..where((t) => t.id.equals(trackId))).write(
       TracksCompanion(
+        releaseDate: _mergedDate(track, match),
         album: (track.album.isEmpty && (match.album?.isNotEmpty ?? false)) ? Value(match.album!) : const Value.absent(),
         releaseYear:
             (track.releaseYear == 0 && match.releaseYear != null) ? Value(match.releaseYear!) : const Value.absent(),
@@ -675,6 +682,11 @@ class TrackRepository {
     return true;
   }
 
+  Value<String> _mergedDate(Track track, OnlineTrackResult match) {
+    final String date = mergeReleaseDate(track.releaseDate, match.releaseDate, onlyYear: lockedReleaseYear(track));
+    return date == track.releaseDate ? const Value.absent() : Value(date);
+  }
+
   /// Écriture du mode écrasement de [enrichFromOnlineMetadata] : [match] a déjà
   /// été jugé fiable. Une valeur à 0 ou négative est « inconnue » (comme pour
   /// [applyRescanResult]) : jamais écrite par-dessus une valeur connue.
@@ -694,6 +706,7 @@ class TrackRepository {
       TracksCompanion(
         album: album == null ? const Value.absent() : Value(album),
         releaseYear: year == null ? const Value.absent() : Value(year),
+        releaseDate: match.releaseDate == null ? const Value.absent() : Value(match.releaseDate!),
         coverArtPath: cover == null ? const Value.absent() : Value(cover),
         trackNumber: trackNumber == null ? const Value.absent() : Value(trackNumber),
         discNumber: discNumber == null ? const Value.absent() : Value(discNumber),
@@ -753,6 +766,7 @@ class TrackRepository {
           title: Value(match.title),
           artists: Value([correctedArtist]),
           requiresUserReview: const Value(false),
+          releaseDate: _mergedDate(track, match),
           album:
               (track.album.isEmpty && (match.album?.isNotEmpty ?? false)) ? Value(match.album!) : const Value.absent(),
           releaseYear:
@@ -802,6 +816,8 @@ class TrackRepository {
     if (changes.isEmpty) return 0;
     return _db.transaction<int>(() async {
       int modified = 0;
+      // Par ancien artiste (clé) : par qui chaque titre l'a remplacé.
+      final Map<String, Set<String?>> replacements = {};
       for (final QuickRenameChange change in changes) {
         final Track? track = await findById(change.trackId);
         if (track == null) continue;
@@ -813,6 +829,18 @@ class TrackRepository {
           if (name.isNotEmpty && !artists.contains(name)) artists.add(name);
         }
         final bool wasToRename = libraryCategoryOf(track) == LibraryCategory.toRename;
+
+        final Set<String> oldKeys = {for (final String a in track.artists) ArtistNameNormalizer.normalizeForGrouping(a)};
+        for (int i = 0; i < track.artists.length; i++) {
+          final String key = ArtistNameNormalizer.normalizeForGrouping(track.artists[i]);
+          // Même artiste écrit autrement, sinon le nouveau venu à sa place ;
+          // null : simplement retiré du titre.
+          final String? next = artists.where((a) => ArtistNameNormalizer.normalizeForGrouping(a) == key).firstOrNull ??
+              (i < artists.length && !oldKeys.contains(ArtistNameNormalizer.normalizeForGrouping(artists[i]))
+                  ? artists[i]
+                  : null);
+          (replacements[key] ??= {}).add(next);
+        }
 
         await (_db.update(_db.tracks)..where((t) => t.id.equals(track.id))).write(
           TracksCompanion(
@@ -841,6 +869,13 @@ class TrackRepository {
           artists: artists,
         );
         modified++;
+      }
+      // Suivi seulement si tous les titres touchés ont reçu le même artiste.
+      for (final MapEntry<String, Set<String?>> entry in replacements.entries) {
+        final Set<String?> names = entry.value;
+        if (names.contains(null)) continue;
+        if (names.map((n) => ArtistNameNormalizer.normalizeForGrouping(n!)).toSet().length != 1) continue;
+        await ArtistPlaylistFollower(_db).follow(entry.key, names.first!);
       }
       return modified;
     });
@@ -934,6 +969,9 @@ class TrackRepository {
           ]);
         });
       }
+      for (final MapEntry<String, String> entry in canonicalByVariant.entries) {
+        await ArtistPlaylistFollower(_db).follow(entry.key, entry.value);
+      }
     });
 
     return mergedGroups;
@@ -978,6 +1016,9 @@ class TrackRepository {
               TrackArtistsCompanion.insert(trackId: track.id, artistName: remapped[i], position: i),
           ]);
         });
+      }
+      for (final String source in sources) {
+        await ArtistPlaylistFollower(_db).follow(source, trimmedTarget);
       }
     });
   }
@@ -1128,6 +1169,7 @@ class TrackRepository {
                   ? Value(matchAlbum)
                   : const Value.absent(),
           releaseYear: year == null ? const Value.absent() : Value(year),
+          releaseDate: match.releaseDate == null ? const Value.absent() : Value(match.releaseDate!),
           trackNumber: trackNumber == null ? const Value.absent() : Value(trackNumber),
           discNumber: discNumber == null ? const Value.absent() : Value(discNumber),
           trackCount: trackCount == null ? const Value.absent() : Value(trackCount),

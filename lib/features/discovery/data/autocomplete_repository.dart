@@ -1,115 +1,96 @@
 import 'package:dio/dio.dart';
-import 'package:drift/drift.dart';
 
+import '../../../core/identity/track_search.dart';
 import '../../../core/networking/metadata_api_client/metadata_api_client.dart';
 import '../../../core/networking/metadata_api_client/online_track_result.dart';
-import '../../../core/storage/database/app_database.dart';
-import '../domain/autocomplete_suggestion.dart';
+import '../../../core/storage/metadata_extractor/artist_name_normalizer.dart';
+import '../domain/search_result.dart';
+import 'search_repository.dart';
 
-/// Alimente le menu déroulant d'autocomplétion de l'onglet Recherche, en 2
-/// sections strictement ordonnées — Artistes (max [_maxArtists]) puis Titres
-/// (max [_maxTracks]) : matchs locaux d'abord (bibliothèque Drift, réponse
-/// instantanée et prioritaire), l'API iTunes ne comblant que les places
-/// restantes de chaque section.
+/// Ce que la bibliothèque connaît (artistes, playlists, titres), puis ce
+/// qu'iTunes propose en plus (artistes, titres).
+typedef Suggestions = ({List<SearchResult> library, List<SearchResult> online});
+
+/// Suggestions pendant la frappe : les premiers résultats de la recherche, sans
+/// attendre le réseau. iTunes ne remplit que les places libres, à la suite : une
+/// ligne déjà affichée ne bouge pas sous le doigt.
 class AutocompleteRepository {
-  AutocompleteRepository(this._db, this._metadataApiClient);
+  AutocompleteRepository(this._search, this._metadataApiClient);
 
-  final AppDatabase _db;
+  final SearchRepository _search;
   final MetadataApiClient _metadataApiClient;
 
   static const int _maxArtists = 2;
+  static const int _maxPlaylists = 2;
   static const int _maxTracks = 3;
-  // Sur-échantillonné par rapport à _maxArtists/_maxTracks : une même requête
-  // sert à combler les deux sections, et une partie des résultats est filtrée
-  // (doublons déjà locaux) avant d'atteindre les quotas.
+  // Plus que de places libres : une partie des réponses est déjà dans la
+  // bibliothèque.
   static const int _onlineFetchLimit = 8;
 
-  Future<List<AutocompleteSuggestion>> suggest(String query, {CancelToken? cancelToken}) async {
-    final String trimmed = query.trim();
-    if (trimmed.length < 2) return const [];
-
-    // Local et en ligne sont récupérés indépendamment : un souci sur l'un ne
-    // doit jamais priver l'utilisateur des suggestions de l'autre.
-    List<AutocompleteSuggestion> localArtists = const [];
-    List<AutocompleteSuggestion> localTracks = const [];
-    try {
-      localArtists = await _localArtists(trimmed);
-      localTracks = await _localTracks(trimmed);
-    } catch (_) {
-      // Ignoré : mieux vaut des suggestions en ligne seules qu'un panneau vide.
-    }
-
-    List<OnlineTrackResult> online = const [];
-    try {
-      online = await _metadataApiClient.search(trimmed, limit: _onlineFetchLimit, cancelToken: cancelToken);
-    } catch (_) {
-      // Requête annulée (nouvelle frappe), réseau indisponible... — une
-      // autocomplétion ne doit jamais afficher d'état d'erreur en pleine
-      // frappe : au pire, on se rabat sur les seuls matchs locaux.
-    }
-
-    final List<AutocompleteSuggestion> artists = _fillArtists(localArtists, online);
-    final List<AutocompleteSuggestion> tracks = _fillTracks(localTracks, online);
-
-    return [...artists, ...tracks, AutocompleteSuggestion.globalSearch(trimmed)];
-  }
-
-  /// Section Artistes : locaux d'abord, puis un artiste en ligne par nom
-  /// distinct (déjà local exclu) jusqu'à [_maxArtists].
-  List<AutocompleteSuggestion> _fillArtists(List<AutocompleteSuggestion> local, List<OnlineTrackResult> online) {
-    final List<AutocompleteSuggestion> artists = [...local];
-    final Set<String> seen = artists.map((a) => a.label.toLowerCase()).toSet();
-
-    for (final result in online) {
-      if (artists.length >= _maxArtists) break;
-      final String artistName = result.artist.trim();
-      if (artistName.isEmpty) continue;
-      final String key = artistName.toLowerCase();
-      if (!seen.add(key)) continue;
-      artists.add(AutocompleteSuggestion.onlineArtist(artistName));
-    }
-
-    return artists.take(_maxArtists).toList();
-  }
-
-  /// Section Titres : locaux d'abord, puis les morceaux en ligne (titre +
-  /// artiste, déjà locaux exclus) jusqu'à [_maxTracks].
-  List<AutocompleteSuggestion> _fillTracks(List<AutocompleteSuggestion> local, List<OnlineTrackResult> online) {
-    final List<AutocompleteSuggestion> tracks = [...local];
-    final Set<String> seen = tracks.map((t) => '${t.label.toLowerCase()}|${(t.subtitle ?? '').toLowerCase()}').toSet();
-
-    for (final result in online) {
-      if (tracks.length >= _maxTracks) break;
-      final String key = '${result.title.toLowerCase()}|${result.artist.toLowerCase()}';
-      if (!seen.add(key)) continue;
-      tracks.add(AutocompleteSuggestion.onlineTrack(
-          title: result.title, artist: result.artist, artworkUrl: result.coverArtUrl));
-    }
-
-    return tracks.take(_maxTracks).toList();
-  }
-
-  Future<List<AutocompleteSuggestion>> _localArtists(String query) async {
-    final String pattern = '%$query%';
-    final artistQuery = _db.selectOnly(_db.trackArtists, distinct: true)
-      ..addColumns([_db.trackArtists.artistName])
-      ..where(_db.trackArtists.artistName.like(pattern))
-      ..limit(_maxArtists);
-    final artistRows = await artistQuery.get();
-
-    return [for (final row in artistRows) AutocompleteSuggestion.localArtist(row.read(_db.trackArtists.artistName)!)];
-  }
-
-  Future<List<AutocompleteSuggestion>> _localTracks(String query) async {
-    final String pattern = '%$query%';
-    final List<Track> tracks = await (_db.select(_db.tracks)
-          ..where((t) => t.title.like(pattern))
-          ..limit(_maxTracks))
-        .get();
-
-    return [
-      for (final track in tracks)
-        AutocompleteSuggestion.localTrack(title: track.title, artist: track.artists.join(', ')),
+  Stream<Suggestions> suggest(String query, {CancelToken? cancelToken}) async* {
+    final List<SearchResult> local = await _search.searchLocal(query);
+    final List<ArtistSearchResult> artists = local.whereType<ArtistSearchResult>().take(_maxArtists).toList();
+    final List<TrackSearchResult> tracks = local.whereType<TrackSearchResult>().take(_maxTracks).toList();
+    final List<SearchResult> library = [
+      ...artists,
+      ...local.whereType<PlaylistSearchResult>().take(_maxPlaylists),
+      ...tracks,
     ];
+    yield (library: library, online: const []);
+    if (artists.length == _maxArtists && tracks.length == _maxTracks) return;
+
+    final List<OnlineTrackResult> online;
+    try {
+      online = await _metadataApiClient.search(query, limit: _onlineFetchLimit, cancelToken: cancelToken);
+    } catch (_) {
+      // Hors ligne, ou nouvelle frappe : jamais d'erreur en pleine saisie.
+      return;
+    }
+    yield (
+      library: library,
+      online: [
+        ..._newArtists(query, online, artists).take(_maxArtists - artists.length),
+        ..._newTracks(online, tracks).take(_maxTracks - tracks.length),
+      ],
+    );
+  }
+
+  /// Les artistes dont le nom a été tapé, et non ceux d'un titre qui correspond.
+  /// iTunes donne à « Queen & David Bowie » l'identifiant de Queen : le nom le
+  /// plus court d'un identifiant est celui de l'artiste.
+  Iterable<SearchResult> _newArtists(
+    String query,
+    List<OnlineTrackResult> online,
+    List<ArtistSearchResult> known,
+  ) sync* {
+    final Map<Object, String> names = {};
+    for (final OnlineTrackResult result in online) {
+      final String name = result.artist.trim();
+      if (!trackMatchesSearch(title: name, artists: const [], query: query)) continue;
+      names.update(
+        result.artistId ?? name,
+        (kept) => name.length < kept.length ? name : kept,
+        ifAbsent: () => name,
+      );
+    }
+    final Set<String> seen = {for (final artist in known) ArtistNameNormalizer.normalizeForGrouping(artist.artistName)};
+    for (final String name in names.values) {
+      if (seen.add(ArtistNameNormalizer.normalizeForGrouping(name))) yield ArtistSearchResult(name);
+    }
+  }
+
+  /// Ni un titre déjà possédé, ni deux fois le même (iTunes répète un titre
+  /// pour chacun de ses albums).
+  Iterable<SearchResult> _newTracks(List<OnlineTrackResult> online, List<TrackSearchResult> known) sync* {
+    final Set<(String, String)> seen = {};
+    for (final OnlineTrackResult result in online) {
+      final String key = songTitleKey(result.title);
+      final bool owned = known.any((local) =>
+          songTitleKey(local.track.title) == key &&
+          local.track.artists.any((artist) => isCreditedArtist(result.artist, artist)));
+      if (!owned && seen.add((key, ArtistNameNormalizer.normalizeForGrouping(result.artist)))) {
+        yield OnlineTrackSearchResult(result);
+      }
+    }
   }
 }

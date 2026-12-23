@@ -62,8 +62,12 @@ class ArtistNameNormalizer {
   /// Variantes recomposées en NFC (une écriture NFD du même nom n'est pas une
   /// variante de plus), et à longueur égale la plus accentuée l'emporte : une
   /// fusion ne remplace jamais "Céline Dion" par "Celine Dion".
+  ///
+  /// Une écriture unique reste telle quelle : la recapitaliser donnerait
+  /// « Ac/dc » ou « Christine And The Queens ».
   static String pickCanonical(Set<String> variants) {
     final Set<String> composed = {for (final String v in variants) unorm.nfc(v)};
+    if (composed.length == 1) return composed.single;
     final Iterable<String> spaced = composed.where((v) => v.contains(' '));
     if (spaced.isNotEmpty) return toTitleCase(spaced.reduce(_richer));
 

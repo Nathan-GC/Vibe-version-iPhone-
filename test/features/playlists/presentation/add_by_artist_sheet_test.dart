@@ -1,3 +1,4 @@
+import 'package:drift/drift.dart' show BooleanExpressionOperators, OrderingTerm, Value;
 import 'package:drift/native.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -75,6 +76,62 @@ void main() {
     expect(find.text('Complet'), findsNothing);
     expect(find.text('Petit'), findsNothing);
     expect(find.text('Deux'), findsNothing);
+
+    await teardownTree(tester);
+  });
+
+  testWidgets('adds the artist in release order, search ignoring accents and punctuation', (tester) async {
+    await tester.runAsync(() async {
+      final TrackRepository repo = TrackRepository(db);
+      const List<(String, String)> releases = [('mars', '1975-03-01'), ('janvier', '1975-01-01'), ('mai', '1975-05-01')];
+      for (final (String id, String date) in releases) {
+        await repo.upsertTrack(ScannedTrack(
+          id: id,
+          title: id,
+          album: '',
+          primaryArtist: 'Éloïse/DC',
+          artists: const ['Éloïse/DC'],
+          filePath: '/music/$id.mp3',
+          durationMs: 180000,
+          requiresUserReview: false,
+          trimStartMs: 0,
+          trimEndMs: 0,
+        ));
+        await (db.update(db.tracks)..where((t) => t.id.equals(id)))
+            .write(TracksCompanion(releaseDate: Value(date), releaseYear: const Value(1975)));
+      }
+    });
+    await openSheet(tester);
+
+    await tester.enterText(find.byType(TextField), 'eloisedc');
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Éloïse/DC'));
+    for (int i = 0; i < 5; i++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 80)));
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+
+    final List<PlaylistTrack> rows = (await tester.runAsync(() => (db.select(db.playlistTracks)
+          ..where((t) => t.playlistId.equals('p') & t.trackId.isIn(const ['mars', 'janvier', 'mai']))
+          ..orderBy([(t) => OrderingTerm.asc(t.position)]))
+        .get()))!;
+    expect(rows.map((r) => r.trackId), ['janvier', 'mars', 'mai']);
+
+    await teardownTree(tester);
+  });
+
+  testWidgets('without search, says so when nothing is left to add', (tester) async {
+    await tester.runAsync(() async {
+      for (final String id in ['g2', 'g3', 'g4', 'm3']) {
+        await db
+            .into(db.playlistTracks)
+            .insert(PlaylistTracksCompanion.insert(playlistId: 'p', trackId: id, position: 0));
+      }
+    });
+    await openSheet(tester);
+
+    expect(find.byType(ListTile), findsNothing);
+    expect(find.textContaining('Rien à ajouter pour tes artistes de 3 titres ou plus'), findsOneWidget);
 
     await teardownTree(tester);
   });
