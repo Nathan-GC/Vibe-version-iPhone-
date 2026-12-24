@@ -42,7 +42,6 @@ void main() {
   test('keeps the screen on while Focus is active and power saving is off', () async {
     await controller.setFocusActive(true);
 
-    expect(controller.isKeepingScreenOn, isTrue);
     expect(platform.calls, [true]);
   });
 
@@ -51,7 +50,6 @@ void main() {
 
     await controller.setFocusActive(true);
 
-    expect(controller.isKeepingScreenOn, isFalse);
     expect(platform.calls, isEmpty);
   });
 
@@ -59,7 +57,6 @@ void main() {
     await controller.setFocusActive(true);
     await controller.setFocusActive(false);
 
-    expect(controller.isKeepingScreenOn, isFalse);
     expect(platform.calls, [true, false]);
   });
 
@@ -67,10 +64,9 @@ void main() {
     await controller.setFocusActive(true);
 
     await platform.switchPowerSave(true);
-    expect(controller.isKeepingScreenOn, isFalse);
+    expect(platform.calls, [true, false]);
 
     await platform.switchPowerSave(false);
-    expect(controller.isKeepingScreenOn, isTrue);
     expect(platform.calls, [true, false, true]);
   });
 

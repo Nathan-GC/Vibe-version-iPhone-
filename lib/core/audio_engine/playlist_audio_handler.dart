@@ -26,9 +26,6 @@ class PlaylistAudioHandler extends BaseAudioHandler with SeekHandler {
       (previous, next) => _syncState(next),
       fireImmediately: true,
     );
-    _container.read(playerControllerProvider.notifier).positionStream.listen((position) {
-      playbackState.add(playbackState.value.copyWith(updatePosition: position));
-    });
   }
 
   final ProviderContainer _container;
@@ -54,7 +51,15 @@ class PlaylistAudioHandler extends BaseAudioHandler with SeekHandler {
         systemActions: const {MediaAction.seek},
         androidCompactActionIndices: const [0, 1, 2],
         playing: isPlaying,
-        processingState: interrupted ? AudioProcessingState.buffering : AudioProcessingState.ready,
+        processingState: switch (snapshot.status) {
+          // Rien à jouer : la notification s'en va, son bouton serait sans effet.
+          PlaybackStatus.idle => AudioProcessingState.idle,
+          PlaybackStatus.interrupted => AudioProcessingState.buffering,
+          _ => AudioProcessingState.ready,
+        },
+        // Android fait avancer la barre lui-même : la position n'est envoyée qu'aux
+        // changements (titre, pause, déplacement), plus cinq fois par seconde.
+        updatePosition: _container.read(playerControllerProvider.notifier).position,
       ),
     );
   }
@@ -75,11 +80,9 @@ class PlaylistAudioHandler extends BaseAudioHandler with SeekHandler {
       artist: track.artists.join(', '),
       album: track.album.isEmpty ? null : track.album,
       duration: track.effectivePlaybackDuration,
-      artUri: _artUri(coverArtPath),
+      artUri: artUriFor(coverArtPath),
     );
   }
-
-  Uri? _artUri(String path) => artUriFor(path);
 
   /// URL http(s) → `null` : la notification média ne doit pas télécharger de
   /// pochette en ligne (local-first, RGPD) ; seul un fichier local est exposé.

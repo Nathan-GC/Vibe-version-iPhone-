@@ -162,10 +162,10 @@ void main() {
   });
 
   test('the JSON export is unchanged by hiding: same titles, same places, no mention of it', () async {
-    final String before = await manifests.exportManifestJson('p');
+    final String before = PlaylistManifestService.manifestJson(await manifests.buildManifest('p'));
 
     await hide('t2');
-    final String after = await manifests.exportManifestJson('p');
+    final String after = PlaylistManifestService.manifestJson(await manifests.buildManifest('p'));
 
     expect(after, before);
     expect(after, contains('t2'));

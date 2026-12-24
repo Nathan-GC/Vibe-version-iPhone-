@@ -84,6 +84,44 @@ void main() {
 
   MaterialApp materialApp(WidgetTester tester) => tester.widget<MaterialApp>(find.byType(MaterialApp));
 
+  testWidgets('a single theme animation, 800 ms, follows a change made in Settings', (tester) async {
+    await pumpApp(tester);
+
+    // Au-dessus des pages : les widgets Material ont les leurs, plus bas.
+    expect(
+      find.ancestor(of: find.byType(Navigator).first, matching: find.byType(AnimatedTheme)),
+      findsOneWidget,
+    );
+    expect(materialApp(tester).themeAnimationDuration, const Duration(milliseconds: 800));
+    expect(materialApp(tester).themeAnimationCurve, Curves.easeInOutCubic);
+  });
+
+  testWidgets('the saved theme is on screen from the very first frame', (tester) async {
+    SharedPreferences.setMockInitialValues({
+      'onboarding.full_scan_completed': true,
+      'legal.accepted_version': LegalScreen.lastUpdated,
+      'theme.mode': 'dark',
+      'theme.accent_color_argb': 0xFF9B51E0,
+    });
+    final ProviderContainer container = ProviderContainer(overrides: [
+      localNotificationServiceProvider.overrideWithValue(_FakeNotifications()),
+      purgeCheckOnLaunchProvider.overrideWith((ref) async {}),
+      playerControllerProvider.overrideWith(_SwitchablePlayerController.new),
+      allPlaylistsProvider.overrideWith((ref) => Stream.value(const [])),
+    ]);
+    addTearDown(container.dispose);
+
+    await restoreThemePreferences(container);
+    await tester.pumpWidget(UncontrolledProviderScope(container: container, child: const PlaylistApp()));
+
+    expect(materialApp(tester).themeMode, ThemeMode.dark);
+    expect(
+      materialApp(tester).darkTheme!.colorScheme.primary,
+      ColorScheme.fromSeed(seedColor: const Color(0xFF9B51E0), brightness: Brightness.dark).primary,
+    );
+    await tester.pump(const Duration(seconds: 1));
+  });
+
   testWidgets('the app theme follows the accent color and theme mode chosen in Settings', (tester) async {
     final ProviderContainer container = await pumpApp(tester);
     const Color violet = Color(0xFF9B51E0);

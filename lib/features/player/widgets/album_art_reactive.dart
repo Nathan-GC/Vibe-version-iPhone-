@@ -73,23 +73,20 @@ class _AlbumArtReactiveState extends State<AlbumArtReactive> {
         ),
         child: ClipRRect(
           borderRadius: BorderRadius.circular(16),
-          child: Hero(
-            tag: 'album-art',
-            child: RepaintBoundary(
-              child: Container(
-                width: _size,
-                height: _size,
-                color: colors.surfaceContainerHighest,
-                child: image == null
-                    ? placeholder
-                    : Image(
-                        image: image,
-                        fit: BoxFit.cover,
-                        gaplessPlayback: true,
-                        semanticLabel: widget.semanticLabel,
-                        errorBuilder: (context, error, stackTrace) => placeholder,
-                      ),
-              ),
+          child: RepaintBoundary(
+            child: Container(
+              width: _size,
+              height: _size,
+              color: colors.surfaceContainerHighest,
+              child: image == null
+                  ? placeholder
+                  : Image(
+                      image: image,
+                      fit: BoxFit.cover,
+                      gaplessPlayback: true,
+                      semanticLabel: widget.semanticLabel,
+                      errorBuilder: (context, error, stackTrace) => placeholder,
+                    ),
             ),
           ),
         ),

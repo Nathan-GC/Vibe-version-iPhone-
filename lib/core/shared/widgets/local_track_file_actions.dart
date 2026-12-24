@@ -6,20 +6,18 @@ import '../../audio_engine/preview_player_controller.dart';
 import '../../purge/orphan_purge_service.dart';
 import '../../purge/purge_providers.dart';
 import '../../storage/database/app_database.dart';
+import 'preview_button.dart';
 
 /// Actions sur le FICHIER audio local d'un morceau, partagées entre
 /// TrackActionsSheet (appui long) et l'écran des doublons — une seule
 /// implémentation de l'écoute et de la suppression physique.
 
 /// Section 6.1 — extrait audio du fichier LOCAL (contrairement aux 20-30s
-/// en ligne de [OnlineTrackRow]) : bascule lecture/arrêt, et démarre après
+/// en ligne de [PreviewButton]) : bascule lecture/arrêt, et démarre après
 /// le silence de tête déjà détecté (`trimStartMs`, voir
 /// SilenceTrimmerService) plutôt qu'au tout début du fichier.
-Future<void> toggleLocalTrackPreview(WidgetRef ref, Track track) {
-  return ref
-      .read(previewPlayerControllerProvider.notifier)
-      .togglePreview(track.filePath, startAt: Duration(milliseconds: track.trimStartMs));
-}
+Future<bool> toggleLocalTrackPreview(BuildContext context, WidgetRef ref, Track track) =>
+    togglePreview(context, ref, track.filePath, startAt: Duration(milliseconds: track.trimStartMs));
 
 /// Message affiché quand le système refuse la suppression d'un fichier.
 const String kProtectedFileBlacklistedMessage =

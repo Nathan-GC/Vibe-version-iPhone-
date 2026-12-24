@@ -12,13 +12,21 @@ import 'package:playlist_app/core/storage/scanner/scanned_track.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 class _FakeMetadataExtractor extends MetadataExtractor {
-  _FakeMetadataExtractor(this.codecByPath);
+  _FakeMetadataExtractor(this.codecByPath, {this.releaseDate});
   final Map<String, String?> codecByPath;
+  final String? releaseDate;
+  final List<String> read = [];
 
   @override
   Future<RawTrackMetadata> extract(File file) async {
+    read.add(file.path);
     if (file.path.endsWith('boom.mp3')) throw StateError('ffprobe KO');
-    return RawTrackMetadata(embeddedCoverCodec: codecByPath[file.path]);
+    return RawTrackMetadata(
+      embeddedCoverCodec: codecByPath[file.path],
+      releaseDate: releaseDate,
+      trackNumber: releaseDate == null ? null : 4,
+      discNumber: releaseDate == null ? null : 1,
+    );
   }
 }
 
@@ -99,6 +107,34 @@ void main() {
 
     expect(covers.extractedFor, isEmpty);
     expect((await repository.findById('t1'))!.coverArtPath, '/covers/chosen.jpg');
+  });
+
+  test('gives the titles of an installed library the date and place their files know', () async {
+    // L'ancien rattrapage, des pochettes seules, a déjà tourné sur ce téléphone.
+    SharedPreferences.setMockInitialValues({'covers.embedded_backfill_v1_done': true});
+    final String path = await addTrack('t1');
+    await addTrack('dated');
+    for (final String id in ['t1', 'dated']) {
+      await repository.updateCoverArtPath(id, '/covers/chosen.jpg');
+    }
+    await repository.updateMetadata('dated',
+        title: 'dated', artist: 'A', releaseYear: 1999, enrichmentStatus: EnrichmentStatus.enrichedManualEdit);
+    final extractor = _FakeMetadataExtractor({path: 'mjpeg'}, releaseDate: '1973-03-01');
+
+    await EmbeddedCoverBackfill(
+      repository: repository,
+      metadataExtractor: extractor,
+      coverExtractor: covers,
+      isFirstLaunch: () async => false,
+    ).runOnce();
+
+    final Track track = (await repository.findById('t1'))!;
+    expect((track.releaseDate, track.releaseYear, track.trackNumber, track.discNumber), ('1973-03-01', 1973, 4, 1));
+    expect((await repository.findById('dated'))!.releaseYear, 1999);
+    // Rien n'est relu ni extrait pour rien.
+    expect(extractor.read, [path]);
+    expect(covers.extractedFor, isEmpty);
+    expect(await flagSet(), isTrue);
   });
 
   test('ignores tracks whose file is missing, and files without embedded cover', () async {

@@ -4,6 +4,7 @@ import '../../../core/storage/database/app_database.dart';
 import '../../../core/storage/database/track_repository.dart' show kAllImportedPlaylistId;
 import '../../../core/theme/vibe_engine/vibe_engine.dart';
 import '../domain/playlist_editor_entry.dart';
+import '../domain/playlist_summary.dart';
 
 /// Id fixe de la playlist "Titres likés" (Étape 3) : une playlist ordinaire
 /// comme les autres (Vibe personnalisable, export JSON...), juste toujours
@@ -41,6 +42,11 @@ abstract class PlaylistRepository {
   /// la bibliothèque ET titres importés introuvables (grisés, voir
   /// [PlaylistEditorEntry.isMissing]). Réagit aux changements des deux tables.
   Stream<List<PlaylistEditorEntry>> watchEditorEntries(String playlistId);
+
+  /// Le résumé de chaque playlist qui a au moins une ligne, par id : une seule
+  /// lecture pour toutes les cartes (D51). Réagit aux mêmes tables que
+  /// [watchEditorEntries].
+  Stream<Map<String, PlaylistSummary>> watchSummaries();
 
   /// Morceaux LISIBLES uniquement, dans l'ordre — les titres grisés et masqués
   /// sont exclus : c'est ce qui les fait sauter par le lecteur (file d'attente
@@ -103,8 +109,6 @@ abstract class PlaylistRepository {
     required VibeCustomEffect effect,
     required String backgroundVideoPath,
   });
-
-  Future<void> incrementVersion(String playlistId);
 
   /// Renomme une playlist locale (menu "..." de Mon espace). Bloqué en amont
   /// dans l'UI pour les playlists système ([kAllImportedPlaylistId],

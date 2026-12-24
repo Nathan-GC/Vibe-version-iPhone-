@@ -8,6 +8,7 @@ import 'package:image_picker/image_picker.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../../core/audio_engine/player_controller.dart';
+import '../../../../core/diagnostics/error_journal.dart';
 import '../../../../core/identity/track_search.dart';
 import '../../../../core/navigation/open_player.dart';
 import '../../../../core/platform/gallery_image_picker.dart';
@@ -49,6 +50,11 @@ class PlaylistEditorScreen extends ConsumerStatefulWidget {
 
   final String playlistId;
 
+  /// Seule façon d'écrire l'adresse d'une page de playlist : un « / », « ? », « # » ou « % » dans un identifiant
+  /// venu d'un fichier la casserait.
+  static String locationFor(String playlistId, {String page = 'edit'}) =>
+      '/space/playlist/${Uri.encodeComponent(playlistId)}/$page';
+
   @override
   ConsumerState<PlaylistEditorScreen> createState() => _PlaylistEditorScreenState();
 }
@@ -62,6 +68,8 @@ class _PlaylistEditorScreenState extends ConsumerState<PlaylistEditorScreen> {
   List<String> _savedKeys = const [];
   StreamSubscription<List<PlaylistEditorEntry>>? _entries;
   bool _saving = false;
+  bool _loadFailed = false;
+  bool _exporting = false;
 
   /// Réorganisation par bloc : cocher ([_selectedKeys]) puis « Déplacer… ».
   bool _smartReorder = false;
@@ -109,10 +117,33 @@ class _PlaylistEditorScreenState extends ConsumerState<PlaylistEditorScreen> {
     final ArtistPlaylistRepository artists = ref.read(artistPlaylistRepositoryProvider);
     // Playlist d'artiste : contenu à jour avant l'affichage, dates ensuite.
     // Sans effet sur les autres.
-    await artists.sync(_id);
+    try {
+      await artists.sync(_id);
+    } on Object catch (error, stack) {
+      // La page montre alors ce que la base contient.
+      recordError('Playlist', error, stack);
+    }
     if (!mounted) return;
-    _entries = repository.watchEditorEntries(_id).listen((fresh) => _apply(fresh, keepOrder: _reordered));
-    await artists.loadReleaseDates(_id);
+    _entries = repository.watchEditorEntries(_id).listen(
+      (fresh) => _apply(fresh, keepOrder: _reordered),
+      onError: (Object error, StackTrace stack) {
+        recordError('Playlist', error, stack);
+        // Une liste déjà affichée reste.
+        if (mounted && _localOrder == null) setState(() => _loadFailed = true);
+      },
+    );
+    try {
+      await artists.loadReleaseDates(_id);
+    } on Object catch (error, stack) {
+      // Les dates seront redemandées à la prochaine visite.
+      recordError('Playlist', error, stack);
+    }
+  }
+
+  void _retry() {
+    _entries?.cancel();
+    setState(() => _loadFailed = false);
+    _open();
   }
 
   /// Reprend la base ; avec [keepOrder], l'ordre de l'utilisateur est conservé.
@@ -141,21 +172,28 @@ class _PlaylistEditorScreenState extends ConsumerState<PlaylistEditorScreen> {
     });
   }
 
-  Future<void> _commit({String message = 'Playlist enregistrée'}) async {
-    final List<PlaylistEditorEntry>? list = _localOrder;
-    if (list == null) return;
+  /// Faux : rien n'est enregistré, c'est dit, et l'ordre reste à l'écran. [reload] relit la base tout de suite,
+  /// sans attendre le flux, qui porterait encore l'ancien ordre au prochain affichage.
+  Future<bool> _save({bool keepPending = false, bool reload = false}) async {
+    final ScaffoldMessengerState messenger = ScaffoldMessenger.of(context);
     final PlaylistRepository repository = ref.read(playlistRepositoryProvider);
     setState(() => _saving = true);
+    try {
+      // Titres grisés et masqués compris : une seule numérotation, une seule transaction.
+      await repository.commitOrder(_id, _localOrder!, keepPending: keepPending);
+      if (reload) _apply(await repository.watchEditorEntries(_id).first, keepOrder: false);
+      return true;
+    } on Object catch (error, stack) {
+      recordError('Playlist', error, stack);
+      messenger.showSnackBar(const SnackBar(content: Text('Enregistrement impossible, réessaie.')));
+      return false;
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
 
-    // Titres grisés et masqués compris : une seule numérotation, une seule
-    // transaction.
-    await repository.commitOrder(_id, list);
-
-    // Relu tout de suite, sans attendre le flux, qui porterait encore l'ancien
-    // ordre au prochain affichage.
-    _apply(await repository.watchEditorEntries(_id).first, keepOrder: false);
-    if (!mounted) return;
-    setState(() => _saving = false);
+  Future<void> _commit({String message = 'Playlist enregistrée'}) async {
+    if (_localOrder == null || !await _save(reload: true) || !mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
   }
 
@@ -190,11 +228,7 @@ class _PlaylistEditorScreenState extends ConsumerState<PlaylistEditorScreen> {
   /// Complet (les titres ambre sont considérés bien placés) ou partiel (ils le
   /// restent), puis sortie.
   Future<void> _saveAndLeave(VoidCallback leave, {required bool keepPending}) async {
-    setState(() => _saving = true);
-    await ref.read(playlistRepositoryProvider).commitOrder(_id, _localOrder!, keepPending: keepPending);
-    if (!mounted) return;
-    setState(() => _saving = false);
-    leave();
+    if (await _save(keepPending: keepPending) && mounted) leave();
   }
 
   /// `pop` direct : `maybePop` repasserait par le [PopScope] qui a justement
@@ -287,13 +321,42 @@ class _PlaylistEditorScreenState extends ConsumerState<PlaylistEditorScreen> {
 
   /// Pochette de la playlist, distincte du fond choisi dans la page Vibe.
   Future<void> _pickCoverImage() async {
-    final XFile? picked = await pickGalleryImage();
-    if (picked == null || !mounted) return;
+    final ScaffoldMessengerState messenger = ScaffoldMessenger.of(context);
+    try {
+      final XFile? picked = await pickGalleryImage();
+      if (picked == null || !mounted) return;
 
-    final PlaylistRepository repository = ref.read(playlistRepositoryProvider);
-    final File imported =
-        await ref.read(storageManagerServiceProvider).importPlaylistCoverImage(File(picked.path), _id);
-    await repository.updateCoverImagePath(_id, imported.path);
+      final PlaylistRepository repository = ref.read(playlistRepositoryProvider);
+      await ref.read(storageManagerServiceProvider).importPlaylistCoverImage(
+            File(picked.path),
+            _id,
+            save: (path) => repository.updateCoverImagePath(_id, path),
+          );
+    } on Object catch (error, stack) {
+      recordError('Pochette', error, stack);
+      messenger.showSnackBar(const SnackBar(content: Text("Impossible d'importer l'image")));
+    }
+  }
+
+  /// L'export lit la base : un ordre affiché mais pas enregistré est d'abord proposé à l'enregistrement. « Ne pas
+  /// enregistrer » exporte l'ordre enregistré et laisse l'écran tel quel.
+  Future<void> _export(Playlist playlist) async {
+    // Un second appui ouvrirait un second dialogue ou une seconde feuille.
+    if (_exporting || _saving) return;
+    _exporting = true;
+    try {
+      if (_reordered) {
+        final LeaveChoice? choice = await askLeaveChoice(context);
+        if (choice == null || !mounted) return;
+        if (choice != LeaveChoice.discard &&
+            !await _save(keepPending: choice == LeaveChoice.savePartially, reload: true)) {
+          return;
+        }
+      }
+      if (mounted) await PlaylistExportFlow.run(context, ref, playlist);
+    } finally {
+      _exporting = false;
+    }
   }
 
   Future<void> _delete(Playlist playlist) async {
@@ -371,9 +434,9 @@ class _PlaylistEditorScreenState extends ConsumerState<PlaylistEditorScreen> {
         PlaylistEditorHeader(
           playlist: playlist,
           countLabel: '${playlistCountLabel(list)}${hidden > 0 ? ' · $hidden masqué${hidden > 1 ? 's' : ''}' : ''}',
-          onVibe: () => context.push('/space/playlist/$_id/vibe'),
+          onVibe: () => context.push(PlaylistEditorScreen.locationFor(_id, page: 'vibe')),
           onChangeCover: _pickCoverImage,
-          onExport: () => PlaylistExportFlow.run(context, ref, playlist),
+          onExport: () => _export(playlist),
           onReorganize: _saving || list.length == hidden ? null : _toggleSmartReorder,
           onRename: system || isArtist ? null : () => renamePlaylist(context, ref, playlist),
           onAddByArtist: isArtist ? null : () => AddByArtistSheet.show(context, _id),
@@ -404,12 +467,9 @@ class _PlaylistEditorScreenState extends ConsumerState<PlaylistEditorScreen> {
   Widget _trackList(Playlist? playlist, List<PlaylistEditorEntry> list, _Playing playing) {
     final bool isArtist = playlist?.artistKey != null;
     final bool searching = _query.trim().isNotEmpty;
-    bool matches(PlaylistEditorEntry entry) => trackMatchesSearch(
-          title: entry.title,
-          artists: entry.track?.artists ?? [entry.missing!.artist],
-          album: entry.track?.album ?? '',
-          query: _query,
-        );
+    final search = trackSearchMatcher(_query);
+    bool matches(PlaylistEditorEntry entry) =>
+        search(entry.title, entry.track?.artists ?? [entry.missing!.artist], entry.track?.album ?? '');
 
     return EditorTrackList(
       controller: _scrollController,
@@ -453,7 +513,21 @@ class _PlaylistEditorScreenState extends ConsumerState<PlaylistEditorScreen> {
 
     final Widget body;
     if (list == null) {
-      body = const Center(child: CircularProgressIndicator());
+      body = _loadFailed
+          ? Center(
+              child: Padding(
+                padding: const EdgeInsets.all(AppSpacing.m),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Text('Impossible de lire cette playlist.', textAlign: TextAlign.center),
+                    const SizedBox(height: AppSpacing.m),
+                    FilledButton(onPressed: _retry, child: const Text('Réessayer')),
+                  ],
+                ),
+              ),
+            )
+          : const Center(child: CircularProgressIndicator());
     } else if (_smartReorder) {
       body = EditorSmartReorder(
         controller: _reorderScrollController,

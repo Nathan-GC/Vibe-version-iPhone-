@@ -15,6 +15,7 @@ import '../features/library/data/library_rescan_providers.dart';
 import '../core/theme/vibe_engine/active_vibe_provider.dart' show defaultVibeFor;
 import '../core/theme/vibe_engine/vibe_engine.dart';
 import '../features/library/data/documents_sync_controller.dart';
+import 'bootstrap.dart';
 import 'router.dart';
 
 class PlaylistApp extends ConsumerStatefulWidget {
@@ -55,10 +56,14 @@ class _PlaylistAppState extends ConsumerState<PlaylistApp> {
           // refusé à l'onboarding, voir DocumentsSyncController).
           unawaited(ref.read(documentsSyncControllerProvider.notifier).sync(automatic: true));
         }
-        await ref.read(localNotificationServiceProvider).initialize(
-              // Par-dessus la page en cours : `go` la remplaçait (Retour quittait l'app).
-              onNotificationTap: () => appRouter.push('/space/cleanup'),
-            );
+        // Des notifications en échec ne doivent pas emporter la suite.
+        await runStartupStep(
+          'notifications',
+          () => ref.read(localNotificationServiceProvider).initialize(
+                // Par-dessus la page en cours : `go` la remplaçait (Retour quittait l'app).
+                onNotificationTap: () => appRouter.push('/space/cleanup'),
+              ),
+        );
         // Pochettes trouvées en ligne et encore stockées sous forme d'URL :
         // téléchargées une fois pour toutes sur l'appareil (jamais avant la
         // fin de l'onboarding, ni interrupteur « Enrichissement automatique »
@@ -70,7 +75,7 @@ class _PlaylistAppState extends ConsumerState<PlaylistApp> {
         // reprenable. Même garde RGPD que ci-dessus, relue avant chaque titre ;
         // ses pochettes sont rapatriées à sa fin.
         unawaited(ref.read(libraryRescanServiceProvider).runIfPending());
-        // Rattrapage des pochettes intégrées aux fichiers déjà importés (local, sans réseau).
+        // Rattrapage des pochettes et des années écrites dans les fichiers déjà importés (local, sans réseau).
         unawaited(ref.read(embeddedCoverBackfillProvider).runOnce());
       }
 
@@ -79,7 +84,7 @@ class _PlaylistAppState extends ConsumerState<PlaylistApp> {
       // exprès : la vérification qui suit s'en passe si la précédente est récente.
       unawaited(publishDatabaseBackups(ref.read(appDatabaseProvider).customSelect('SELECT 1').get()));
 
-      await ref.read(purgeCheckOnLaunchProvider.future);
+      await runStartupStep('purge', () => ref.read(purgeCheckOnLaunchProvider.future));
     });
   }
 
@@ -110,17 +115,11 @@ class _PlaylistAppState extends ConsumerState<PlaylistApp> {
       themeMode: themeMode,
       theme: applyVibe(buildLightTheme(seedColor: userAccent), identity),
       darkTheme: applyVibe(buildDarkTheme(seedColor: userAccent), identity),
-      // Transition fluide (800ms) lors d'un changement d'identité dans les
-      // Réglages : `Theme.of(context)` ici est déjà résolu (clair/sombre) par
-      // MaterialApp à partir de `theme`/`darkTheme` ci-dessus — `AnimatedTheme`
-      // anime la BARRE DE NAVIGATION et le FOND DES CARTES vers cette cible au
-      // lieu d'y sauter, pour tout l'arbre en dessous de `child`.
-      builder: (context, child) => AnimatedTheme(
-        data: Theme.of(context),
-        duration: const Duration(milliseconds: 800),
-        curve: Curves.easeInOutCubic,
-        child: child!,
-      ),
+      // Fondu lors d'un changement d'identité dans les Réglages (barre de
+      // navigation, fond des cartes...). Une seule animation de thème : celle
+      // de MaterialApp.
+      themeAnimationDuration: const Duration(milliseconds: 800),
+      themeAnimationCurve: Curves.easeInOutCubic,
       routerConfig: appRouter,
     );
   }

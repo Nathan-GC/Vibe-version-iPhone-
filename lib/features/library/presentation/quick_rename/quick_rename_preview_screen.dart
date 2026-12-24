@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../../core/diagnostics/error_journal.dart';
 import '../../../../core/shared/widgets/fast_scrollbar.dart';
 import '../../data/quick_rename_service.dart';
 
@@ -28,8 +29,9 @@ class _QuickRenamePreviewScreenState extends ConsumerState<QuickRenamePreviewScr
     try {
       final int count = await ref.read(quickRenameServiceProvider).apply(widget.plan);
       if (mounted) Navigator.of(context).pop(count);
-    } catch (error) {
+    } catch (error, stack) {
       // Transaction annulée par le dépôt : rien n'a été écrit, on peut réessayer.
+      recordError('Renommage rapide', error, stack);
       if (mounted) {
         setState(() {
           _applying = false;

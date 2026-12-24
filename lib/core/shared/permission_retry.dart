@@ -23,7 +23,8 @@ Future<bool> requestAudioFilesAccess() async {
   return granted();
 }
 
-Future<void> requestPermissionWithRetry(Permission permission, {int attempts = 5}) async {
+Future<void> requestPermissionWithRetry(Permission permission) async {
+  const int attempts = 5;
   for (int attempt = 1; attempt <= attempts; attempt++) {
     try {
       await permission.request();

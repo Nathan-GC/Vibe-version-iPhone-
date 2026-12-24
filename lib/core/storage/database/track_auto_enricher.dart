@@ -3,6 +3,7 @@ import 'dart:io' show IOException;
 import 'package:dio/dio.dart' show DioException, DioExceptionType;
 import 'package:flutter/foundation.dart' show visibleForTesting;
 
+import '../../diagnostics/error_journal.dart';
 import '../../networking/metadata_api_client/metadata_api_client.dart';
 import '../../shared/text/encoding_fixer.dart';
 import '../../networking/metadata_api_client/online_track_result.dart';
@@ -104,21 +105,16 @@ class TrackAutoEnricher implements TrackEnricher {
   /// — contrairement à la correspondance primaire, qui elle ne touche jamais
   /// Titre/Artiste. Dans le pire cas où l'ordre inversé ne trouve rien de
   /// fiable non plus, rien n'est appliqué.
-  ///
-  /// `singleAttempt` (utilisé par `OnboardingScanController.start`, scan
-  /// initial) : aucune reprise interne de [MetadataApiClient] sur échec/403
-  /// pour les deux requêtes — un fichier non trouvé ou en échec est
-  /// immédiatement marqué `pending` ("À enrichir") plutôt que de faire
-  /// attendre l'écran d'onboarding le temps d'une reprise (jusqu'à plusieurs
-  /// minutes en cas de blocage de débit iTunes). L'inversion locale ci-dessus
-  /// reste active dans ce mode : elle ne coûte aucune requête.
   @override
-  Future<bool> enrichTrack({
-    required String trackId,
-    required String title,
-    required List<String> artists,
-    bool singleAttempt = false,
-  }) async {
+  Future<bool> enrichTrack({required String trackId, required String title, required List<String> artists}) async =>
+      await _enrich(trackId, title, artists, retryOnFailure: true) ?? false;
+
+  /// [enrichTrack] pour un bouton sous le doigt : aucune reprise de
+  /// [MetadataApiClient]. `null` : aucun catalogue n'a répondu.
+  Future<bool?> enrichTrackNow({required String trackId, required String title, required List<String> artists}) =>
+      _enrich(trackId, title, artists, retryOnFailure: false);
+
+  Future<bool?> _enrich(String trackId, String title, List<String> artists, {required bool retryOnFailure}) async {
     // Circuit-breaker (voir TrackRepository.shouldAttemptEnrichment) : un
     // morceau `failedPermanently` (tentatives épuisées) ou `requiresReview`
     // (nom de fichier trop ambigu) ne doit plus jamais déclencher de requête
@@ -136,19 +132,14 @@ class TrackAutoEnricher implements TrackEnricher {
       artists: artists,
       localDurationMs: localDurationMs,
       skipDurationCheck: skipDurationCheck,
-      retryOnFailure: !singleAttempt,
+      retryOnFailure: retryOnFailure,
     );
     if (lookup.networkFailed) {
       // Échec TRANSITOIRE (coupure, timeout, 5xx, blocage 403/429) sans qu'aucun
-      // catalogue ait répondu : en mode normal, déjà
-      // retentée en interne par MetadataApiClient, donc ne compte pas comme une
-      // tentative épuisée, sans quoi un simple blocage temporaire iTunes (403)
-      // finirait par bannir des morceaux parfaitement enrichissables une fois
-      // la limitation levée. En [singleAttempt] (scan initial), aucune reprise
-      // interne n'a eu lieu : l'échec est définitif pour ce passage, donc
-      // consigné comme tel pour que le morceau reste visible dans "À
-      // enrichir" plutôt que de rester dans un flou non comptabilisé.
-      return _fallbackOrFail(trackId, title, artists, attemptConsumed: singleAttempt);
+      // catalogue ait répondu : ne compte pas comme une tentative épuisée, sans
+      // quoi un simple blocage temporaire iTunes (403) finirait par bannir des
+      // morceaux parfaitement enrichissables une fois la limitation levée.
+      return _fallbackOrFail(trackId, title, artists, attemptConsumed: false);
     }
 
     final EnrichmentMatch? match = lookup.match;
@@ -189,7 +180,7 @@ class TrackAutoEnricher implements TrackEnricher {
   /// éventuellement `null` (aucune correspondance fiable, ou catalogues en
   /// échec DÉFINITIF — erreur HTTP de requête, réponse illisible : inutile de
   /// réessayer, voir [_searchCandidates]). [retryOnFailure] `false` : aucune reprise interne
-  /// de [MetadataApiClient] (voir `singleAttempt` d'[enrichTrack]).
+  /// de [MetadataApiClient].
   Future<MatchLookup> lookupMatch({
     required String title,
     required List<String> artists,
@@ -198,20 +189,32 @@ class TrackAutoEnricher implements TrackEnricher {
     bool retryOnFailure = true,
   }) async {
     final String artist = artists.isNotEmpty ? artists.first : '';
-    final _SearchOutcome search = await _searchCandidates(
-      queryArtist: artist,
-      queryTitle: title,
-      retryOnFailure: retryOnFailure,
-    );
-    final List<OnlineTrackResult>? candidates = search.candidates;
-    if (candidates == null) return MatchLookup.networkFailed(serverResponded: search.serverResponded);
-    return MatchLookup.completed(decide(
-      title: title,
-      artists: artists,
-      candidates: candidates,
-      localDurationMs: localDurationMs,
-      skipDurationCheck: skipDurationCheck,
-    ));
+    final String query = [
+      if (artist.isNotEmpty && artist != 'Unknown') artist,
+      _searchTitleFor(title),
+    ].join(' ').trim();
+
+    Future<MatchLookup> lookup(String text) async {
+      final _SearchOutcome search = await _searchCandidates(text, retryOnFailure);
+      final List<OnlineTrackResult>? candidates = search.candidates;
+      if (candidates == null) return MatchLookup.networkFailed(serverResponded: search.serverResponded);
+      return MatchLookup.completed(decide(
+        title: title,
+        artists: artists,
+        candidates: candidates,
+        localDurationMs: localDurationMs,
+        skipDurationCheck: skipDurationCheck,
+      ));
+    }
+
+    // Le texte d'origine d'abord : « Ça plane pour moi » n'a rien à réparer. La
+    // réparation du mojibake CP850/Mac Roman ne sert que si rien n'est trouvé,
+    // et à la requête seule. Sur la requête ENTIÈRE : un nom de fichier corrompu
+    // l'est de bout en bout ("BeyoncÇ" + "áa n'en vaut pas la peine").
+    final MatchLookup typed = await lookup(query);
+    final String repaired = EncodingFixer.fix(query);
+    if (typed.networkFailed || typed.match != null || repaired == query) return typed;
+    return lookup(repaired);
   }
 
   /// Décision PURE (ni réseau, ni base) : parmi [candidates], renvoie la
@@ -262,8 +265,8 @@ class TrackAutoEnricher implements TrackEnricher {
   /// tentative est comptée pour l'ensemble iTunes + MusicBrainz, et
   /// seulement si une recherche a réellement abouti ([attemptConsumed] côté
   /// iTunes, ou réponse MusicBrainz sans correspondance) — une erreur réseau
-  /// des deux côtés ne consomme rien.
-  Future<bool> _fallbackOrFail(
+  /// des deux côtés ne consomme rien, et rend `null`.
+  Future<bool?> _fallbackOrFail(
     String trackId,
     String title,
     List<String> artists, {
@@ -276,8 +279,9 @@ class TrackAutoEnricher implements TrackEnricher {
     }
     if (attemptConsumed || found == false) {
       await _trackRepository.recordEnrichmentOutcome(trackId, success: false, source: EnrichmentSource.itunes);
+      return false;
     }
-    return false;
+    return null;
   }
 
   /// Interroge en parallèle les catalogues de [_catalogCountries] (même
@@ -305,20 +309,7 @@ class TrackAutoEnricher implements TrackEnricher {
   /// [_SearchOutcome.serverResponded] (AN-30) précise un échec transitoire : au
   /// moins un catalogue a-t-il reçu une réponse d'ERREUR du serveur (5xx, 403,
   /// 429) ou n'y a-t-il eu aucune réponse (hors ligne, timeout) ?
-  Future<_SearchOutcome> _searchCandidates({
-    required String queryArtist,
-    required String queryTitle,
-    required bool retryOnFailure,
-  }) async {
-    // Réparation du mojibake CP850/Mac Roman limitée à la requête : le titre
-    // local servant au rapprochement et les données stockées restent intacts.
-    // Sur la requête ENTIÈRE : un nom de fichier corrompu l'est de bout en
-    // bout, une signature dans l'artiste doit aussi réparer le titre ("BeyoncÇ"
-    // + "áa n'en vaut pas la peine").
-    final String query = EncodingFixer.fix([
-      if (queryArtist.isNotEmpty && queryArtist != 'Unknown') queryArtist,
-      _searchTitleFor(queryTitle),
-    ].join(' ').trim());
+  Future<_SearchOutcome> _searchCandidates(String query, bool retryOnFailure) async {
     if (query.isEmpty) return (candidates: const <OnlineTrackResult>[], serverResponded: false);
 
     final List<_CatalogOutcome> outcomes = await Future.wait([
@@ -361,7 +352,8 @@ class TrackAutoEnricher implements TrackEnricher {
         country: country,
       );
       return (results: results, transientFailure: false, serverResponded: false);
-    } catch (error) {
+    } catch (error, stack) {
+      recordError('Enrichissement', error, stack);
       return (
         results: null,
         transientFailure: _isTransientFailure(error),

@@ -45,6 +45,7 @@ void main() {
     double textScale = 1,
     ArtistMetadata? metadata,
     List<AlbumGroup> albums = const [],
+    bool realCatalog = false,
   }) async {
     tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1;
@@ -56,10 +57,12 @@ void main() {
       overrides: [
         appDatabaseProvider.overrideWithValue(h.db),
         playerControllerProvider.overrideWith(() => h.player),
-        previewPlayerControllerProvider.overrideWithValue(null),
+        previewPlayerControllerProvider.overrideWithBuild((_, __) => null),
         artistMetadataApiProvider.overrideWithValue(h.itunes.api()),
-        artistMetadataProvider.overrideWith((ref, name) async => metadata),
-        artistDiscographyProvider.overrideWith((ref, name) async => albums),
+        if (!realCatalog) ...[
+          artistMetadataProvider.overrideWith((ref, name) async => metadata),
+          artistDiscographyProvider.overrideWith((ref, name) async => albums),
+        ],
       ],
       child: const MaterialApp(home: ArtistProfileScreen(artistName: 'Queen')),
     ));
@@ -157,10 +160,28 @@ void main() {
     await h.teardown(tester);
   });
 
+  testWidgets('without connection, one message and a way to try again', (tester) async {
+    await tester.runAsync(seed);
+    h.itunes.failSearch = true;
+    await pumpFiche(tester, realCatalog: true);
+
+    expect(find.text('Pas de réponse du catalogue en ligne.'), findsOneWidget);
+    expect(find.text('Titres les plus connus'), findsNothing);
+    // Le reste de la page ne dépend pas de la connexion.
+    expect(library('Innuendo'), findsOneWidget);
+
+    h.itunes.failSearch = false;
+    await h.tap(tester, find.text('Réessayer'));
+
+    expect(find.text('Pas de réponse du catalogue en ligne.'), findsNothing);
+    expect(find.text('Titres les plus connus'), findsOneWidget);
+    await h.teardown(tester);
+  });
+
   testWidgets('a picture that is not there leaves a placeholder, never an empty box', (tester) async {
     await pumpFiche(
       tester,
-      metadata: const ArtistMetadata(name: 'Queen', artworkUrl: 'https://e/queen.jpg'),
+      metadata: const ArtistMetadata(artworkUrl: 'https://e/queen.jpg'),
       albums: const [
         AlbumGroup(album: 'Innuendo', releaseYear: 1991, tracks: [], artworkUrl: 'https://e/innuendo.jpg'),
       ],
@@ -173,6 +194,16 @@ void main() {
       findsOneWidget,
     );
     expect(tester.takeException(), isNull);
+    await h.teardown(tester);
+  });
+
+  testWidgets('an album of unknown year is named without « (0) »', (tester) async {
+    await tester.runAsync(() => h.track('flash', 'Flash', artist: 'Queen', album: 'Flash Gordon'));
+    await pumpFiche(tester);
+    await h.tap(tester, find.widgetWithText(ChoiceChip, 'Albums'));
+
+    expect(find.text('Flash Gordon'), findsOneWidget);
+    expect(find.textContaining('(0)'), findsNothing);
     await h.teardown(tester);
   });
 

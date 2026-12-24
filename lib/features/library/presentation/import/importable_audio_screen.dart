@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../../core/diagnostics/error_journal.dart';
 import '../../../../core/identity/track_match_key.dart' show foldDiacritics;
 import '../../../../core/shared/widgets/fast_scrollbar.dart';
 import '../../../../core/shared/widgets/list_search_field.dart';
@@ -68,7 +69,8 @@ class _ImportableAudioScreenState extends ConsumerState<ImportableAudioScreen> {
         _files = files;
         _foldedNames = [for (final ImportableAudioFile file in files) foldDiacritics(file.name)];
       });
-    } catch (error) {
+    } catch (error, stack) {
+      recordError('Import', error, stack);
       if (mounted) setState(() => _error = error);
     }
   }

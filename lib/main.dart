@@ -5,7 +5,6 @@ import 'package:flutter/foundation.dart' show LicenseEntryWithLineBreaks, Licens
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart' show rootBundle;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:google_fonts/google_fonts.dart';
 
 import 'app/app.dart';
 import 'app/bootstrap.dart';
@@ -14,17 +13,18 @@ import 'core/networking/dev_http_overrides.dart';
 import 'core/platform/app_platform.dart';
 import 'core/storage/database/database_provider.dart';
 import 'core/storage/database/sandbox_path_relocator.dart';
+import 'core/theme/global_theme/global_theme.dart';
 import 'features/onboarding/presentation/legal_consent.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  installErrorHooks();
   if (kDebugMode) {
     HttpOverrides.global = DevHttpOverrides();
   }
 
-  // Police Outfit embarquée (assets/fonts/) : aucun appel à Google Fonts au
-  // lancement. Sa licence SIL OFL 1.1 doit accompagner les fichiers.
-  GoogleFonts.config.allowRuntimeFetching = false;
+  // La licence SIL OFL 1.1 de la police Outfit (assets/fonts/) doit
+  // accompagner ses fichiers.
   LicenseRegistry.addLicense(() async* {
     yield LicenseEntryWithLineBreaks(['Outfit (police)'], await rootBundle.loadString('assets/fonts/OFL.txt'));
   });
@@ -33,26 +33,31 @@ Future<void> main() async {
   // de l'arbre de widgets) et le reste de l'app (voir UncontrolledProviderScope
   // ci-dessous) — le handler pilote ainsi le même PlayerController que l'UI,
   // sans second moteur `just_audio` ni duplication de la logique de Queue.
-  final ProviderContainer container = ProviderContainer();
+  final ProviderContainer container = ProviderContainer(observers: const [ErrorJournalObserver()]);
+
+  // Mode et couleur lus avant la première image : sans eux, l'app s'ouvrait en
+  // vert puis fondait vers la couleur choisie.
+  await runStartupStep('réglages', () => restoreThemePreferences(container));
 
   // Conditions en vigueur acceptées avant tout le reste (premier lancement ou
   // mise à jour) : lecteur, notification média et réseau attendent jusque-là.
   await runLegalConsentGate(container);
 
-  await bootstrap();
-
   // iOS : chemins absolus de la base réalignés sur le conteneur courant de
   // l'app (son UUID change à chaque mise à jour, voir SandboxPathRelocator)
-  // AVANT qu'AudioService.init ne construise le lecteur, qui restaure aussitôt
-  // la dernière session à partir de ces chemins.
+  // AVANT la première image (pochettes) et le lecteur, qui restaure aussitôt la
+  // dernière session à partir de ces chemins. Un échec laisse ces morceaux signalés
+  // introuvables, comme des fichiers supprimés.
   if (AppPlatform.isIOS) {
-    try {
-      await SandboxPathRelocator(container.read(appDatabaseProvider)).relocateToCurrentContainer();
-    } catch (_) {
-      // Jamais bloquant au démarrage : au pire, les morceaux concernés
-      // restent signalés introuvables comme un fichier supprimé.
-    }
+    await runStartupStep(
+      'chemins des fichiers',
+      SandboxPathRelocator(container.read(appDatabaseProvider)).relocateToCurrentContainer,
+    );
   }
+
+  // L'interface d'abord : ni le service audio ni les tâches de fond ne doivent
+  // retarder ou bloquer le lancement.
+  runApp(UncontrolledProviderScope(container: container, child: const PlaylistApp()));
 
   // iOS : les champs `android*`/`notificationColor` ci-dessous y sont sans
   // effet — titre, artiste, pochette et progression remontent dans le
@@ -78,17 +83,18 @@ Future<void> main() async {
   // décodée en pleine résolution (1000 à 3000 px, 4 à 36 Mo) dans le tas
   // Java du service, pour une simple vignette de notification. Android
   // uniquement : sans effet sur iOS, comme les champs `android*`.
-  await AudioService.init(
-    builder: () => PlaylistAudioHandler(container),
-    config: const AudioServiceConfig(
-      androidNotificationChannelId: 'com.vibeplayer.app.channel.audio',
-      androidNotificationChannelName: 'Lecture audio',
-      androidNotificationOngoing: true,
-      notificationColor: Color(0xFF673AB7),
-      artDownscaleWidth: 512,
-      artDownscaleHeight: 512,
+  startServices(
+    audioService: () => AudioService.init(
+      builder: () => PlaylistAudioHandler(container),
+      config: const AudioServiceConfig(
+        androidNotificationChannelId: 'com.vibeplayer.app.channel.audio',
+        androidNotificationChannelName: 'Lecture audio',
+        androidNotificationOngoing: true,
+        notificationColor: Color(0xFF673AB7),
+        artDownscaleWidth: 512,
+        artDownscaleHeight: 512,
+      ),
     ),
+    backgroundTasks: bootstrap,
   );
-
-  runApp(UncontrolledProviderScope(container: container, child: const PlaylistApp()));
 }

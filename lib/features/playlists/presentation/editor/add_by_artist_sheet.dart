@@ -1,14 +1,17 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../../core/diagnostics/error_journal.dart';
 import '../../../../core/platform/app_platform.dart';
 import '../../../../core/shared/widgets/fast_scrollbar.dart';
 import '../../../../core/storage/database/app_database.dart';
 import '../../../discovery/data/artist_providers.dart';
+import '../../../discovery/data/artist_repository.dart';
 import '../../../discovery/domain/artist_filter.dart';
 import '../../../discovery/domain/artist_sort.dart';
 import '../../../discovery/presentation/artist_candidate_list.dart';
 import '../../data/playlist_providers.dart';
+import '../../data/playlist_track_repository.dart';
 
 /// Feuille "Ajouter par artiste" de l'éditeur de playlist (Feuille de route
 /// pt.9) : sélectionner un artiste de la bibliothèque ajoute d'un coup toutes
@@ -18,7 +21,7 @@ import '../../data/playlist_providers.dart';
 /// les nouveautés en avant). Sans recherche, seuls les artistes ayant au moins
 /// [kMinTracksForArtistSuggestion] titres dont un absent de la playlist sont
 /// listés ; une recherche montre tous les noms correspondants.
-class AddByArtistSheet extends ConsumerStatefulWidget {
+class AddByArtistSheet extends ConsumerWidget {
   const AddByArtistSheet({super.key, required this.playlistId});
 
   final String playlistId;
@@ -34,17 +37,10 @@ class AddByArtistSheet extends ConsumerStatefulWidget {
       builder: (context) => DraggableScrollableSheet(
         expand: false,
         initialChildSize: 0.7,
-        builder: (context, scrollController) => AddByArtistSheet(playlistId: playlistId),
+        builder: (context, _) => AddByArtistSheet(playlistId: playlistId),
       ),
     );
   }
-
-  @override
-  ConsumerState<AddByArtistSheet> createState() => _AddByArtistSheetState();
-}
-
-class _AddByArtistSheetState extends ConsumerState<AddByArtistSheet> {
-  String? _addingArtist;
 
   /// Récupère les morceaux de l'artiste en appelant directement
   /// [ArtistRepository] plutôt que `ref.read(artistTracksProvider(...).future)`
@@ -53,48 +49,44 @@ class _AddByArtistSheetState extends ConsumerState<AddByArtistSheet> {
   /// bloqué indéfiniment sur cet `await`, empêchant tout ajout). L'appel
   /// direct au repository (déjà utilisé ailleurs dans l'app) contourne le
   /// souci sans en changer le comportement fonctionnel.
-  Future<void> _addArtist(String artistName) async {
-    setState(() => _addingArtist = artistName);
-
-    final List<Track> tracks = await ref
-        .read(artistRepositoryProvider)
-        .watchArtistTracks(artistName, filter: ArtistFilter.all, sort: ArtistSort.chronological)
-        .first;
-    // `ArtistSort.chronological` trie du plus récent au plus ancien (voir
-    // DriftArtistRepository, pensé pour le Profil Artiste) — on veut ici
-    // l'inverse : la discographie dans son ordre de parution.
-    final List<Track> chronological = tracks.reversed.toList();
-
-    final int added = await ref
-        .read(playlistTrackRepositoryProvider)
-        .addTracks(widget.playlistId, chronological.map((t) => t.id).toList());
-
-    if (!mounted) return;
+  Future<void> _addArtist(BuildContext context, WidgetRef ref, String artistName) async {
+    // Un second appui pendant la fermeture fermerait la page du dessous.
+    if (!(ModalRoute.of(context)?.isCurrent ?? false)) return;
+    final ScaffoldMessengerState messenger = ScaffoldMessenger.of(context);
+    final ArtistRepository artists = ref.read(artistRepositoryProvider);
+    final PlaylistTrackRepository playlistTracks = ref.read(playlistTrackRepositoryProvider);
+    // Fermée avant d'écrire : balayée pendant l'écriture, puis fermée par le code, elle emportait la page du dessous.
     Navigator.of(context).pop();
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-          added == 0
-              ? 'Tous les morceaux de $artistName sont déjà dans la playlist.'
-              : '$added morceau(x) de $artistName ajouté(s).',
-        ),
-      ),
-    );
+
+    String message;
+    try {
+      final List<Track> tracks =
+          await artists.watchArtistTracks(artistName, filter: ArtistFilter.all, sort: ArtistSort.chronological).first;
+      // `ArtistSort.chronological` trie du plus récent au plus ancien (voir
+      // DriftArtistRepository, pensé pour le Profil Artiste) — on veut ici
+      // l'inverse : la discographie dans son ordre de parution.
+      final int added = await playlistTracks.addTracks(playlistId, [for (final Track t in tracks.reversed) t.id]);
+      message = added == 0
+          ? 'Tous les morceaux de $artistName sont déjà dans la playlist.'
+          : '$added morceau(x) de $artistName ajouté(s).';
+    } on Object catch (error, stack) {
+      recordError('Playlist', error, stack);
+      message = 'Ajout impossible, réessaie.';
+    }
+    messenger.showSnackBar(SnackBar(content: Text(message)));
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     return ArtistCandidateList(
       title: const Text('Ajouter par artiste', style: TextStyle(fontWeight: FontWeight.bold)),
-      candidates: ref.watch(artistsForPlaylistProvider(widget.playlistId)),
-      suggestable: (candidate) =>
-          candidate.totalTracks >= kMinTracksForArtistSuggestion && candidate.missingTracks > 0,
+      candidates: ref.watch(artistsForPlaylistProvider(playlistId)),
+      suggestable: (candidate) => candidate.totalTracks >= kMinTracksForArtistSuggestion && candidate.missingTracks > 0,
       noSuggestionLabel: 'Rien à ajouter pour tes artistes de $kMinTracksForArtistSuggestion titres ou plus. '
           'Pour un autre, tape son nom.',
       itemBuilder: (context, candidate) {
         final String artistName = candidate.artistName;
         final bool allAdded = candidate.missingTracks == 0;
-        final bool isAdding = _addingArtist == artistName;
         return ListTile(
           contentPadding: const EdgeInsets.only(left: 16, right: FastScrollbar.gutter),
           leading: const CircleAvatar(child: Icon(Icons.person_outline)),
@@ -105,9 +97,7 @@ class _AddByArtistSheetState extends ConsumerState<AddByArtistSheet> {
                 : '${candidate.missingTracks} titre${candidate.missingTracks > 1 ? 's' : ''} à ajouter',
             style: allAdded ? TextStyle(color: Theme.of(context).disabledColor) : null,
           ),
-          trailing:
-              isAdding ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2)) : null,
-          onTap: _addingArtist != null ? null : () => _addArtist(artistName),
+          onTap: () => _addArtist(context, ref, artistName),
         );
       },
     );

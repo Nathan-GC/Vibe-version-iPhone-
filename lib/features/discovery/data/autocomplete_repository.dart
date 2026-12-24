@@ -1,5 +1,6 @@
 import 'package:dio/dio.dart';
 
+import '../../../core/diagnostics/error_journal.dart';
 import '../../../core/identity/track_search.dart';
 import '../../../core/networking/metadata_api_client/metadata_api_client.dart';
 import '../../../core/networking/metadata_api_client/online_track_result.dart';
@@ -28,7 +29,7 @@ class AutocompleteRepository {
   static const int _onlineFetchLimit = 8;
 
   Stream<Suggestions> suggest(String query, {CancelToken? cancelToken}) async* {
-    final List<SearchResult> local = await _search.searchLocal(query);
+    final List<SearchResult> local = await _search.searchLocal(query, maxTracks: _maxTracks);
     final List<ArtistSearchResult> artists = local.whereType<ArtistSearchResult>().take(_maxArtists).toList();
     final List<TrackSearchResult> tracks = local.whereType<TrackSearchResult>().take(_maxTracks).toList();
     final List<SearchResult> library = [
@@ -41,9 +42,15 @@ class AutocompleteRepository {
 
     final List<OnlineTrackResult> online;
     try {
-      online = await _metadataApiClient.search(query, limit: _onlineFetchLimit, cancelToken: cancelToken);
-    } catch (_) {
+      online = await _metadataApiClient.search(
+        query,
+        limit: _onlineFetchLimit,
+        cancelToken: cancelToken,
+        retryOnFailure: false,
+      );
+    } catch (error, stack) {
       // Hors ligne, ou nouvelle frappe : jamais d'erreur en pleine saisie.
+      recordError('Catalogue', error, stack);
       return;
     }
     yield (
@@ -64,9 +71,10 @@ class AutocompleteRepository {
     List<ArtistSearchResult> known,
   ) sync* {
     final Map<Object, String> names = {};
+    final matches = trackSearchMatcher(query);
     for (final OnlineTrackResult result in online) {
       final String name = result.artist.trim();
-      if (!trackMatchesSearch(title: name, artists: const [], query: query)) continue;
+      if (!matches(name, const [])) continue;
       names.update(
         result.artistId ?? name,
         (kept) => name.length < kept.length ? name : kept,

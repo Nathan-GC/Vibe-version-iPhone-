@@ -6,7 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
-import '../../../core/identity/track_search.dart';
+import '../../../core/diagnostics/error_journal.dart';
 import '../../../core/platform/app_platform.dart';
 import '../../../core/shared/permission_retry.dart';
 import '../../../core/shared/widgets/blacklisted_import_dialog.dart';
@@ -31,6 +31,7 @@ import '../../../core/storage/storage_manager/picked_file_cache.dart';
 import '../../settings/data/auto_enrich_preference.dart';
 import '../data/documents_sync_controller.dart';
 import '../data/library_enrichment_runner.dart';
+import '../data/library_enrichment_session.dart';
 import '../data/library_providers.dart';
 import 'import/importable_audio_screen.dart';
 import 'library_rescan_banner.dart';
@@ -47,12 +48,14 @@ class LibraryScreen extends ConsumerStatefulWidget {
 }
 
 class _LibraryScreenState extends ConsumerState<LibraryScreen> {
+  /// Import en cours. L'enrichissement, lui, vit dans [LibraryEnrichmentSession].
   bool _busy = false;
-  String? _statusMessage;
+
+  /// Avancement, hors de `setState` : à chaque titre, seule sa ligne se redessine.
+  final ValueNotifier<String> _statusMessage = ValueNotifier('');
 
   final ScrollController _scrollController = ScrollController();
   final TextEditingController _searchController = TextEditingController();
-  String _query = '';
 
   @override
   void initState() {
@@ -66,15 +69,17 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
 
   @override
   void dispose() {
+    _statusMessage.dispose();
     _scrollController.dispose();
     _searchController.dispose();
     super.dispose();
   }
 
   /// Lance « Enrichir tout » si une demande one-shot est en attente ; la
-  /// consommation la remet à zéro, impossible de la rejouer.
+  /// consommation la remet à zéro, impossible de la rejouer. Jamais laissée de
+  /// côté : pendant une passe, la nouvelle prend la suite.
   void _runRequestedEnrichment() {
-    if (!mounted || _busy) return;
+    if (!mounted) return;
     if (ref.read(enrichAllRequestProvider.notifier).consume()) unawaited(_enrichLibrary());
   }
 
@@ -115,10 +120,11 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
   /// Boucle d'import commune à l'écran et au sélecteur système. Un chemin
   /// `null` (le sélecteur n'en donne pas toujours) compte comme un échec.
   Future<void> _importPaths(List<String?> picked) async {
-    setState(() {
-      _busy = true;
-      _statusMessage = 'Import 0 / ${picked.length}...';
-    });
+    _statusMessage.value = 'Import 0 / ${picked.length}...';
+    setState(() => _busy = true);
+
+    // Lue avant toute attente : l'enrichissement part même si l'écran est quitté.
+    final LibraryEnrichmentSession session = ref.read(libraryEnrichmentSessionProvider.notifier);
 
     try {
       final AudioImportPipeline pipeline = AudioImportPipeline(
@@ -160,12 +166,13 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
           } on AlreadyInLibraryImportException {
             // Rien copié ni écrasé : compté à part, voir AudioImportPipeline.
             alreadyInLibrary++;
-          } catch (error) {
+          } catch (error, stack) {
             // Distingué de "trop court" : un import qui échoue (stockage,
             // permission, fichier corrompu...) doit rester visible plutôt que
             // de se fondre dans les morceaux légitimement ignorés — c'est
             // justement ce qui rendait un vrai problème indétectable depuis
             // l'app installée sur téléphone.
+            recordError('Import', error, stack);
             failed++;
             lastError = error.toString();
           }
@@ -173,9 +180,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
           failed++;
         }
 
-        if (mounted) {
-          setState(() => _statusMessage = 'Import ${i + 1} / ${picked.length}...');
-        }
+        if (mounted) _statusMessage.value = 'Import ${i + 1} / ${picked.length}...';
       }
 
       // Titres en liste noire : jamais réimportés sans l'accord explicite de
@@ -191,34 +196,25 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
           } else {
             tooShort++;
           }
-        } catch (error) {
+        } catch (error, stack) {
+          recordError('Import', error, stack);
           failed++;
           lastError = error.toString();
         }
       }
 
-      // Import manuel : enrichissement automatique des morceaux renommés via
-      // iTunes exclusivement, sans aucune question posée à l'utilisateur —
-      // même principe que le premier scan (voir "Recadrage du Workflow
-      // d'Enrichissement"). Seul le bouton étoile ✨ ("Enrichir tout")
-      // propose un choix de source.
+      // Import manuel : enrichissement automatique des morceaux renommés (iTunes
+      // puis MusicBrainz), sans question, en fond : l'écran reste libre. Seul le
+      // bouton étoile ✨ ("Enrichir tout") propose un choix de source.
       // Droit d'opposition (Paramètres) : désactivé, l'import reste hors-ligne.
-      int enriched = 0;
       final bool autoEnrich = await AutoEnrichPreference.isEnabled();
-      if (renamedTracks.isNotEmpty && mounted && autoEnrich) {
-        final TrackEnricher enricher = ref.read(trackAutoEnricherProvider);
-        for (int i = 0; i < renamedTracks.length; i++) {
-          if (mounted) {
-            setState(() => _statusMessage = 'Enrichissement ${i + 1} / ${renamedTracks.length}...');
-          }
-          final ScannedTrack track = renamedTracks[i];
-          final bool ok = await enricher.enrichTrack(
-            trackId: track.id,
-            title: track.title,
-            artists: track.artists,
-          );
-          if (ok) enriched++;
-        }
+      if (renamedTracks.isNotEmpty && autoEnrich) {
+        final Future<LibraryEnrichmentResult?> pass = session.start(
+          automatic: true,
+          only: {for (final ScannedTrack track in renamedTracks) track.id},
+          queue: true,
+        );
+        unawaited(_reportImportEnrichment(pass, renamedTracks.length));
       }
 
       if (!mounted) return;
@@ -227,27 +223,37 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
         if (alreadyInLibrary > 0) '$alreadyInLibrary déjà dans la bibliothèque',
         if (restored > 0) '$restored restauré(s)',
         if (keptHidden > 0) '$keptHidden laissé(s) en liste noire',
-        if (renamedTracks.isNotEmpty)
-          autoEnrich ? '$enriched/${renamedTracks.length} renommé(s) enrichi(s)' : 'enrichissement auto désactivé',
+        if (renamedTracks.isNotEmpty && !autoEnrich) 'enrichissement auto désactivé',
         if (tooShort > 0) '$tooShort trop court(s) ou illisible(s)',
         if (failed > 0) '$failed échec(s)${lastError == null ? '' : ' : $lastError'}',
       ].join(', ');
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(summary)));
-    } catch (error) {
+    } catch (error, stack) {
+      recordError('Import', error, stack);
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Import impossible : $error')));
       }
     } finally {
       // Copies intermédiaires du sélecteur de fichiers (cache Android) :
       // inutiles une fois les fichiers copiés dans le dossier de l'app.
-      await clearPickedFileCache();
-      if (mounted) {
-        setState(() {
-          _busy = false;
-          _statusMessage = null;
-        });
+      try {
+        await clearPickedFileCache();
+      } finally {
+        if (mounted) {
+          _statusMessage.value = '';
+          setState(() => _busy = false);
+        }
       }
     }
+  }
+
+  /// Bilan de l'enrichissement parti après un import, s'il reste quelqu'un pour
+  /// le lire. Une panne de réseau a déjà son message.
+  Future<void> _reportImportEnrichment(Future<LibraryEnrichmentResult?> pass, int renamed) async {
+    final LibraryEnrichmentResult? result = await pass;
+    if (!mounted || result == null || result.stoppedForNetwork) return;
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text('${result.enriched}/$renamed renommé(s) enrichi(s)')));
   }
 
   void _openMetadataEditor(Track track) {
@@ -291,6 +297,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
   /// trouvée") — ouvre plutôt la recherche manuelle iTunes/MusicBrainz de
   /// l'éditeur, pré-remplie avec le nom du fichier audio.
   Future<void> _enrichSingle(Track track) async {
+    if (!mounted) return;
     if (libraryCategoryOf(track) == LibraryCategory.toRename) {
       await showDialog<void>(
         context: context,
@@ -302,69 +309,51 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
       return;
     }
 
-    final TrackEnricher enricher = ref.read(trackAutoEnricherProvider);
-    bool found = false;
-    for (int attempt = 1; attempt <= _maxEnrichmentPasses && !found; attempt++) {
-      // Non destructif (voir TrackRepository.enrichFromOnlineMetadata) : sûr à relancer.
-      found = await enricher.enrichTrack(trackId: track.id, title: track.title, artists: track.artists);
-    }
+    final bool? found = await ref
+        .read(trackAutoEnricherProvider)
+        .enrichTrackNow(trackId: track.id, title: track.title, artists: track.artists);
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(found ? 'Pochette et genres mis à jour' : 'Aucune correspondance trouvée')),
-    );
+    ScaffoldMessenger.of(context).showSnackBar(switch (found) {
+      true => const SnackBar(content: Text('Pochette et genres mis à jour')),
+      false => const SnackBar(content: Text('Aucune correspondance trouvée')),
+      null => SnackBar(
+          content: const Text('Pas de réponse du catalogue en ligne.'),
+          action: SnackBarAction(label: 'Réessayer', onPressed: () => _enrichSingle(track)),
+          // Avec une action, il resterait sinon jusqu'à ce qu'on le balaie.
+          persist: false,
+        ),
+    });
   }
 
-  /// Passes d'"Enrichir tout" ([LibraryEnrichmentRunner]) et tentatives du
-  /// bouton ✨ individuel ([_enrichSingle]).
-  static const int _maxEnrichmentPasses = 3;
-
   /// Enrichit tous les morceaux de la catégorie "À enrichir" (hors échecs
-  /// auto déjà épuisés, voir [trackNeedsEnrichment]) — boucle de passes et
-  /// synchronisation avec la base dans [LibraryEnrichmentRunner].
-  /// L'espacement des requêtes iTunes est géré côté [MetadataApiClient]
-  /// (throttle + reprise sur blocage de débit), pas ici.
+  /// auto déjà épuisés, voir [trackNeedsEnrichment]) avec la source choisie. La
+  /// passe est celle de [LibraryEnrichmentSession] : elle continue si l'écran est
+  /// quitté.
   Future<void> _enrichLibrary() async {
     final TrackRepository repository = ref.read(trackRepositoryProvider);
+    final LibraryEnrichmentSession session = ref.read(libraryEnrichmentSessionProvider.notifier);
+    final RemoteCoverLocalizer localizer = ref.read(remoteCoverLocalizerProvider);
     final bool nothingToDo = (await repository.fetchAllTracks()).where(trackNeedsEnrichment).isEmpty;
+    if (!mounted) return;
     if (nothingToDo) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Rien à enrichir.')));
-      }
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Rien à enrichir.')));
       return;
     }
 
     final EnrichmentSource? source = await _pickEnrichmentSource();
     if (source == null || !mounted) return;
-    final LibraryEnrichmentRunner runner = LibraryEnrichmentRunner(
-      repository: repository,
-      enricher: _enricherFor(source),
-      maxPasses: _maxEnrichmentPasses,
-    );
-
-    setState(() => _busy = true);
-
-    final LibraryEnrichmentResult result = await runner.run(
-      onProgress: (pass, index, passSize) {
-        if (mounted) {
-          setState(() => _statusMessage = 'Enrichissement (passe $pass/${runner.maxPasses}) $index / $passSize...');
-        }
-      },
-    );
-
-    if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text('${result.enriched} / ${result.targets} morceau(x) enrichi(s)')),
-    );
-    setState(() {
-      _busy = false;
-      _statusMessage = null;
-    });
+    final LibraryEnrichmentResult? result = await session.start(enricher: _enricherFor(source), queue: true);
+    if (result == null) return;
 
     // Pochettes http(s) fraîchement écrites : rapatriées tout de suite plutôt
     // que d'attendre l'anti-rebond du déclencheur automatique (3 s). Le
     // localiseur garde son garde-fou RGPD et ne lève jamais d'exception.
-    unawaited(ref.read(remoteCoverLocalizerProvider).localizePending());
+    unawaited(localizer.localizePending());
 
+    if (!mounted || result.stoppedForNetwork) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text('${result.enriched} / ${result.targets} morceau(x) enrichi(s)')),
+    );
     await _proposeMergeArtists();
   }
 
@@ -378,6 +367,8 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
     final bool? proceed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
+        // Grand texte sur petit écran : le texte défile au lieu de déborder.
+        scrollable: true,
         title: const Text('Fusionner les artistes en double ?'),
         content: const Text(
           'L\'enrichissement peut avoir révélé des variantes de casse du même artiste (ex. "DAFT PUNK" / "Daft Punk").',
@@ -397,18 +388,20 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
     ref.listen<bool>(enrichAllRequestProvider, (previous, requested) {
       if (requested) _runRequestedEnrichment();
     });
-    final AsyncValue<List<Track>> allTracks = ref.watch(libraryTracksProvider);
+    ref.listen<bool>(
+      libraryEnrichmentSessionProvider.select((session) => !session.running && session.stoppedForNetwork),
+      (previous, stopped) {
+        if (!stopped) return;
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('Enrichissement arrêté : pas de connexion.')));
+      },
+    );
+    final bool enriching = ref.watch(libraryEnrichmentSessionProvider.select((session) => session.running));
+    final int total = ref.watch(libraryTracksProvider.select((tracks) => tracks.value?.length ?? 0));
     final List<DuplicateTrackGroup> duplicateGroups = ref.watch(duplicateTrackGroupsProvider).value ?? const [];
     final LibraryFilterState filter = ref.watch(libraryFilterProvider);
     final LibrarySort sort = ref.watch(librarySortProvider);
-    final List<Track> allTracksData = allTracks.value ?? const [];
-
-    final Map<LibraryCategory, int> categoryCounts = {for (final category in LibraryCategory.values) category: 0};
-    final Map<EnrichmentStatus, int> statusCounts = {};
-    for (final track in allTracksData) {
-      categoryCounts.update(libraryCategoryOf(track), (count) => count + 1);
-      statusCounts.update(track.enrichmentStatus, (count) => count + 1, ifAbsent: () => 1);
-    }
+    final (categories: categoryCounts, statuses: statusCounts) = ref.watch(libraryCountsProvider);
     // Sous-catégories de la catégorie sélectionnée qui ont au moins un
     // morceau — une puce à (0) n'apporterait rien.
     final List<EnrichmentProvenanceFilter> visibleProvenances = [
@@ -416,18 +409,9 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
         if (provenance.category == filter.category && (statusCounts[provenance.matchingStatus] ?? 0) > 0) provenance,
     ];
 
-    final bool searchable = allTracksData.length >= kSearchFieldMinTracks;
-    final String query = searchable ? _query : '';
-    final bool searching = query.trim().isNotEmpty;
-    // La recherche et le filtre se combinent.
-    final AsyncValue<List<Track>> tracks = allTracks.whenData(
-      (data) => sortLibraryTracks(
-        filterLibraryTracks(data, filter)
-            .where((t) => trackMatchesSearch(title: t.title, artists: t.artists, album: t.album, query: query))
-            .toList(),
-        sort,
-      ),
-    );
+    final bool searchable = total >= kSearchFieldMinTracks;
+    final bool searching = searchable && ref.watch(librarySearchQueryProvider).trim().isNotEmpty;
+    final AsyncValue<List<Track>> tracks = ref.watch(libraryShownTracksProvider);
 
     return PopScope(
       // Ergonomie navigation Android (2.B) : un filtre actif est un état de
@@ -453,14 +437,14 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
             IconButton(
               icon: const Icon(Icons.auto_awesome_outlined),
               tooltip: 'Enrichir les titres « À enrichir »',
-              onPressed: _busy ? null : _enrichLibrary,
+              onPressed: _busy || enriching ? null : _enrichLibrary,
             ),
           ],
         ),
         body: Column(
           children: [
-            // Nouveau scan des métadonnées après une mise à jour (invisible hors passe).
-            const LibraryRescanBanner(),
+            // Une seule barre d'avancement : l'import, sinon l'enrichissement, sinon
+            // le nouveau scan des métadonnées après une mise à jour.
             if (_busy)
               Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
@@ -468,10 +452,17 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                   children: [
                     const LinearProgressIndicator(),
                     const SizedBox(height: 4),
-                    Text(_statusMessage ?? '', style: Theme.of(context).textTheme.bodySmall),
+                    ValueListenableBuilder<String>(
+                      valueListenable: _statusMessage,
+                      builder: (context, message, _) => Text(message, style: Theme.of(context).textTheme.bodySmall),
+                    ),
                   ],
                 ),
-              ),
+              )
+            else if (enriching)
+              const _EnrichmentProgress()
+            else
+              const LibraryRescanBanner(),
             // Tout le reste défile : avec le clavier ou un grand texte, des blocs
             // fixes ne laisseraient plus de place aux titres.
             Expanded(
@@ -495,11 +486,11 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                                 controller: _searchController,
                                 results: _scrollController,
                                 hintText: 'Titre, artiste ou album',
-                                onChanged: (value) => setState(() => _query = value),
+                                onChanged: (value) => ref.read(librarySearchQueryProvider.notifier).set(value),
                               ),
                             ),
                     ),
-                    if (allTracksData.isNotEmpty || duplicateGroups.isNotEmpty)
+                    if (total > 0 || duplicateGroups.isNotEmpty)
                       SliverToBoxAdapter(
                         child: Padding(
                           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
@@ -674,7 +665,7 @@ class _DocumentsSyncSection extends ConsumerWidget {
               ? 'Aucun nouveau morceau dans Fichiers › Sur mon iPhone › Vibe.'
               : [
                   '${result.added} morceau(x) ajouté(s) depuis Fichiers',
-                  if (result.enriched > 0) '${result.enriched} enrichi(s)',
+                  if (result.unreadable > 0) '${result.unreadable} illisible(s)',
                   if (result.skippedIncompleteDownloads > 0)
                     '${result.skippedIncompleteDownloads} téléchargement(s) incomplet(s) ignoré(s)',
                 ].join(', '),
@@ -714,6 +705,41 @@ class _DocumentsSyncSection extends ConsumerWidget {
               'ou depuis le Finder de ton Mac — ils apparaissent ici automatiquement.',
               style: textTheme.bodySmall,
             ),
+        ],
+      ),
+    );
+  }
+}
+
+/// La passe d'enrichissement en cours, où qu'elle ait été lancée, avec de quoi
+/// l'arrêter.
+class _EnrichmentProgress extends ConsumerWidget {
+  const _EnrichmentProgress();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final LibraryEnrichmentState pass = ref.watch(libraryEnrichmentSessionProvider);
+    final String passes = pass.maxPasses > 1 ? '(passe ${pass.pass}/${pass.maxPasses}) ' : '';
+    final String message = pass.stopRequested
+        ? 'Arrêt après ce titre...'
+        : pass.total == 0
+            ? 'Enrichissement...'
+            : 'Enrichissement $passes${(pass.done + 1).clamp(0, pass.total)} / ${pass.total}...';
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+      child: Column(
+        children: [
+          const LinearProgressIndicator(),
+          Row(
+            children: [
+              Expanded(child: Text(message, style: Theme.of(context).textTheme.bodySmall)),
+              TextButton(
+                onPressed: pass.stopRequested ? null : ref.read(libraryEnrichmentSessionProvider.notifier).stop,
+                child: const Text('Arrêter'),
+              ),
+            ],
+          ),
         ],
       ),
     );

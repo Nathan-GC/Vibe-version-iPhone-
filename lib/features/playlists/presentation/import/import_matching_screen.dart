@@ -4,6 +4,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../../core/diagnostics/error_journal.dart';
 import '../../../../core/shared/widgets/blacklisted_import_dialog.dart';
 import '../../../../core/shared/widgets/local_track_picker_sheet.dart';
 import '../../../../core/storage/database/app_database.dart';
@@ -68,10 +69,6 @@ class _ImportMatchingScreenState extends ConsumerState<ImportMatchingScreen> {
           if (i != index && _resolution[i] != null) _resolution[i]!,
       };
 
-  int get _linkedCount => _resolution.where((id) => id != null).length;
-
-  int get _missingCount => _resolution.length - _linkedCount;
-
   Future<void> _searchLibrary(ImportMatchEntry entry) async {
     final Track? picked = await LocalTrackPickerSheet.show(
       context,
@@ -103,7 +100,8 @@ class _ImportMatchingScreenState extends ConsumerState<ImportMatchingScreen> {
         keptHidden = !mounted || !await confirmRestoreBlacklisted(context, blocked.entry);
         if (!keptHidden) imported = await resolver.restoreFromDevice(File(path), blocked.entry);
       }
-    } catch (_) {
+    } catch (error, stack) {
+      recordError('Import', error, stack);
       imported = null;
     } finally {
       // Copie intermédiaire du sélecteur (cache Android), voir clearPickedFileCache.
@@ -151,6 +149,13 @@ class _ImportMatchingScreenState extends ConsumerState<ImportMatchingScreen> {
   @override
   Widget build(BuildContext context) {
     final int total = widget.plan.entries.length;
+    // Compté une fois pour toutes les cartes : recompté par carte, un choix figeait l'écran sur un gros fichier.
+    final Map<String, int> uses = {};
+    for (final String? id in _resolution) {
+      if (id != null) uses.update(id, (n) => n + 1, ifAbsent: () => 1);
+    }
+    final int linked = uses.values.fold(0, (sum, n) => sum + n);
+    final int missing = _resolution.length - linked;
 
     return PopScope(
       canPop: false,
@@ -162,45 +167,49 @@ class _ImportMatchingScreenState extends ConsumerState<ImportMatchingScreen> {
           leading: IconButton(icon: const Icon(Icons.close), tooltip: 'Abandonner', onPressed: _confirmCancel),
           title: const Text('Associer les titres'),
         ),
-        body: ListView(
+        body: ListView.builder(
           padding: const EdgeInsets.fromLTRB(12, 8, 12, 24),
-          children: [
-            Card(
-              child: Padding(
-                padding: const EdgeInsets.all(16),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text('« ${widget.playlistTitle} » — $total titre${total > 1 ? 's' : ''}',
-                        style: Theme.of(context).textTheme.titleMedium),
-                    const SizedBox(height: 8),
-                    Text(
-                      '${widget.plan.autoMatchedCount} associé(s) automatiquement. '
-                      '${_review.length} titre(s) à vérifier ci-dessous.',
-                    ),
-                    const SizedBox(height: 8),
-                    Text(
-                      'Un titre laissé grisé reste dans la playlist à sa place, est sauté à la lecture, '
-                      'et sera associé automatiquement dès que le fichier correspondant sera ajouté '
-                      'à ta bibliothèque.',
-                      style: Theme.of(context).textTheme.bodySmall,
-                    ),
-                  ],
+          itemCount: _review.length + 1,
+          itemBuilder: (context, i) {
+            if (i == 0) {
+              return Card(
+                child: Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text('« ${widget.playlistTitle} » — $total titre${total > 1 ? 's' : ''}',
+                          style: Theme.of(context).textTheme.titleMedium),
+                      const SizedBox(height: 8),
+                      Text(
+                        '${widget.plan.autoMatchedCount} associé(s) automatiquement. '
+                        '${_review.length} titre(s) à vérifier ci-dessous.',
+                      ),
+                      const SizedBox(height: 8),
+                      Text(
+                        'Un titre laissé grisé reste dans la playlist à sa place, est sauté à la lecture, '
+                        'et sera associé automatiquement dès que le fichier correspondant sera ajouté '
+                        'à ta bibliothèque.',
+                        style: Theme.of(context).textTheme.bodySmall,
+                      ),
+                    ],
+                  ),
                 ),
-              ),
-            ),
-            for (final ImportMatchEntry entry in _review)
-              _MatchCard(
-                entry: entry,
-                selectedId: _resolution[entry.index],
-                extraChoice: _extraChoices[entry.index],
-                usedElsewhere: _usedElsewhere(entry.index),
-                importing: _importingIndex == entry.index,
-                onChanged: (id) => setState(() => _resolution[entry.index] = id),
-                onSearch: () => _searchLibrary(entry),
-                onImportFile: _importingIndex == null ? () => _importFile(entry) : null,
-              ),
-          ],
+              );
+            }
+            final ImportMatchEntry entry = _review[i - 1];
+            final String? selected = _resolution[entry.index];
+            return _MatchCard(
+              entry: entry,
+              selectedId: selected,
+              extraChoice: _extraChoices[entry.index],
+              usedElsewhere: (id) => (uses[id] ?? 0) > (id == selected ? 1 : 0),
+              importing: _importingIndex == entry.index,
+              onChanged: (id) => setState(() => _resolution[entry.index] = id),
+              onSearch: () => _searchLibrary(entry),
+              onImportFile: _importingIndex == null ? () => _importFile(entry) : null,
+            );
+          },
         ),
         bottomNavigationBar: SafeArea(
           child: Padding(
@@ -208,8 +217,8 @@ class _ImportMatchingScreenState extends ConsumerState<ImportMatchingScreen> {
             child: FilledButton.icon(
               icon: const Icon(Icons.playlist_add_check),
               label: Text(
-                'Importer · $_linkedCount associé${_linkedCount > 1 ? 's' : ''}'
-                '${_missingCount > 0 ? ' · $_missingCount grisé${_missingCount > 1 ? 's' : ''}' : ''}',
+                'Importer · $linked associé${linked > 1 ? 's' : ''}'
+                '${missing > 0 ? ' · $missing grisé${missing > 1 ? 's' : ''}' : ''}',
               ),
               onPressed:
                   _importingIndex != null ? null : () => Navigator.of(context).pop(List<String?>.of(_resolution)),
@@ -236,7 +245,7 @@ class _MatchCard extends StatelessWidget {
   final ImportMatchEntry entry;
   final String? selectedId;
   final Track? extraChoice;
-  final Set<String> usedElsewhere;
+  final bool Function(String trackId) usedElsewhere;
   final bool importing;
   final ValueChanged<String?> onChanged;
   final VoidCallback onSearch;
@@ -296,10 +305,10 @@ class _MatchCard extends StatelessWidget {
                     RadioListTile<String>(
                       dense: true,
                       value: track.id,
-                      enabled: !usedElsewhere.contains(track.id),
+                      enabled: !usedElsewhere(track.id),
                       title: Text(track.title, maxLines: 1, overflow: TextOverflow.ellipsis),
                       subtitle: Text(
-                        usedElsewhere.contains(track.id)
+                        usedElsewhere(track.id)
                             ? 'Déjà associé à un autre titre'
                             : [track.artists.join(', '), if (track.album.isNotEmpty) track.album].join(' · '),
                         maxLines: 1,

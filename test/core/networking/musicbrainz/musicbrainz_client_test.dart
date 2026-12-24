@@ -101,6 +101,18 @@ void main() {
     expect(results[1].coverArtUrl, isNull, reason: 'HEAD 404 : aucune pochette choisie sur le Cover Art Archive');
   });
 
+  test('covers can be left unchecked, then verified one by one', () async {
+    final fake = _FakeMusicBrainz();
+    final client = MusicBrainzClient(dio: Dio()..httpClientAdapter = fake);
+
+    final results = await client.searchRecordings(artist: 'Daft Punk', title: 'One More Time', verifyCovers: false);
+
+    expect(fake.requests, hasLength(1));
+    expect(results[1].coverArtUrl, isNotNull);
+    expect((await client.verifyCover(results[1])).coverArtUrl, isNull);
+    expect(fake.requests, hasLength(2));
+  });
+
   test('escapes quotes so a title cannot break the Lucene query', () async {
     final fake = _FakeMusicBrainz();
     final client = MusicBrainzClient(dio: Dio()..httpClientAdapter = fake);

@@ -1,5 +1,6 @@
 import 'package:drift/drift.dart';
 
+import '../../../core/diagnostics/error_journal.dart';
 import '../../../core/networking/metadata_api_client/metadata_api_client.dart' show isCreditedArtist, songTitleKey;
 import '../../../core/networking/metadata_api_client/online_track_result.dart';
 import '../../../core/networking/metadata_api_client/track_match_confidence.dart';
@@ -193,7 +194,8 @@ class ArtistPlaylistRepository {
   static Future<List<OnlineTrackResult>?> _attempt(Future<List<OnlineTrackResult>> Function() request) async {
     try {
       return await request();
-    } catch (_) {
+    } catch (error, stack) {
+      recordError('Catalogue', error, stack);
       return null;
     }
   }

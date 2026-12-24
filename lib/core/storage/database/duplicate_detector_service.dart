@@ -9,19 +9,6 @@ import 'duplicate_track_group.dart';
 /// crédités à des artistes différents (même partiellement) ne sont jamais
 /// des doublons.
 class DuplicateDetectorService {
-  DuplicateDetectorService(this._db);
-
-  final AppDatabase _db;
-
-  Future<List<DuplicateTrackGroup>> findDuplicates() async {
-    final List<Track> allTracks = await _db.select(_db.tracks).get();
-    return groupDuplicates(allTracks);
-  }
-
-  Stream<List<DuplicateTrackGroup>> watchDuplicates() {
-    return _db.select(_db.tracks).watch().map(groupDuplicates);
-  }
-
   static List<DuplicateTrackGroup> groupDuplicates(List<Track> tracks) {
     final Map<String, List<Track>> byKey = {};
     for (final track in tracks) {

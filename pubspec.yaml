@@ -12,7 +12,6 @@ dependencies:
 
   # State management
   flutter_riverpod: ^3.4.3
-  riverpod_annotation: ^4.0.7
 
   # Widgets Material : remplace flutter/material.dart, déprécié depuis Flutter 3.50
   material_ui: ^1.2.0
@@ -71,10 +70,6 @@ dependencies:
   # Polish visuel
   shimmer: ^4.0.0
 
-  # Design System : typographie Outfit (charte graphique, voir
-  # core/theme/design_system/)
-  google_fonts: ^6.2.1
-
   # Vibe Engine : import d'images locales pour les fonds de playlist personnalisés
   image_picker: ^1.1.2
 
@@ -102,17 +97,14 @@ dev_dependencies:
 
   # Codegen
   build_runner: ^2.4.11
-  riverpod_generator: ^4.0.9
-  riverpod_lint: ^3.1.9
   drift_dev: ^2.19.1
 
 flutter:
   uses-material-design: true
 
   assets:
-    # Police Outfit (SIL OFL 1.1, licence dans OFL.txt) — chargée localement
-    # par google_fonts, téléchargement au lancement désactivé (main.dart).
-    - assets/fonts/
+    # Licence SIL OFL 1.1 de la police Outfit (voir `fonts:` plus bas).
+    - assets/fonts/OFL.txt
 
   # Vibe Engine : particules audio-réactives (GLSL) superposées à FluidBackground.
   shaders:
@@ -123,7 +115,16 @@ flutter:
     # Turbulence de l'effet "Fluide" du Vibe Creator (voir FluidBackground).
     - assets/shaders/fluid_turbulence.frag
 
-  # fonts:
-  #   - family: AppFont
-  #     fonts:
-  #       - asset: assets/fonts/AppFont-Regular.ttf
+  # Design System : typographie Outfit (charte graphique, voir
+  # core/theme/design_system/).
+  fonts:
+    - family: Outfit
+      fonts:
+        - asset: assets/fonts/Outfit-Regular.ttf
+          weight: 400
+        - asset: assets/fonts/Outfit-Medium.ttf
+          weight: 500
+        - asset: assets/fonts/Outfit-SemiBold.ttf
+          weight: 600
+        - asset: assets/fonts/Outfit-Bold.ttf
+          weight: 700

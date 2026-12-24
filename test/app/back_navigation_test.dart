@@ -50,6 +50,8 @@ class _Player extends RecordingPlayer {
   @override
   PlayerSnapshot build() => PlayerSnapshot(status: PlaybackStatus.paused, currentTrack: fakeTrack());
 
+  void setStatus(PlaybackStatus status) => state = state.copyWith(status: status);
+
   @override
   Stream<Duration> get positionStream => const Stream.empty();
 
@@ -631,6 +633,20 @@ void main() {
     expect(find.byType(AlertDialog), findsNothing);
     expect(find.byType(PlaylistEditorScreen), findsNothing);
     expect(tab(tester), _player);
+
+    await h.teardown(tester);
+  });
+
+  testWidgets('a player that finds no readable file says so, once per try, from any tab', (tester) async {
+    await pumpApp(tester);
+    await choose(tester, _space);
+    final _Player player = h.player as _Player;
+    expect(find.byType(SnackBar), findsNothing);
+
+    player.setStatus(PlaybackStatus.idle);
+    await tester.pump();
+    await tester.pump();
+    expect(find.textContaining('introuvables ou illisibles'), findsOneWidget);
 
     await h.teardown(tester);
   });

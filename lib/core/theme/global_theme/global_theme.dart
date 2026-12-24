@@ -2,7 +2,6 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:google_fonts/google_fonts.dart';
 
 import '../design_system/vibe_design_system.dart';
 import '../vibe_engine/vibe_engine.dart';
@@ -22,20 +21,27 @@ const List<Color> kAccentColorChoices = [
   Color(0xFF6FCF97),
 ];
 
+/// Lit le mode et la couleur enregistrés. Attendu par main.dart avant `runApp`,
+/// pour que la première image les porte déjà.
+Future<void> restoreThemePreferences(ProviderContainer container) => Future.wait([
+      container.read(globalThemeModeProvider.notifier).restore(),
+      container.read(userAccentColorProvider.notifier).restore(),
+    ]);
+
 /// Layer A : thème global de l'app (dark/light système), indépendant
 /// du Vibe Engine par playlist (Layer B, voir vibe_engine.dart). Persisté
-/// (voir ThemePreferencesStorage) — restauré de façon asynchrone juste après
-/// le premier frame, même pattern que PlayerController._restoreLastSession.
+/// (voir ThemePreferencesStorage) et lu au démarrage (voir
+/// [restoreThemePreferences]).
 class GlobalThemeMode extends Notifier<ThemeMode> {
   final ThemePreferencesStorage _storage = ThemePreferencesStorage();
 
   @override
   ThemeMode build() {
-    Future.microtask(_restore);
+    Future.microtask(restore);
     return ThemeMode.system;
   }
 
-  Future<void> _restore() async {
+  Future<void> restore() async {
     final ThemeMode? persisted = await _storage.loadThemeMode();
     if (persisted != null && ref.mounted) state = persisted;
   }
@@ -58,11 +64,11 @@ class UserAccentColor extends Notifier<Color> {
 
   @override
   Color build() {
-    Future.microtask(_restore);
+    Future.microtask(restore);
     return kAccentColorChoices.first;
   }
 
-  Future<void> _restore() async {
+  Future<void> restore() async {
     final Color? persisted = await _storage.loadAccentColor();
     if (persisted != null && ref.mounted) state = persisted;
   }
@@ -76,47 +82,30 @@ class UserAccentColor extends Notifier<Color> {
 final NotifierProvider<UserAccentColor, Color> userAccentColorProvider =
     NotifierProvider<UserAccentColor, Color>(UserAccentColor.new);
 
-/// Outfit appliquée à chaque style de Material. `GoogleFonts.outfitTextTheme()`
-/// ferait la même chose, mais rend encore le `TextTheme` de
-/// `flutter/material.dart`, un autre type que celui de `material_ui`.
-TextTheme _outfitBase() {
-  final TextTheme base = ThemeData.light().textTheme;
-  return TextTheme(
-    displayLarge: GoogleFonts.outfit(textStyle: base.displayLarge),
-    displayMedium: GoogleFonts.outfit(textStyle: base.displayMedium),
-    displaySmall: GoogleFonts.outfit(textStyle: base.displaySmall),
-    headlineLarge: GoogleFonts.outfit(textStyle: base.headlineLarge),
-    headlineMedium: GoogleFonts.outfit(textStyle: base.headlineMedium),
-    headlineSmall: GoogleFonts.outfit(textStyle: base.headlineSmall),
-    titleLarge: GoogleFonts.outfit(textStyle: base.titleLarge),
-    titleMedium: GoogleFonts.outfit(textStyle: base.titleMedium),
-    titleSmall: GoogleFonts.outfit(textStyle: base.titleSmall),
-    bodyLarge: GoogleFonts.outfit(textStyle: base.bodyLarge),
-    bodyMedium: GoogleFonts.outfit(textStyle: base.bodyMedium),
-    bodySmall: GoogleFonts.outfit(textStyle: base.bodySmall),
-    labelLarge: GoogleFonts.outfit(textStyle: base.labelLarge),
-    labelMedium: GoogleFonts.outfit(textStyle: base.labelMedium),
-    labelSmall: GoogleFonts.outfit(textStyle: base.labelSmall),
-  );
-}
+/// Famille déclarée dans pubspec.yaml (assets/fonts/, graisses 400 à 700).
+const String _fontFamily = 'Outfit';
 
-/// Hiérarchie typographique du Design System — Outfit (Google Fonts),
+/// Hiérarchie typographique du Design System — Outfit,
 /// sans-serif moderne et lisible, avec des poids marqués pour distinguer
 /// clairement titres/corps/légendes (charte inspirée de Spotify).
 TextTheme _buildTextTheme(Brightness brightness) {
   final Color baseColor = brightness == Brightness.dark ? Colors.white : Colors.black87;
-  final TextTheme theme = _outfitBase().apply(bodyColor: baseColor, displayColor: baseColor).copyWith(
-        headlineSmall: GoogleFonts.outfit(fontSize: 24, fontWeight: FontWeight.w700, color: baseColor),
-        titleLarge: GoogleFonts.outfit(fontSize: 20, fontWeight: FontWeight.w700, color: baseColor),
-        titleMedium: GoogleFonts.outfit(fontSize: 16, fontWeight: FontWeight.w600, color: baseColor),
-        bodyLarge: GoogleFonts.outfit(fontSize: 15, fontWeight: FontWeight.w400, color: baseColor),
-        bodyMedium: GoogleFonts.outfit(fontSize: 13, fontWeight: FontWeight.w400, color: baseColor),
-        bodySmall: GoogleFonts.outfit(
+  final TextTheme theme = ThemeData.light()
+      .textTheme
+      .apply(fontFamily: _fontFamily, bodyColor: baseColor, displayColor: baseColor)
+      .copyWith(
+        headlineSmall: TextStyle(fontFamily: _fontFamily, fontSize: 24, fontWeight: FontWeight.w700, color: baseColor),
+        titleLarge: TextStyle(fontFamily: _fontFamily, fontSize: 20, fontWeight: FontWeight.w700, color: baseColor),
+        titleMedium: TextStyle(fontFamily: _fontFamily, fontSize: 16, fontWeight: FontWeight.w600, color: baseColor),
+        bodyLarge: TextStyle(fontFamily: _fontFamily, fontSize: 15, fontWeight: FontWeight.w400, color: baseColor),
+        bodyMedium: TextStyle(fontFamily: _fontFamily, fontSize: 13, fontWeight: FontWeight.w400, color: baseColor),
+        bodySmall: TextStyle(
+          fontFamily: _fontFamily,
           fontSize: 12,
           fontWeight: FontWeight.w400,
           color: baseColor.withValues(alpha: 0.7),
         ),
-        labelLarge: GoogleFonts.outfit(fontSize: 14, fontWeight: FontWeight.w600, color: baseColor),
+        labelLarge: TextStyle(fontFamily: _fontFamily, fontSize: 14, fontWeight: FontWeight.w600, color: baseColor),
       );
   // Outfit n'a ni grec ni cyrillique ("Σ" rendu "C") : repli explicite, posé en
   // dernier pour ne pas être perdu par les styles remplacés ci-dessus.

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
@@ -36,6 +37,13 @@ void main() {
 
   BassAnalysisService serviceWith(FfmpegRunner runner) =>
       BassAnalysisService(runFfmpeg: runner, temporaryDirectory: () async => dir);
+
+  Future<void> pumpUntil(bool Function() done) async {
+    for (int i = 0; i < 200 && !done(); i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+    }
+    expect(done(), isTrue);
+  }
 
   test('builds the single-channel 8 kHz low-pass command and returns the envelope and BPM', () async {
     final List<String> commands = [];
@@ -118,6 +126,63 @@ void main() {
       expect(logs, hasLength(1));
       expect(logs.single, contains('[BassAnalysis]'));
     });
+  });
+
+  test('runs one analysis at a time, in the order asked', () async {
+    final List<Completer<bool>> running = [];
+    final FfmpegRunner write = runnerWriting(metadata(['-20']));
+    final service = serviceWith((String command) async {
+      await write(command);
+      final Completer<bool> done = Completer<bool>();
+      running.add(done);
+      return done.future;
+    });
+
+    final first = service.analyze(audio.path);
+    final second = service.analyze(audio.path);
+    await pumpUntil(() => running.isNotEmpty);
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    expect(running, hasLength(1));
+
+    running.first.complete(true);
+    await pumpUntil(() => running.length == 2);
+    running.last.complete(true);
+    expect(await first, isNotNull);
+    expect(await second, isNotNull);
+  });
+
+  test('a waiting analysis that was abandoned never starts FFmpeg', () async {
+    int calls = 0;
+    final Completer<bool> firstRun = Completer<bool>();
+    final service = serviceWith((String command) {
+      calls++;
+      return firstRun.future;
+    });
+    bool abandoned = false;
+
+    final first = service.analyze(audio.path);
+    final second = service.analyze(audio.path, isAbandoned: () => abandoned);
+    abandoned = true;
+    firstRun.complete(false);
+
+    expect(await first, isNull);
+    expect(await second, isNull);
+    expect(calls, 1);
+  });
+
+  test('a failed analysis does not block the next one', () async {
+    int calls = 0;
+    final FfmpegRunner write = runnerWriting(metadata(['-20']));
+    final service = serviceWith((String command) async {
+      if (++calls == 1) throw StateError('native channel down');
+      return write(command);
+    });
+
+    final first = service.analyze(audio.path);
+    final second = service.analyze(audio.path);
+
+    expect(await first, isNull);
+    expect(await second, isNotNull);
   });
 
   test('removes the temporary output file after a successful analysis', () async {

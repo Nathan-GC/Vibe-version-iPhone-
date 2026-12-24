@@ -1,8 +1,7 @@
-import 'dart:async';
-
 import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_riverpod/misc.dart' show Override;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:playlist_app/core/audio_engine/player_controller.dart';
 import 'package:playlist_app/core/audio_engine/queue_controller.dart';
@@ -21,7 +20,7 @@ class _CurrentPlayerController extends PlayerController {
   static final List<int> played = [];
 
   @override
-  Future<void> playTrackAt(int startIndex, {String? playlistId, bool autoplay = true}) async => played.add(startIndex);
+  Future<void> playTrackAt(int startIndex, {String? playlistId}) async => played.add(startIndex);
 
   void setStatus(PlaybackStatus status) => state = state.copyWith(status: status);
 
@@ -63,6 +62,12 @@ Track _track(int i) => Track(
       releaseDate: '',
     );
 
+/// La file seule, sans base de données.
+List<Override> _queueOf(List<Track> tracks) => [
+      queueControllerProvider.overrideWithBuild((_, __) => tracks),
+      queueTracksProvider.overrideWith((ref) => ref.watch(queueControllerProvider)),
+    ];
+
 /// Hauteur d'une `TrackRow` à l'échelle de texte 1.
 const double _row = 64;
 
@@ -73,13 +78,11 @@ void main() {
     _CurrentPlayerController.initial = current == null ? null : tracks[current];
     await tester.pumpWidget(ProviderScope(
       overrides: [
-        queueTracksProvider.overrideWith((ref) async => tracks),
+        ..._queueOf(tracks),
         playerControllerProvider.overrideWith(_CurrentPlayerController.new),
       ],
       child: const MaterialApp(home: Scaffold(body: QueueScreen(color: Colors.white))),
     ));
-    await tester.pump(); // résout la file : pas d'animation à attendre
-    await tester.pump();
     return tester.widget<ListView>(find.byType(ListView)).controller!;
   }
 
@@ -177,7 +180,7 @@ void main() {
     final List<Track> tracks = [for (int i = 0; i < 500; i++) _track(i)];
     await tester.pumpWidget(ProviderScope(
       overrides: [
-        queueTracksProvider.overrideWith((ref) async => tracks),
+        ..._queueOf(tracks),
         playerControllerProvider.overrideWith(_IdlePlayerController.new),
       ],
       child: const MaterialApp(home: Scaffold(body: QueueScreen(color: Colors.white))),
@@ -203,7 +206,7 @@ void main() {
     final List<Track> tracks = [for (int i = 0; i < 5; i++) _track(i)];
     await tester.pumpWidget(ProviderScope(
       overrides: [
-        queueTracksProvider.overrideWith((ref) async => tracks),
+        ..._queueOf(tracks),
         playerControllerProvider.overrideWith(_IdlePlayerController.new),
       ],
       child: const MaterialApp(home: Scaffold(body: QueueScreen(color: Colors.white))),
@@ -211,14 +214,6 @@ void main() {
     await tester.pumpAndSettle();
 
     final ProviderContainer container = ProviderScope.containerOf(tester.element(find.byType(QueueScreen)));
-    // Écouteur explicite : la queue est auto-dispose et rien ne l'observe ici
-    // (queueTracksProvider est surchargé), son état repartirait sinon à vide.
-    final ProviderSubscription<List<String>> queue = container.listen(queueControllerProvider, (_, __) {});
-    addTearDown(queue.close);
-    final List<String> order = [for (final Track t in tracks) t.id];
-    container.read(queueControllerProvider.notifier).restore(order);
-    await tester.pumpAndSettle();
-
     expect(find.byType(ReorderableListView), findsNothing);
     expect(find.byType(ReorderableDragStartListener), findsNothing);
     expect(find.byType(ReorderableDelayedDragStartListener), findsNothing);
@@ -230,7 +225,7 @@ void main() {
     await gesture.up();
     await tester.pumpAndSettle();
 
-    expect(container.read(queueControllerProvider), order);
+    expect(container.read(queueControllerProvider), same(tracks));
   });
 
   // Deux titres à trouver, loin l'un de l'autre.
@@ -241,25 +236,19 @@ void main() {
           : tracks[i],
   ];
 
-  /// File [queue] ; [gate] retient la relecture déclenchée par un changement de file.
   Future<void> pumpPage(
     WidgetTester tester, {
     List<Track>? queue,
     Track? current,
     Color color = Colors.white,
-    Completer<void> Function()? gate,
     Widget? bottomBar,
     double textScale = 1,
   }) async {
-    final List<Track> data = queue ?? mixed;
     _CurrentPlayerController.initial = current;
     _CurrentPlayerController.played.clear();
     await tester.pumpWidget(ProviderScope(
       overrides: [
-        queueTracksProvider.overrideWith((ref) async {
-          if (ref.watch(queueControllerProvider).isNotEmpty) await gate?.call().future;
-          return data;
-        }),
+        ..._queueOf(queue ?? mixed),
         playerControllerProvider.overrideWith(_CurrentPlayerController.new),
       ],
       child: MaterialApp(
@@ -369,32 +358,24 @@ void main() {
     await teardown(tester);
   });
 
-  testWidgets('a reload of the queue keeps the search field and its text', (tester) async {
-    final Completer<void> reload = Completer<void>();
-    await pumpPage(tester, gate: () => reload);
+  testWidgets('a change of the queue keeps the search field and its text', (tester) async {
+    await pumpPage(tester);
     final ProviderContainer container = ProviderScope.containerOf(tester.element(find.byType(QueueScreen)));
     await search(tester, 'daft');
 
-    container.read(queueControllerProvider.notifier).restore([for (final Track t in mixed) t.id]);
+    container.read(queueControllerProvider.notifier).removeIds({'t150'});
     await tester.pump();
-    expect(find.byType(CircularProgressIndicator), findsOneWidget);
     expect(find.widgetWithText(TextField, 'daft'), findsOneWidget);
-
-    reload.complete();
-    await tester.pump();
-    await tester.pump();
-    expect(find.byType(TrackRow), findsNWidgets(2));
+    expect(find.byType(TrackRow), findsOneWidget);
     await teardown(tester);
   });
 
   testWidgets('a queue shrunk below 12 tracks is not filtered by a hidden search', (tester) async {
-    final List<Track> data = [...mixed];
-    await pumpPage(tester, queue: data);
+    await pumpPage(tester);
     final ProviderContainer container = ProviderScope.containerOf(tester.element(find.byType(QueueScreen)));
     await search(tester, 'daft');
 
-    data.removeRange(3, data.length);
-    container.read(queueControllerProvider.notifier).restore(const ['t0', 't1', 't2']);
+    container.read(queueControllerProvider.notifier).restore(tracks.sublist(0, 3));
     await tester.pumpAndSettle();
     expect(find.byType(TextField), findsNothing);
     expect(find.byType(TrackRow), findsNWidgets(3));
@@ -409,7 +390,6 @@ void main() {
     (container.read(playerControllerProvider.notifier) as _CurrentPlayerController).setStatus(PlaybackStatus.playing);
     await tester.pump();
     final WaveformIndicator bars = tester.widget(find.byType(WaveformIndicator));
-    expect(bars.isPlaying, isTrue);
     expect(bars.color, Colors.white);
     await teardown(tester);
   });

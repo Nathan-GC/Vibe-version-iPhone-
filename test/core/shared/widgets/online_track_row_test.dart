@@ -10,7 +10,7 @@ void main() {
   /// [preview] : l'extrait en cours de lecture.
   Future<void> pump(WidgetTester tester, OnlineTrackResult track, {VoidCallback? onAdd, String? preview}) =>
       tester.pumpWidget(ProviderScope(
-        overrides: [previewPlayerControllerProvider.overrideWithValue(preview)],
+        overrides: [previewPlayerControllerProvider.overrideWithBuild((_, __) => preview)],
         child: MaterialApp(home: Scaffold(body: OnlineTrackRow(track: track, onAdd: onAdd))),
       ));
 

@@ -1,12 +1,12 @@
 import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../../core/networking/metadata_api_client/metadata_api_client.dart';
+import '../../library/data/library_providers.dart' show metadataApiClientProvider;
 import 'autocomplete_repository.dart';
 import 'search_providers.dart';
 
 final Provider<AutocompleteRepository> autocompleteRepositoryProvider = Provider<AutocompleteRepository>((ref) {
-  return AutocompleteRepository(ref.watch(searchRepositoryProvider), MetadataApiClient());
+  return AutocompleteRepository(ref.watch(searchRepositoryProvider), ref.watch(metadataApiClientProvider));
 });
 
 /// Texte tapé en direct, à chaque frappe — pilote seulement l'affichage

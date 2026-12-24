@@ -2,11 +2,16 @@ import 'dart:async';
 
 import 'package:drift/drift.dart' hide isNull;
 import 'package:drift/native.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:playlist_app/core/storage/database/app_database.dart';
+import 'package:playlist_app/core/storage/database/database_provider.dart';
 import 'package:playlist_app/core/storage/database/track_repository.dart';
 import 'package:playlist_app/core/storage/scanner/scanned_track.dart';
+import 'package:playlist_app/features/discovery/data/artist_providers.dart';
 import 'package:playlist_app/features/discovery/data/drift_artist_repository.dart';
+import 'package:playlist_app/features/discovery/domain/artist_filter.dart';
+import 'package:playlist_app/features/discovery/domain/artist_sort.dart';
 import 'package:playlist_app/features/discovery/domain/playlist_artist_candidate.dart';
 import 'package:playlist_app/features/discovery/domain/artist_track_count.dart';
 
@@ -22,6 +27,10 @@ void main() {
   });
 
   tearDown(() => db.close());
+
+  // Noms canoniques de tous les artistes, dans l'ordre de « Ajouter par artiste ».
+  Future<List<String>> artistNames() async =>
+      [for (final PlaylistArtistCandidate a in await artistRepository.fetchArtistsForPlaylist()) a.artistName];
 
   Future<void> addTrack({required String id, required List<String> artists}) async {
     await trackRepository.upsertTrack(
@@ -39,6 +48,49 @@ void main() {
       ),
     );
   }
+
+  test('artists and titles sort ignoring case and accents', () async {
+    for (final (String id, String artist) in [('t1', 'Zazie'), ('t2', 'daft punk'), ('t3', 'Émilie'), ('t4', 'Dido')]) {
+      await addTrack(id: id, artists: [artist]);
+    }
+    await addTrack(id: 't5', artists: ['Elvis']);
+    const List<String> expected = ['daft punk', 'Dido', 'Elvis', 'Émilie', 'Zazie'];
+
+    expect((await artistRepository.fetchArtistsForPlaylist()).map((a) => a.artistName), expected);
+    expect((await artistRepository.fetchAllArtistsWithTrackCount()).map((a) => a.artistName), expected);
+
+    for (final (String id, String title) in [('a', 'Zoo'), ('b', 'Été'), ('c', 'fin')]) {
+      await addTrack(id: id, artists: ['Solo']);
+      await (db.update(db.tracks)..where((t) => t.id.equals(id))).write(TracksCompanion(title: Value(title)));
+    }
+    final List<Track> byTitle = await artistRepository.watchArtistTracks('Solo', sort: ArtistSort.alphabetical).first;
+    expect(byTitle.map((t) => t.title), ['Été', 'fin', 'Zoo']);
+  });
+
+  test('popularity is read again each time the artist page is opened, plays included', () async {
+    await addTrack(id: 't1', artists: ['Queen']);
+    await addTrack(id: 't2', artists: ['Queen']);
+    await trackRepository.recordPlay('t1');
+    final ProviderContainer container = ProviderContainer(overrides: [appDatabaseProvider.overrideWithValue(db)]);
+    addTearDown(container.dispose);
+    const ArtistTracksQuery query = (artistName: 'Queen', filter: ArtistFilter.all, sort: ArtistSort.popularity);
+    Future<List<String>> openThePage() async {
+      final ProviderSubscription<AsyncValue<List<Track>>> page =
+          container.listen(artistTracksProvider(query), (_, __) {});
+      await Future<void>.delayed(const Duration(milliseconds: 80));
+      final List<String> ids = [for (final Track t in page.read().requireValue) t.id];
+      page.close();
+      await Future<void>.delayed(const Duration(milliseconds: 80));
+      return ids;
+    }
+
+    expect(await openThePage(), ['t1', 't2']);
+    // Une écoute ne réveille plus les lectures de `tracks`.
+    await trackRepository.recordPlay('t2');
+    await trackRepository.recordPlay('t2');
+
+    expect(await openThePage(), ['t2', 't1']);
+  });
 
   test('counts tracks per artist, featurings like primary credits', () async {
     await addTrack(id: 't1', artists: ['Daft Punk']);
@@ -67,12 +119,12 @@ void main() {
     expect(tracks.map((t) => t.id), ['decembre', 'mars', 'janvier']);
   });
 
-  group('fetchAllArtistNames (QA Section 3.A — case-insensitive dedup)', () {
+  group('canonical names (QA Section 3.A — case-insensitive dedup)', () {
     test('collapses case variants of the same artist into a single canonical entry', () async {
       await addTrack(id: 't1', artists: ['ABBA']);
       await addTrack(id: 't2', artists: ['Abba']);
 
-      final List<String> names = await artistRepository.fetchAllArtistNames();
+      final List<String> names = await artistNames();
 
       expect(names, ['Abba']);
     });
@@ -81,18 +133,17 @@ void main() {
       await addTrack(id: 't1', artists: ['Daft Punk']);
       await addTrack(id: 't2', artists: ['Justice']);
 
-      final List<String> names = await artistRepository.fetchAllArtistNames();
+      final List<String> names = await artistNames();
 
       expect(names, ['Daft Punk', 'Justice']);
     });
   });
 
   group('watchArtistTracks (QA Section 3.A — comparaison insensible à la casse)', () {
-    test('finds tracks regardless of the stored casing, matching the canonical name from fetchAllArtistNames',
-        () async {
+    test('finds tracks regardless of the stored casing, matching the canonical name', () async {
       await addTrack(id: 't1', artists: ['ABBA']);
       await addTrack(id: 't2', artists: ['Abba']);
-      final String canonical = (await artistRepository.fetchAllArtistNames()).single;
+      final String canonical = (await artistNames()).single;
 
       final List<Track> tracks = await artistRepository.watchArtistTracks(canonical).first;
 
@@ -107,7 +158,7 @@ void main() {
       await addTrack(id: 't2', artists: ['JAY Z']);
       await addTrack(id: 't3', artists: ['CÉLINE DION']);
       await addTrack(id: 't4', artists: ['Céline Dion']);
-      final List<String> names = await artistRepository.fetchAllArtistNames();
+      final List<String> names = await artistNames();
       expect(names, hasLength(2));
 
       Future<Set<String>> idsFor(String fragment) async {
@@ -123,7 +174,7 @@ void main() {
       await addTrack(id: 't1', artists: ['宇多田ヒカル']);
       await addTrack(id: 't2', artists: ['아이유']);
 
-      final List<String> names = await artistRepository.fetchAllArtistNames();
+      final List<String> names = await artistNames();
 
       expect(names.toSet(), {'宇多田ヒカル', '아이유'});
       expect((await artistRepository.watchArtistTracks('아이유').first).map((t) => t.id), ['t2']);
@@ -170,7 +221,7 @@ void main() {
       return all.where((c) => c.artistName == name).firstOrNull;
     }
 
-    test('reports total and missing counts, sorted like fetchAllArtistNames', () async {
+    test('reports total and missing counts, sorted alphabetically', () async {
       await addTrack(id: 'b1', artists: ['Beta']);
       await addTrack(id: 'a1', artists: ['Alpha']);
       await addTrack(id: 'a2', artists: ['Alpha']);
@@ -226,7 +277,9 @@ void main() {
       await addTrack(id: 't3', artists: ['Solo']);
       await putInPlaylist('t1');
       await putInPlaylist('t2', pending: false);
-      await db.into(db.playlistTracks).insert(PlaylistTracksCompanion.insert(playlistId: 'q', trackId: 't3', position: 0));
+      await db
+          .into(db.playlistTracks)
+          .insert(PlaylistTracksCompanion.insert(playlistId: 'q', trackId: 't3', position: 0));
 
       final PlaylistArtistCandidate? solo = await candidate('Solo');
       expect(solo?.totalTracks, 3);

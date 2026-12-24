@@ -28,6 +28,7 @@ class _FakeDisk extends DiskSpacePlus {
 class _CoverAdapter implements HttpClientAdapter {
   final List<Uri> requested = [];
   bool fail = false;
+  int status = 200;
   String contentType = 'image/jpeg';
   FutureOr<void> Function()? onFetch;
 
@@ -42,7 +43,7 @@ class _CoverAdapter implements HttpClientAdapter {
     if (fail) throw DioException(requestOptions: options, type: DioExceptionType.connectionError);
     return ResponseBody.fromBytes(
       Uint8List.fromList([1, 2, 3, 4]),
-      200,
+      status,
       headers: {
         Headers.contentTypeHeader: [contentType],
       },
@@ -51,6 +52,23 @@ class _CoverAdapter implements HttpClientAdapter {
 
   @override
   void close({bool force = false}) {}
+}
+
+/// Compte les parcours du dossier des pochettes.
+class _CountingStorage extends StorageManagerService {
+  _CountingStorage(Directory root) : super(diskSpace: _FakeDisk(), appFolderResolver: () async => root);
+
+  int cleanups = 0;
+
+  @override
+  Future<void> deleteOtherOwnedFiles(
+    String folderName,
+    Map<String, String> keep, {
+    bool Function(String extension)? onlyExtension,
+  }) {
+    cleanups++;
+    return super.deleteOtherOwnedFiles(folderName, keep, onlyExtension: onlyExtension);
+  }
 }
 
 void main() {
@@ -208,6 +226,83 @@ void main() {
 
       expect(adapter.requested, hasLength(2));
       expect(await repository.trackIdsWithRemoteCover(), isEmpty);
+    });
+
+    test('the folder is cleaned once, at the end of the pass, old covers included', () async {
+      final _CountingStorage storage = _CountingStorage(root);
+      final RemoteCoverLocalizer counted = RemoteCoverLocalizer(
+        repository: repository,
+        storage: storage,
+        dio: Dio()..httpClientAdapter = adapter,
+        automaticGate: () async => true,
+      );
+      final File old = File(p.join(root.path, 'track_covers', 't1_1000000000000.png'))..createSync(recursive: true);
+      for (final String id in ['t1', 't2', 't3']) {
+        await addTrack(id, cover: 'https://example.com/$id.jpg');
+      }
+
+      expect(await counted.localizePending(), 3);
+
+      expect(storage.cleanups, 1);
+      expect(old.existsSync(), isFalse);
+      expect(coverFiles(), hasLength(3));
+    });
+
+    test('a cover chosen by hand during the pass survives the final cleanup', () async {
+      await addTrack('t1', cover: 'https://example.com/1.jpg');
+      await addTrack('t2', cover: 'https://example.com/2.jpg');
+      final File chosen = File(p.join(root.path, 'track_covers', 't1_1000000000000.png'));
+      // Pendant le second téléchargement, l'utilisateur change la pochette du premier.
+      adapter.onFetch = () async {
+        if (adapter.requested.length != 2) return;
+        chosen.createSync(recursive: true);
+        await repository.updateCoverArtPath('t1', chosen.path);
+      };
+
+      await localizer.localizePending();
+
+      expect(chosen.existsSync(), isTrue);
+    });
+
+    test('stops after three network failures in a row', () async {
+      for (int i = 1; i <= 5; i++) {
+        await addTrack('t$i', cover: 'https://example.com/$i.jpg');
+      }
+      adapter.fail = true;
+
+      expect(await localizer.localizePending(), 0);
+
+      expect(adapter.requested, hasLength(3));
+    });
+
+    for (final int status in [404, 410]) {
+      test('a $status forgets the address, so it is never asked again', () async {
+        await addTrack('t1', cover: 'https://example.com/1.jpg');
+        adapter.status = status;
+
+        expect(await localizer.localizePending(), 0);
+        expect(await localizer.localizePending(), 0);
+
+        expect(await coverOf('t1'), '');
+        expect(adapter.requested, hasLength(1));
+      });
+    }
+
+    test('a 404 never erases a cover changed meanwhile, another error keeps the address', () async {
+      await addTrack('t1', cover: 'https://example.com/old.jpg');
+      adapter
+        ..status = 404
+        ..onFetch = () => repository.updateCoverArtPath('t1', '/local/chosen.jpg');
+
+      await localizer.localizeTrack('t1');
+      expect(await coverOf('t1'), '/local/chosen.jpg');
+
+      await addTrack('t2', cover: 'https://example.com/2.jpg');
+      adapter
+        ..status = 503
+        ..onFetch = null;
+      await localizer.localizeTrack('t2');
+      expect(await coverOf('t2'), 'https://example.com/2.jpg');
     });
 
     test('overlapping calls share one pass', () async {

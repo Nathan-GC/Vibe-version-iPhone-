@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:drift/native.dart';
 import 'package:flutter/foundation.dart';
@@ -13,6 +14,7 @@ import 'package:playlist_app/core/storage/database/database_provider.dart';
 import 'package:playlist_app/core/storage/database/track_repository.dart';
 import 'package:playlist_app/core/storage/scanner/full_device_scan_service.dart';
 import 'package:playlist_app/core/storage/scanner/scanned_track.dart';
+import 'package:playlist_app/core/system/focus_keep_screen_on.dart';
 import 'package:playlist_app/features/onboarding/data/onboarding_providers.dart';
 import 'package:playlist_app/features/onboarding/presentation/onboarding_screen.dart';
 import 'package:playlist_app/features/settings/data/auto_enrich_preference.dart';
@@ -22,16 +24,21 @@ import 'package:shared_preferences/shared_preferences.dart';
 final List<String> _log = [];
 
 class _FakePermissions implements OnboardingPermissions {
-  _FakePermissions({required this.audioGranted});
+  _FakePermissions({required this.audioGranted, this.failing = false});
 
   final bool audioGranted;
+  final bool failing;
 
   @override
-  Future<void> requestNotifications({required void Function() onTap}) async => _log.add('notifications');
+  Future<void> requestNotifications({required void Function() onTap}) async {
+    _log.add('notifications');
+    if (failing) throw StateError('demande impossible');
+  }
 
   @override
   Future<bool> requestAudio() async {
     _log.add('audio');
+    if (failing) throw StateError('demande impossible');
     return audioGranted;
   }
 }
@@ -50,6 +57,14 @@ class _FakeCoverTrigger implements RemoteCoverAutoTrigger {
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
+class _FakeScreen implements KeepScreenOnPlatform {
+  @override
+  Future<void> setKeepScreenOn(bool enabled) async => _log.add('screen ${enabled ? 'on' : 'off'}');
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
 class _FakeScan implements FullDeviceScanService {
   /// Réglage d'enrichissement tel qu'enregistré au moment où le scan démarre.
   bool? enrichPreferenceAtScan;
@@ -57,15 +72,47 @@ class _FakeScan implements FullDeviceScanService {
   /// Si défini, le scan reste en cours d'indexation jusqu'à sa complétion.
   Completer<void>? hold;
 
+  /// Nombre de scans qui échouent en entier avant de réussir.
+  int failures = 0;
+
+  /// Titres rendus, et fichiers illisibles annoncés.
+  List<String> titles = const [];
+  int unreadable = 0;
+
   @override
   Future<List<ScannedTrack>> scan({
     required TrackRepository trackRepository,
+    Future<void> Function(ScannedTrack track)? onTrack,
     void Function(FullDeviceScanProgress progress)? onProgress,
   }) async {
     _log.add('scan');
     enrichPreferenceAtScan = await AutoEnrichPreference.isEnabled();
+    if (failures > 0) {
+      failures--;
+      throw const FileSystemException('stockage illisible');
+    }
     onProgress?.call(const FullDeviceScanProgress(phase: FullDeviceScanPhase.indexing, processed: 1, total: 2));
     await hold?.future;
+    for (final String title in titles) {
+      await onTrack!(ScannedTrack(
+        id: title,
+        title: title,
+        album: '',
+        primaryArtist: 'Artist',
+        artists: const ['Artist'],
+        filePath: '/music/$title.mp3',
+        durationMs: 180000,
+        requiresUserReview: true,
+        trimStartMs: 0,
+        trimEndMs: 0,
+      ));
+    }
+    onProgress?.call(FullDeviceScanProgress(
+      phase: FullDeviceScanPhase.done,
+      processed: 2,
+      total: 2,
+      unreadable: unreadable,
+    ));
     return const [];
   }
 }
@@ -84,7 +131,7 @@ void main() {
 
   /// Onboarding tel qu'ouvert après l'écran de consentement (voir
   /// runLegalConsentGate, testé à part) : il démarre seul à l'étape 2.
-  Future<void> open(WidgetTester tester, {bool audioGranted = true}) async {
+  Future<void> open(WidgetTester tester, {bool audioGranted = true, bool failing = false}) async {
     final GoRouter router = GoRouter(
       initialLocation: '/onboarding',
       routes: [
@@ -97,7 +144,10 @@ void main() {
         appDatabaseProvider.overrideWithValue(db),
         remoteCoverAutoTriggerProvider.overrideWithValue(_FakeCoverTrigger()),
         fullDeviceScanServiceProvider.overrideWithValue(scan),
-        onboardingPermissionsProvider.overrideWithValue(_FakePermissions(audioGranted: audioGranted)),
+        onboardingPermissionsProvider.overrideWithValue(
+          _FakePermissions(audioGranted: audioGranted, failing: failing),
+        ),
+        keepScreenOnPlatformProvider.overrideWithValue(_FakeScreen()),
       ],
       child: MaterialApp.router(routerConfig: router),
     ));
@@ -153,7 +203,7 @@ void main() {
 
     // Fin de l'onboarding : une passe de rapatriement des pochettes est lancée
     // (le localiseur ne fera rien interrupteur OFF, voir son propre test).
-    expect(_log, ['notifications', 'audio', 'scan', 'cover-pass']);
+    expect(_log, ['notifications', 'audio', 'screen on', 'scan', 'screen off', 'cover-pass']);
     expect(scan.enrichPreferenceAtScan, isFalse);
     expect((await prefs()).getBool('privacy.auto_enrich_on_import'), isFalse);
     expect(find.text('PLAYER'), findsOneWidget);
@@ -188,6 +238,14 @@ void main() {
     expect((await prefs()).getBool('privacy.auto_enrich_on_import'), isFalse);
   });
 
+  testWidgets('requests that fail count as refused instead of leaving an empty page', (tester) async {
+    await open(tester, failing: true);
+
+    expect(_log, ['notifications', 'audio']);
+    expect(find.text('PLAYER'), findsOneWidget);
+    expect((await prefs()).getBool('onboarding.full_scan_completed'), isTrue);
+  });
+
   testWidgets('scan progress addresses the user formally (vouvoiement)', (tester) async {
     scan.hold = Completer<void>();
     await open(tester);
@@ -196,6 +254,78 @@ void main() {
 
     expect(find.text('Indexation de votre bibliothèque...'), findsOneWidget);
     expect(find.textContaining(RegExp(r'\b(tu|ta|ton|tes)\b', caseSensitive: false)), findsNothing);
+
+    scan.hold!.complete();
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('a failed scan offers "Réessayer", which finishes the onboarding', (tester) async {
+    scan.failures = 1;
+    await open(tester);
+    await answer(tester, 'Importer');
+    await answer(tester, 'Non merci');
+
+    expect(find.text('Impossible de lire les fichiers de l\'appareil.'), findsOneWidget);
+    expect(find.text('PLAYER'), findsNothing);
+    expect((await prefs()).getBool('onboarding.full_scan_completed'), isNull);
+    expect(_log.last, 'screen off');
+
+    await answer(tester, 'Réessayer');
+
+    expect(find.text('PLAYER'), findsOneWidget);
+    expect((await prefs()).getBool('onboarding.full_scan_completed'), isTrue);
+  });
+
+  testWidgets('a storage that stays unreadable does not lock the app', (tester) async {
+    scan.failures = 2;
+    await open(tester);
+    await answer(tester, 'Importer');
+    await answer(tester, 'Activer');
+    await answer(tester, 'Réessayer');
+    expect(find.text('PLAYER'), findsNothing);
+
+    await answer(tester, 'Continuer sans importer');
+
+    expect(find.text('PLAYER'), findsOneWidget);
+    expect((await prefs()).getBool('onboarding.full_scan_completed'), isTrue);
+    expect((await prefs()).getBool('privacy.auto_enrich_on_import'), isFalse);
+  });
+
+  for (final (int unreadable, List<String> titles, String message) in [
+    (0, ['a', 'b'], '2 titres prêts'),
+    (1, ['a'], '1 titre prêt · 1 fichier illisible ignoré'),
+    (3, <String>[], 'Aucun titre trouvé · 3 fichiers illisibles ignorés'),
+  ]) {
+    testWidgets('the end of the scan says "$message"', (tester) async {
+      scan
+        ..titles = titles
+        ..unreadable = unreadable;
+      await open(tester);
+      await answer(tester, 'Importer');
+      await answer(tester, 'Non merci');
+
+      expect(find.text('PLAYER'), findsOneWidget);
+      expect(find.text(message), findsOneWidget);
+    });
+  }
+
+  testWidgets('no overflow on a narrow screen with text at 200 %', (tester) async {
+    tester.view.physicalSize = const Size(360, 560);
+    tester.view.devicePixelRatio = 1;
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.view.reset);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    scan.failures = 1;
+
+    await open(tester);
+    await answer(tester, 'Importer');
+    await answer(tester, 'Non merci');
+    expect(tester.takeException(), isNull);
+
+    scan.hold = Completer<void>();
+    await tester.ensureVisible(find.text('Réessayer'));
+    await answer(tester, 'Réessayer');
+    expect(tester.takeException(), isNull);
 
     scan.hold!.complete();
     await tester.pumpAndSettle();

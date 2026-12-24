@@ -6,9 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:playlist_app/core/shared/widgets/playlist_card.dart';
 import 'package:playlist_app/core/storage/database/app_database.dart';
 import 'package:playlist_app/features/playlists/data/playlist_providers.dart';
-import 'package:playlist_app/features/playlists/domain/playlist_editor_entry.dart';
-
-import 'track_fixture.dart';
+import 'package:playlist_app/features/playlists/domain/playlist_summary.dart';
 
 void main() {
   late AppDatabase db;
@@ -22,18 +20,15 @@ void main() {
 
   tearDown(() => db.close());
 
-  PlaylistEditorEntry entry(int i, {bool hidden = false}) =>
-      PlaylistEditorEntry(track: fakeTrack(id: 't$i'), isPendingPlacement: false, position: i, hidden: hidden);
-
-  PlaylistEditorEntry missing(int i) => PlaylistEditorEntry.missing(PlaylistMissingTrack(
-      id: i, playlistId: 'p', title: 'M$i', artist: 'A', album: '', position: i, sanitizedKey: '', matchKey: ''));
-
-  Future<void> pump(WidgetTester tester, List<PlaylistEditorEntry> entries,
+  // Ce que le résumé compte est vérifié dans playlist_summaries_test.dart.
+  Future<void> pump(WidgetTester tester, PlaylistSummary? summary,
       {String? subtitle, Playlist? shown, double textScale = 1}) async {
     // Arbre neuf : un ProviderScope gardé conserverait le flux précédent.
     await tester.pumpWidget(const SizedBox());
     await tester.pumpWidget(ProviderScope(
-      overrides: [playlistEditorEntriesProvider('p').overrideWith((ref) => Stream.value(entries))],
+      overrides: [
+        playlistSummariesProvider.overrideWith((ref) => Stream.value({if (summary != null) 'p': summary})),
+      ],
       child: MaterialApp(
         home: MediaQuery(
           data: MediaQueryData(textScaler: TextScaler.linear(textScale)),
@@ -56,32 +51,33 @@ void main() {
   }
 
   testWidgets('subtitle counts readable tracks, singular and plural', (tester) async {
-    await pump(tester, [entry(0)]);
+    await pump(tester, const PlaylistSummary(visible: 1));
     expect(find.text('1 titre'), findsOneWidget);
-    await pump(tester, const []);
+    // Absente du résumé : aucun titre.
+    await pump(tester, null);
     expect(find.text('0 titre'), findsOneWidget);
   });
 
-  testWidgets('hidden tracks do not count, missing ones are reported', (tester) async {
-    await pump(tester, [entry(0), entry(1), entry(2, hidden: true), missing(3), missing(4), missing(5)]);
+  testWidgets('missing tracks are reported, and nothing else', (tester) async {
+    await pump(tester, const PlaylistSummary(visible: 2, missing: 3));
     expect(find.text('2 titres · 3 introuvables'), findsOneWidget);
     expect(find.textContaining('Par'), findsNothing);
   });
 
   testWidgets('a subtitle given by the caller wins', (tester) async {
-    await pump(tester, [entry(0)], subtitle: '34 titres de Queen');
+    await pump(tester, const PlaylistSummary(visible: 1), subtitle: '34 titres de Queen');
     expect(find.text('34 titres de Queen'), findsOneWidget);
     expect(find.text('1 titre'), findsNothing);
   });
 
   testWidgets('artist playlist without any cover shows a person', (tester) async {
-    await pump(tester, const [], shown: playlist.copyWith(artistKey: const Value('queen')));
+    await pump(tester, null, shown: playlist.copyWith(artistKey: const Value('queen')));
     expect(find.byIcon(Icons.person_outline), findsOneWidget);
     expect(find.byIcon(Icons.queue_music), findsNothing);
   });
 
   testWidgets('height follows the text scale: no overflow at 200 %', (tester) async {
-    await pump(tester, [entry(0), missing(1)], textScale: 2);
+    await pump(tester, const PlaylistSummary(visible: 1, missing: 1), textScale: 2);
     expect(tester.takeException(), isNull);
   });
 }

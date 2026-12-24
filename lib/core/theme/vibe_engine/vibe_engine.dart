@@ -33,29 +33,6 @@ enum WindowAnimation {
   final String label;
 }
 
-class VibeTheme extends ThemeExtension<VibeTheme> {
-  const VibeTheme({required this.preset, required this.gradientColors, required this.accentColor});
-
-  final VibePreset preset;
-  final List<Color> gradientColors;
-  final Color accentColor;
-
-  @override
-  VibeTheme copyWith({VibePreset? preset, List<Color>? gradientColors, Color? accentColor}) {
-    return VibeTheme(
-      preset: preset ?? this.preset,
-      gradientColors: gradientColors ?? this.gradientColors,
-      accentColor: accentColor ?? this.accentColor,
-    );
-  }
-
-  @override
-  VibeTheme lerp(ThemeExtension<VibeTheme>? other, double t) {
-    if (other is! VibeTheme) return this;
-    return t < 0.5 ? this : other;
-  }
-}
-
 /// Palette de chaque Vibe : dégradé de fond (Tab 2 pulsé au BPM) et couleur
 /// d'accent des contrôles de lecture (Étape 5).
 extension VibePresetStyle on VibePreset {

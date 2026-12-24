@@ -6,14 +6,11 @@ library;
 import '../../identity/track_match_key.dart' show foldDiacritics;
 import 'app_database.dart';
 
-final RegExp _yearFirst = RegExp(r'^\d{4}');
+final RegExp _isoDate = RegExp(r'^\d{4}(?:-\d{2}(?:-\d{2})?)?');
 
-/// Date d'une réponse en ligne, coupée au jour ; null si elle ne commence pas
-/// par une année.
-String? parseReleaseDate(Object? raw) {
-  if (raw is! String || !_yearFirst.hasMatch(raw)) return null;
-  return raw.length > 10 ? raw.substring(0, 10) : raw;
-}
+/// Date d'une réponse en ligne ou d'un fichier, coupée au jour ; null si elle ne
+/// commence pas par une année.
+String? parseReleaseDate(Object? raw) => raw is String ? _isoDate.stringMatch(raw) : null;
 
 /// Date à garder entre [current] (vide si inconnue) et [found] (P4) : la plus
 /// précise d'une même période, sinon la plus ancienne (une réédition ou une

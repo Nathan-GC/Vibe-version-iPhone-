@@ -55,7 +55,7 @@ class LibraryScanService {
   /// Traite un fichier tout juste importé via StorageManagerService (Étape 6 —
   /// assistant de morceaux manquants, Bibliothèque). Le repli sans-ID3 réutilise
   /// le résultat de sanitization déjà calculé sur le nom *original* plutôt que
-  /// de reparser le nom déjà renommé en `{artist}-{title}.mp3` (voir
+  /// de reparser le nom déjà renommé en `{artist}-{title}` (voir
   /// ImportedAudioFile).
   Future<ScannedTrack?> processImportedFile(ImportedAudioFile imported) {
     return _process(imported.file, () => imported.sanitizedFromOriginalName);
@@ -122,6 +122,9 @@ class LibraryScanService {
       trimStartMs: trim.trimStartMs,
       trimEndMs: trim.trimEndMs,
       coverArtPath: coverArtPath,
+      releaseDate: metadata.releaseDate,
+      trackNumber: metadata.trackNumber,
+      discNumber: metadata.discNumber,
     );
   }
 }

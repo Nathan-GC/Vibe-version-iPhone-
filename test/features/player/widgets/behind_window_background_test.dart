@@ -150,7 +150,7 @@ void main() {
 
   testWidgets('the rain can be switched off', (tester) async {
     Future<double> movement(bool rain) async {
-      final TempoSyncController tempo = await show(tester, greyWall, rain: rain);
+      await show(tester, greyWall, rain: rain);
       await waitForCentre(tester, (c) => c != kWindowNight);
       final Uint8List before = await pixels(tester);
       await tester.pump(const Duration(milliseconds: 600));
@@ -162,7 +162,6 @@ void main() {
           largest = math.max(largest, (at(before, x, y).computeLuminance() - at(after, x, y).computeLuminance()).abs());
         }
       }
-      expect(tempo.isRunning, isTrue);
       return largest;
     }
 

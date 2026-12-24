@@ -1,8 +1,6 @@
 import 'dart:io';
 
-import 'package:crypto/crypto.dart';
-import 'package:flutter/foundation.dart';
-
+import '../../diagnostics/error_journal.dart';
 import '../database/track_repository.dart';
 import '../file_scanner/device_root_resolver.dart';
 import '../file_scanner/file_scanner.dart';
@@ -18,6 +16,7 @@ class FullDeviceScanProgress {
     required this.processed,
     required this.total,
     this.skippedIncompleteDownloads = 0,
+    this.unreadable = 0,
   });
 
   final FullDeviceScanPhase phase;
@@ -28,92 +27,107 @@ class FullDeviceScanProgress {
   // d'onboarding puisse le signaler plutôt que de les faire disparaître sans
   // trace du dossier scanné.
   final int skippedIncompleteDownloads;
+
+  /// Fichiers sautés : illisibles, disparus, sans durée ou refusés à l'écriture.
+  final int unreadable;
 }
 
-/// Calcule le SHA-256 d'un fichier — fonction top-level pour pouvoir tourner
-/// dans un isolate séparé via [compute] (Étape 8 : ne pas geler l'UI à 60 FPS
-/// pendant l'indexation de ~300 fichiers).
-Future<String> _hashFile(String path) async {
-  final Digest digest = await sha256.bind(File(path).openRead()).first;
-  return digest.toString();
-}
-
-/// Orchestration du scan plein-appareil du premier lancement et des scans
-/// incrémentaux des lancements suivants (Étape 8).
+/// Orchestration du scan plein-appareil du premier lancement (Étape 8).
 ///
-/// Le test "fichier inchangé" repose d'abord sur `lastModified` + taille
-/// (quasi instantané, aucune lecture de contenu) : c'est ce qui permet un
-/// démarrage quasi instantané dès le 2e lancement. Le hash SHA-256 n'est
-/// calculé (et stocké) que pour les fichiers nouveaux ou dont `lastModified`/
-/// taille ont changé — il sert d'empreinte de contenu fiable pour ces
-/// fichiers-là, pas de mécanisme de détection rapide en lui-même.
+/// Un fichier déjà en base avec la même date de modification n'est pas relu :
+/// un scan interrompu reprend donc là où il en était.
 class FullDeviceScanService {
   // Auparavant restreint à {'.mp3'} : ça écartait silencieusement tous les
   // .m4a/.flac/.aac/.ogg du scan plein-appareil du premier lancement (~30%
   // d'une bibliothèque réelle testée), alors que FileScanner les supporte
   // déjà par défaut et que MetadataExtractor/FilenameSanitizer les traitent
   // très bien. Reprend donc les extensions par défaut de FileScanner.
-  FullDeviceScanService({LibraryScanService? scanService})
-      : _scanService = scanService ?? LibraryScanService(),
+  FullDeviceScanService({
+    LibraryScanService? scanService,
+    Future<Directory?> Function()? resolveRoot,
+    Duration fileTimeout = const Duration(minutes: 2),
+  })  : _scanService = scanService ?? LibraryScanService(),
+        _resolveRoot = resolveRoot ?? DeviceRootResolver.resolve,
+        _fileTimeout = fileTimeout,
         _fileScanner = FileScanner();
 
   final LibraryScanService _scanService;
+  final Future<Directory?> Function() _resolveRoot;
   final FileScanner _fileScanner;
 
-  /// Isolates simultanés max pour le hachage — évite de saturer l'appareil
-  /// tout en parallélisant le gros du travail CPU du scan.
-  static const int _maxConcurrentHashing = 4;
+  /// Au-delà, un fichier compte comme illisible : FFmpeg bloqué sur l'un d'eux
+  /// retenait tout l'accueil.
+  final Duration _fileTimeout;
 
+  /// Fichiers lus en même temps : au-delà, le téléphone ne va pas plus vite.
+  static const int _workers = 4;
+
+  /// Rend chaque titre à [onTrack] dès qu'il est lu, pour qu'il soit enregistré
+  /// aussitôt ; la liste rendue à la fin est celle des titres lus et acceptés.
+  /// Un fichier qui échoue (lecture ou [onTrack]) est compté et sauté.
+  /// Lève une [FileSystemException] si le stockage est illisible en entier.
   Future<List<ScannedTrack>> scan({
     required TrackRepository trackRepository,
+    Future<void> Function(ScannedTrack track)? onTrack,
     void Function(FullDeviceScanProgress progress)? onProgress,
   }) async {
-    final Directory? root = await DeviceRootResolver.resolve();
-    if (root == null) return const [];
+    final Directory? root = await _resolveRoot();
+    if (root == null) throw const FileSystemException('Stockage inaccessible');
+    // FileScanner ignore les dossiers illisibles : sans ce contrôle, une racine
+    // illisible passerait pour un téléphone sans musique.
+    await root.list().isEmpty;
 
     onProgress?.call(const FullDeviceScanProgress(phase: FullDeviceScanPhase.listingFiles, processed: 0, total: 0));
     final FileScanResult scanResult = await _fileScanner.scan(root);
     final List<File> candidates = scanResult.audioFiles;
-    final int skipped = scanResult.incompleteDownloads.length;
 
-    final List<ScannedTrack> results = [];
+    final List<ScannedTrack> tracks = [];
+    int next = 0;
     int processed = 0;
+    int unreadable = 0;
+    void report(FullDeviceScanPhase phase) => onProgress?.call(
+          FullDeviceScanProgress(
+            phase: phase,
+            processed: processed,
+            total: candidates.length,
+            skippedIncompleteDownloads: scanResult.incompleteDownloads.length,
+            unreadable: unreadable,
+          ),
+        );
 
-    for (int i = 0; i < candidates.length; i += _maxConcurrentHashing) {
-      final batch = candidates.skip(i).take(_maxConcurrentHashing);
-      final List<ScannedTrack?> batchResults = await Future.wait(
-        batch.map((file) => _processOneFile(file, trackRepository)),
-      );
-      results.addAll(batchResults.whereType<ScannedTrack>());
-
-      processed += batch.length;
-      onProgress?.call(
-        FullDeviceScanProgress(
-          phase: FullDeviceScanPhase.indexing,
-          processed: processed,
-          total: candidates.length,
-          skippedIncompleteDownloads: skipped,
-        ),
-      );
+    Future<void> work() async {
+      while (next < candidates.length) {
+        final File file = candidates[next++];
+        try {
+          final ScannedTrack? track = await _processOneFile(file, trackRepository).timeout(_fileTimeout);
+          if (track != null) {
+            await onTrack?.call(track);
+            tracks.add(track);
+          }
+        } catch (error, stack) {
+          recordError('Import', error, stack);
+          unreadable++;
+        }
+        processed++;
+        report(FullDeviceScanPhase.indexing);
+      }
     }
 
-    onProgress?.call(
-      FullDeviceScanProgress(
-        phase: FullDeviceScanPhase.done,
-        processed: candidates.length,
-        total: candidates.length,
-        skippedIncompleteDownloads: skipped,
-      ),
-    );
-    return results;
+    report(FullDeviceScanPhase.indexing);
+    await Future.wait([for (int i = 0; i < _workers; i++) work()]);
+    report(FullDeviceScanPhase.done);
+    return tracks;
   }
 
+  /// `null` : rien à enregistrer (liste noire, inchangé, trop court). Lève si le
+  /// fichier ne peut pas donner de titre.
   Future<ScannedTrack?> _processOneFile(File file, TrackRepository trackRepository) async {
-    // Liste noire : écarté avant toute lecture (ni hachage, ni ffprobe, ni
-    // découpage des silences) — upsertTrack le refuserait de toute façon.
+    // Liste noire : écarté avant toute lecture (ni ffprobe, ni découpage des
+    // silences) — upsertTrack le refuserait de toute façon.
     if (await trackRepository.isBlacklisted(filePath: file.path)) return null;
 
     final FileStat stat = await file.stat();
+    if (stat.type != FileSystemEntityType.file) throw FileSystemException('Fichier disparu', file.path);
     final int currentMtime = stat.modified.millisecondsSinceEpoch;
 
     final existing = await trackRepository.findByFilePath(file.path);
@@ -123,7 +137,6 @@ class FullDeviceScanService {
       return null;
     }
 
-    final String hash = await compute(_hashFile, file.path);
     // Liste noire par clé (fichier masqué depuis une copie du sélecteur) :
     // reconnu dès que son identité est lue, avant le découpage des silences.
     final ScannedTrack? scanned = await _scanService.processSingleFile(
@@ -131,6 +144,11 @@ class FullDeviceScanService {
       skipKey: (trackKey) => trackRepository.isBlacklisted(filePath: file.path, trackKey: trackKey),
     );
     if (scanned == null) return null;
+    // Sans durée lisible (fichier abîmé ou parti pendant la lecture) : pas de
+    // titre de 0 s.
+    if (scanned.durationMs <= 0 || !await file.exists()) {
+      throw FileSystemException('Fichier illisible', file.path);
+    }
 
     return ScannedTrack(
       id: scanned.id,
@@ -147,7 +165,6 @@ class FullDeviceScanService {
       genre: scanned.genre,
       bpm: scanned.bpm,
       lastModifiedEpochMs: currentMtime,
-      fileHash: hash,
       coverArtPath: scanned.coverArtPath,
     );
   }

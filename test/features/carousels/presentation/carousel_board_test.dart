@@ -251,6 +251,83 @@ void main() {
     await h.teardown(tester);
   });
 
+  Future<void> twelveCarousels() async {
+    for (final String id in ['a', 'b', 'c', 'd', 'e', 'f']) {
+      await h.playlist(id, id.toUpperCase());
+    }
+    for (int i = 1; i <= 12; i++) {
+      await h.carousel('c$i', 'Route $i', position: i, playlists: ['a', 'b', 'c', 'd', 'e', 'f']);
+    }
+  }
+
+  Finder built(String id) => find.byKey(ValueKey('carousel-$id'), skipOffstage: false);
+  Finder board() => find.byType(Scrollable).first;
+
+  testWidgets('only the carousels near the screen are built, all of them while editing', (tester) async {
+    await twelveCarousels();
+    await h.pump(tester, size: const Size(412, 800));
+    expect(built('c1'), findsOneWidget);
+    expect(built('c12'), findsNothing);
+
+    await h.tapAndSettle(tester, gear('Route 1'));
+    expect(built('c12'), findsOneWidget);
+
+    await h.tapAndSettle(tester, find.text('Terminé'));
+    expect(built('c12'), findsNothing);
+    await h.teardown(tester);
+  });
+
+  testWidgets('a row keeps its position after leaving the screen', (tester) async {
+    await twelveCarousels();
+    await h.pump(tester, size: const Size(412, 800));
+    final Finder row = inBlock('c1', find.byType(Scrollable));
+    double offset() => tester.state<ScrollableState>(row).position.pixels;
+
+    await tester.drag(row, const Offset(-300, 0));
+    await h.settle(tester);
+    final double left = offset();
+    expect(left, greaterThan(0));
+
+    await tester.scrollUntilVisible(block('c12'), 400, scrollable: board());
+    await h.settle(tester);
+    expect(built('c1'), findsNothing);
+    await tester.scrollUntilVisible(block('c1'), -400, scrollable: board());
+    await h.settle(tester);
+
+    expect(offset(), left);
+    await h.teardown(tester);
+  });
+
+  testWidgets('a carousel created far below the screen is reached', (tester) async {
+    await twelveCarousels();
+    await h.pump(tester, size: const Size(412, 800));
+
+    await h.tapAndSettle(tester, find.byTooltip('Ajouter'));
+    await h.tapAndSettle(tester, find.text('Nouveau carrousel'));
+    await tester.enterText(find.byType(TextField), 'Soirée');
+    await tester.pump();
+    await h.tapAndSettle(tester, find.widgetWithText(FilledButton, 'Créer'));
+    await h.settle(tester);
+
+    expect(find.text('Soirée').hitTestable(), findsOneWidget);
+    expect(find.text('Terminé').hitTestable(), findsOneWidget);
+    await h.teardown(tester);
+  });
+
+  testWidgets('a carousel moved down a long way stays on screen', (tester) async {
+    await twelveCarousels();
+    await h.pump(tester, size: const Size(412, 700));
+    await h.tapAndSettle(tester, gear('Mes playlists'));
+
+    for (int i = 0; i < 6; i++) {
+      await tester.tap(find.byTooltip('Descendre le carrousel'));
+      await h.settle(tester);
+      expect(find.byTooltip('Descendre le carrousel').hitTestable(), findsOneWidget, reason: 'move ${i + 1}');
+    }
+    expect((await h.carouselTitles(tester)).indexOf('Mes playlists'), 6);
+    await h.teardown(tester);
+  });
+
   testWidgets('the button at the bottom also creates a carousel', (tester) async {
     await h.pump(tester);
     await h.tapAndSettle(tester, find.text('Créer un carrousel'));

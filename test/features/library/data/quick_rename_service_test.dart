@@ -46,7 +46,7 @@ void main() {
   /// Export réel de « Tous les titres importés », décodé pour être retouché
   /// comme le ferait l'IA.
   Future<Map<String, dynamic>> exported() async {
-    final String json = await manifests.exportManifestJson(kAllImportedPlaylistId);
+    final String json = PlaylistManifestService.manifestJson(await manifests.buildManifest(kAllImportedPlaylistId));
     return (jsonDecode(json) as Map).cast<String, dynamic>();
   }
 

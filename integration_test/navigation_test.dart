@@ -70,7 +70,7 @@ void main() {
   PlayerController player() => container.read(playerControllerProvider.notifier);
   String? currentId() => container.read(playerControllerProvider).currentTrack?.id;
   AudioPlayer engine() => container.read(audioPlayerProvider);
-  Future<List<String>> queueIds() async => [for (final Track t in await container.read(queueTracksProvider.future)) t.id];
+  Future<List<String>> queueIds() async => [for (final Track t in container.read(queueControllerProvider)) t.id];
 
   /// Fichier réellement chargé dans ExoPlayer (donc entendu).
   String? loadedPath() {
@@ -232,7 +232,7 @@ void main() {
     await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 500)));
     await tester.pump(const Duration(milliseconds: 500));
 
-    final List<String> before = container.read(queueControllerProvider);
+    final List<Track> before = container.read(queueControllerProvider);
     expect(find.byType(ReorderableListView), findsNothing);
     expect(find.byType(ReorderableDragStartListener), findsNothing);
     expect(find.byType(ReorderableDelayedDragStartListener), findsNothing);

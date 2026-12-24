@@ -51,9 +51,21 @@ class _ArtistCandidateListState extends State<ArtistCandidateList> {
     super.dispose();
   }
 
+  /// Résultats de la dernière recherche : la feuille se redessine à chaque image
+  /// quand le clavier s'ouvre.
+  List<PlaylistArtistCandidate>? _searched;
+  String _searchedQuery = '';
+  List<PlaylistArtistCandidate> _found = const [];
+
   List<PlaylistArtistCandidate> _filter(List<PlaylistArtistCandidate> all) {
     if (_query.isEmpty) return all.where(widget.suggestable).toList();
-    return all.where((c) => trackMatchesSearch(title: c.artistName, artists: const [], query: _query)).toList();
+    if (!identical(all, _searched) || _query != _searchedQuery) {
+      final matches = trackSearchMatcher(_query);
+      _searched = all;
+      _searchedQuery = _query;
+      _found = all.where((c) => matches(c.artistName, const [])).toList();
+    }
+    return _found;
   }
 
   @override

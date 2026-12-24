@@ -1,78 +1,72 @@
+import 'package:drift/drift.dart' show TableUpdateQuery;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:riverpod_annotation/riverpod_annotation.dart';
 
 import '../storage/database/app_database.dart';
+import '../storage/database/coalesced_watch.dart';
 import '../storage/database/database_provider.dart';
+import '../storage/database/track_repository.dart';
 
-part 'queue_controller.g.dart';
+final NotifierProvider<QueueController, List<Track>> queueControllerProvider =
+    NotifierProvider<QueueController, List<Track>>(QueueController.new);
 
-/// File de lecture en mémoire (liste d'`id` de tracks), distincte du
-/// PlayerController pour permettre l'édition de la Queue sans interrompre
-/// l'état de lecture en cours.
-@riverpod
-class QueueController extends _$QueueController {
-  /// Ordre avant le passage en mode Aléatoire — permet à [unshuffle] de le
-  /// restaurer exactement plutôt que de perdre l'ordre de la playlist
-  /// d'origine (voir PlayerRepeatMode dans player_controller.dart).
-  List<String>? _preShuffleOrder;
+/// File de lecture, en mémoire. Elle garde les titres, pas seulement leurs
+/// identifiants : elle s'affiche sans attendre la base, et un titre qui en sort
+/// pendant l'écoute ne décale pas les autres.
+class QueueController extends Notifier<List<Track>> {
+  /// Ordre à retrouver en quittant le mode Aléatoire ; null hors de ce mode.
+  List<Track>? get ordered => _ordered;
+  List<Track>? _ordered;
 
   @override
-  List<String> build() => [];
+  List<Track> build() => const [];
 
-  void addTrackKey(String trackKey) => state = [...state, trackKey];
+  /// Remplace toute la file (playlist lancée, session retrouvée).
+  void restore(List<Track> tracks, {List<Track>? ordered}) {
+    _ordered = ordered;
+    state = [...tracks];
+  }
 
-  void removeAt(int index) => state = [...state]..removeAt(index);
-
-  /// Morceaux sortis de la bibliothèque (supprimés, liste noire) : retirés de
-  /// la file ET de l'ordre pré-mélange, que [unshuffle] ne les ramène pas.
+  /// Titres sortis de la bibliothèque : retirés de la file ET de l'ordre
+  /// d'origine, que [unshuffle] ne les ramène pas.
   void removeIds(Set<String> trackIds) {
-    state = [
-      for (final String id in state)
-        if (!trackIds.contains(id)) id
-    ];
-    _preShuffleOrder = _preShuffleOrder?.where((id) => !trackIds.contains(id)).toList();
+    List<Track> without(List<Track> tracks) => [
+          for (final Track track in tracks)
+            if (!trackIds.contains(track.id)) track,
+        ];
+    if (_ordered case final List<Track> ordered) _ordered = without(ordered);
+    state = without(state);
   }
 
-  /// Remplace intégralement la queue (chargement d'une playlist, restauration
-  /// de session au lancement). Efface tout ordre pré-mélange mémorisé : une
-  /// toute nouvelle queue n'a pas d'ordre "d'origine" à restaurer.
-  void restore(List<String> trackIds) {
-    _preShuffleOrder = null;
-    state = trackIds;
-  }
-
-  /// Mélange la queue courante — [keepFirst], quand fourni (le morceau en
-  /// cours de lecture), reste en tête pour que l'index de lecture actif reste
-  /// valide (position 0) après le mélange.
+  /// Mélange la file. [keepFirst] (le titre en cours) passe en tête.
   void shuffle({String? keepFirst}) {
-    _preShuffleOrder = [...state];
-    final List<String> rest = [...state];
-    if (keepFirst != null) rest.remove(keepFirst);
-    rest.shuffle();
-    state = (keepFirst != null && _preShuffleOrder!.contains(keepFirst)) ? [keepFirst, ...rest] : rest;
+    final List<Track> before = _ordered = state;
+    state = [
+      for (final Track track in before)
+        if (track.id == keepFirst) track,
+      ...[
+        for (final Track track in before)
+          if (track.id != keepFirst) track,
+      ]..shuffle(),
+    ];
   }
 
-  /// Restaure l'ordre mémorisé par le dernier [shuffle] — no-op si la queue a
-  /// été remplacée entre-temps (voir [restore]).
   void unshuffle() {
-    final List<String>? original = _preShuffleOrder;
-    if (original == null) return;
-    _preShuffleOrder = null;
-    state = original;
+    if (_ordered case final List<Track> ordered) state = ordered;
+    _ordered = null;
   }
 }
 
-/// Résout les `id` de la queue en [Track] complets, en préservant l'ordre.
-final FutureProvider<List<Track>> queueTracksProvider = FutureProvider<List<Track>>((ref) async {
-  final List<String> ids = ref.watch(queueControllerProvider);
-  if (ids.isEmpty) return const [];
-
+/// Titres de la file tels que la base les connaît maintenant.
+final _queueRowsProvider = StreamProvider.autoDispose<Map<String, Track>>((ref) {
+  final List<String> ids = [for (final Track track in ref.watch(queueControllerProvider)) track.id];
   final AppDatabase db = ref.watch(appDatabaseProvider);
-  final List<Track> rows = await (db.select(db.tracks)..where((t) => t.id.isIn(ids))).get();
-  final Map<String, Track> byId = {for (final track in rows) track.id: track};
+  final TrackRepository repository = ref.watch(trackRepositoryProvider);
+  return watchCoalesced(db.tableUpdates(TableUpdateQuery.onTable(db.tracks)), () => repository.findByIds(ids));
+});
 
-  return [
-    for (final id in ids)
-      if (byId[id] != null) byId[id]!
-  ];
+/// La file à afficher, dans l'ordre joué : un titre corrigé depuis le lancement
+/// y porte son nouveau nom.
+final queueTracksProvider = Provider.autoDispose<List<Track>>((ref) {
+  final Map<String, Track> now = ref.watch(_queueRowsProvider).value ?? const {};
+  return [for (final Track track in ref.watch(queueControllerProvider)) now[track.id] ?? track];
 });

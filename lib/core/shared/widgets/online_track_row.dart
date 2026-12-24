@@ -1,14 +1,13 @@
-import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../../audio_engine/preview_player_controller.dart';
 import '../../networking/metadata_api_client/online_track_result.dart';
+import 'preview_button.dart';
 import 'track_cover.dart';
 import 'track_row.dart';
 
 /// Ligne d'un titre trouvé en ligne et non possédé : extrait de 20 à 30 s, et
 /// ajout à une playlist si [onAdd] est donné.
-class OnlineTrackRow extends ConsumerWidget {
+class OnlineTrackRow extends StatelessWidget {
   const OnlineTrackRow({super.key, required this.track, this.onTap, this.onAdd});
 
   final OnlineTrackResult track;
@@ -16,9 +15,8 @@ class OnlineTrackRow extends ConsumerWidget {
   final VoidCallback? onAdd;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  Widget build(BuildContext context) {
     final String? previewUrl = track.previewUrl;
-    final bool isPlaying = previewUrl != null && ref.watch(previewPlayerControllerProvider) == previewUrl;
     return TrackRow(
       title: track.title,
       subtitle: [
@@ -33,12 +31,7 @@ class OnlineTrackRow extends ConsumerWidget {
           : Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                if (previewUrl != null)
-                  IconButton(
-                    icon: Icon(isPlaying ? Icons.stop_circle_outlined : Icons.play_circle_outline),
-                    tooltip: isPlaying ? 'Arrêter l\'extrait' : 'Écouter un extrait (20-30 s)',
-                    onPressed: () => ref.read(previewPlayerControllerProvider.notifier).togglePreview(previewUrl),
-                  ),
+                if (previewUrl != null) PreviewButton(url: previewUrl),
                 if (onAdd != null)
                   IconButton(
                     icon: const Icon(Icons.playlist_add),

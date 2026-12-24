@@ -18,14 +18,13 @@ import 'package:playlist_app/features/diff/data/missing_track_resolver.dart';
 /// aussi qu'aucun import n'a lieu.
 class _NoCopyStorageManager extends StorageManagerService {
   @override
-  Future<ImportedAudioFile> importAudioFile(File sourceFile, {bool moveFile = false}) =>
-      throw StateError('aucune copie attendue');
+  Future<ImportedAudioFile> importAudioFile(File sourceFile) => throw StateError('aucune copie attendue');
 }
 
 class _FakeExtractor extends MetadataExtractor {
   @override
   Future<RawTrackMetadata> extract(File file) async =>
-      const RawTrackMetadata(title: 'One More Time', artists: ['Daft Punk']);
+      const RawTrackMetadata(title: 'One More Time', artists: ['Daft Punk'], durationMs: 320000);
 }
 
 void main() {

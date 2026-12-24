@@ -10,7 +10,11 @@ import 'package:playlist_app/features/library/data/library_enrichment_runner.dar
 /// Enricher scripté : réussit pour les ids de [succeeds], échoue sinon, et
 /// écrit son résultat en base comme les vrais (circuit-breaker compris).
 class _ScriptedEnricher implements TrackEnricher {
-  _ScriptedEnricher(this.repository, {this.succeeds = const {}, this.onEnrich});
+  _ScriptedEnricher(this.repository, {this.succeeds = const {}, this.onEnrich, Set<String> offlineOnce = const {}})
+      : _offline = {...offlineOnce};
+
+  /// Au premier essai de ces ids : pas de réseau, rien n'est consigné.
+  final Set<String> _offline;
 
   final TrackRepository repository;
   final Set<String> succeeds;
@@ -21,6 +25,7 @@ class _ScriptedEnricher implements TrackEnricher {
   Future<bool> enrichTrack({required String trackId, required String title, required List<String> artists}) async {
     calls.update(trackId, (count) => count + 1, ifAbsent: () => 1);
     await onEnrich?.call(trackId);
+    if (_offline.remove(trackId)) return false;
     final bool ok = succeeds.contains(trackId);
     await repository.recordEnrichmentOutcome(trackId, success: ok, source: EnrichmentSource.itunes);
     return ok;
@@ -50,7 +55,7 @@ void main() {
         trimEndMs: 0,
       ));
 
-  test('an enriched track is never processed a second time in the next pass', () async {
+  test('a title simply not found is not searched again in the next pass', () async {
     await insert('found');
     await insert('missing');
     final enricher = _ScriptedEnricher(repository, succeeds: {'found'});
@@ -61,9 +66,20 @@ void main() {
     expect(result.enriched, 1);
     expect(result.targets, 2);
     expect(enricher.calls['found'], 1, reason: 'enrichi en passe 1 : absent de la passe 2');
-    // Seul l'échec est retenté (passe 2), jusqu'au circuit-breaker.
-    expect(enricher.calls['missing'], TrackRepository.maxEnrichmentAttempts);
-    expect((await repository.findById('missing'))!.enrichmentStatus, EnrichmentStatus.needsManualReview);
+    expect(enricher.calls['missing'], 1);
+    expect((await repository.findById('missing'))!.enrichmentAttempts, 1);
+  });
+
+  test('the next pass takes up the network failures only', () async {
+    await insert('lost');
+    await insert('missing');
+    final enricher = _ScriptedEnricher(repository, offlineOnce: {'lost'}, succeeds: {'lost'});
+
+    final LibraryEnrichmentResult result =
+        await LibraryEnrichmentRunner(repository: repository, enricher: enricher).run();
+
+    expect(enricher.calls, {'lost': 2, 'missing': 1});
+    expect((result.enriched, result.targets), (1, 2));
   });
 
   test('a track that left "À enrichir" before its turn is skipped', () async {

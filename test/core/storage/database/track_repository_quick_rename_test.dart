@@ -239,7 +239,7 @@ void main() {
       expect(after.trackNumber, 3);
       expect(after.discNumber, 2);
       expect(after.trackCount, 14);
-      expect(after.tags, ['Pop', 'Années 2000', 'Feel-good'], reason: 'reconstruits, sans l\'ancien « Rock »');
+      expect(after.tags, ['Pop'], reason: 'reconstruits, sans l\'ancien « Rock »');
       expect(after.overwriteOnEnrich, isFalse);
       expect(after.title, 'Halo');
       expect(after.artists, ['Beyoncé']);

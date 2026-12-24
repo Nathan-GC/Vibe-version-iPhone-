@@ -45,14 +45,11 @@ class PlaylistManifestService {
 
   /// JSON indenté prêt à être enregistré. Sans auteur : invisible dans l'app, son nom partirait chez les
   /// autres sans que l'utilisateur le voie.
-  Future<String> exportManifestJson(String playlistId) async {
-    final PlaylistManifest manifest = await buildManifest(playlistId);
-    return const JsonEncoder.withIndent('  ').convert(manifest.toJson());
-  }
+  static String manifestJson(PlaylistManifest manifest) =>
+      const JsonEncoder.withIndent('  ').convert(manifest.toJson());
 
   /// Contenu des CSV pour Tune My Music : mêmes titres, même ordre que le JSON.
-  Future<List<String>> exportTuneMyMusicCsv(String playlistId) async {
-    final PlaylistManifest manifest = await buildManifest(playlistId);
+  static List<String> tuneMyMusicCsv(PlaylistManifest manifest) {
     return tuneMyMusicCsvFiles(playlistTitle: manifest.title, tracks: [
       // « Unknown » est le repère interne d'un artiste absent : Tune My Music le chercherait comme un nom.
       for (final ManifestTrackRef ref in manifest.tracks)
@@ -72,7 +69,11 @@ class PlaylistManifestService {
   /// Crée la playlist importée. Elle devient celle de l'utilisateur : l'auteur
   /// écrit dans le fichier n'est pas gardé.
   Future<Playlist> importAsNewPlaylist(PlaylistManifest manifest, List<String?> resolution) async {
-    final String newId = '${manifest.id}-fork-${DateTime.now().millisecondsSinceEpoch}';
+    // L'identifiant finit dans une adresse et dans des noms de fichiers : celui d'un fichier fait hors de Vibe n'y
+    // sert que s'il est sans risque. `sourceManifestId` garde le lien avec le fichier.
+    final String newId = RegExp(r'^[A-Za-z0-9_-]+$').hasMatch(manifest.id)
+        ? '${manifest.id}-fork-${DateTime.now().millisecondsSinceEpoch}'
+        : 'import-${DateTime.now().microsecondsSinceEpoch}';
 
     await _db.transaction(() async {
       await _db.into(_db.playlists).insert(

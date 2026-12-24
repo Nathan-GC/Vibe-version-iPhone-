@@ -11,6 +11,7 @@ import '../../../core/shared/widgets/mini_player.dart';
 import '../../../core/theme/design_system/app_spacing.dart';
 import '../../../core/theme/global_theme/global_theme.dart';
 import '../data/auto_enrich_preference.dart';
+import 'error_journal_screen.dart';
 
 /// Délais proposés pour le bouton « précédent », en secondes. 0 : sans limite.
 const Map<int, String> _previousDelays = {
@@ -34,6 +35,7 @@ class SettingsScreen extends ConsumerWidget {
     final ThemeMode themeMode = ref.watch(globalThemeModeProvider);
     final Color accentColor = ref.watch(userAccentColorProvider);
     final int previousDelay = ref.watch(previousRestartSecondsProvider);
+    final int? errors = ref.watch(errorJournalEntriesProvider).value?.length;
 
     return Scaffold(
       appBar: AppBar(title: const Text('Paramètres')),
@@ -184,6 +186,20 @@ class SettingsScreen extends ConsumerWidget {
             ),
             const Divider(height: 1),
           ],
+          ListTile(
+            leading: const Icon(Icons.bug_report_outlined),
+            title: const Text('Journal des erreurs'),
+            subtitle: Text(switch (errors) {
+              null => '…',
+              0 => 'Aucune',
+              1 => '1 erreur',
+              _ => '$errors erreurs',
+            }),
+            onTap: () {
+              ref.invalidate(errorJournalEntriesProvider);
+              context.push('/settings/journal');
+            },
+          ),
           ListTile(
             leading: const Icon(Icons.gavel_outlined),
             title: const Text('Légal'),

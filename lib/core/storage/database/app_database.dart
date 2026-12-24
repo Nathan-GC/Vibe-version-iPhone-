@@ -7,6 +7,7 @@ import 'package:sqlite3/common.dart' show CommonDatabase;
 
 import '../../platform/app_platform.dart';
 import '../../../features/playlists/data/playlist_repository.dart' show kLikedPlaylistId;
+import '../../diagnostics/error_journal.dart';
 import '../../identity/track_key.dart';
 import '../../identity/track_match_key.dart';
 import '../../theme/vibe_engine/vibe_engine.dart';
@@ -213,8 +214,8 @@ class TrackBassEnvelopes extends Table {
   Set<Column> get primaryKey => {trackId};
 }
 
-/// `original_creator` n'est renseigné que pour les playlists forkées (voir Étape 6),
-/// auquel cas l'UI affiche "Inspired by @original_creator".
+/// `original_creator` n'est plus ni écrit ni affiché : seule la mise à jour vers
+/// la v23 le lit, pour ranger les playlists importées après les autres.
 class Playlists extends Table {
   TextColumn get id => text()();
   TextColumn get title => text()();
@@ -276,8 +277,7 @@ class Playlists extends Table {
   // chronologique ne doit plus écraser son choix.
   BoolColumn get manualOrder => boolean().withDefault(const Constant(false))();
   // Animation et pluie de "Behind the window" (v23), choisies par playlist.
-  TextColumn get windowAnimation =>
-      text().map(const WindowAnimationConverter()).withDefault(const Constant('neon'))();
+  TextColumn get windowAnimation => text().map(const WindowAnimationConverter()).withDefault(const Constant('neon'))();
   BoolColumn get windowRain => boolean().withDefault(const Constant(true))();
 
   @override
@@ -350,6 +350,8 @@ class PlaylistTracks extends Table {
 /// en [PlaylistTracks] (même position) dès qu'un morceau importé correspond
 /// à [sanitizedKey] ou à [matchKey] (titre + artiste normalisés).
 @DataClassName('PlaylistMissingTrack')
+// Index (v23) : les titres attendus se lisent et se comptent par playlist.
+@TableIndex(name: 'idx_playlist_missing_tracks_playlist_id', columns: {#playlistId})
 class PlaylistMissingTracks extends Table {
   IntColumn get id => integer().autoIncrement()();
   TextColumn get playlistId => text().references(Playlists, #id)();
@@ -644,10 +646,18 @@ class AppDatabase extends _$AppDatabase {
             await m.addColumn(playlistTracks, playlistTracks.hidden);
             await m.addColumn(tracks, tracks.releaseDate);
             await m.createIndex(idxPlaylistTracksTrackId);
+            await m.createIndex(idxPlaylistMissingTracksPlaylistId);
             // Vibes Minimal et Glassmorphism retirées : leurs playlists passent
             // en OLED.
             await customStatement(
               "UPDATE playlists SET vibe_style = 'newOled' WHERE vibe_style IN ('minimal', 'glassmorphism')",
+            );
+            // La 1.6.1 écrivait la décennie dans les étiquettes : sans genre
+            // connu, « Années 1990 » en prenait la place. Retirée quand elle
+            // est la première, sauf si l'utilisateur a rempli la fiche.
+            await customStatement(
+              "UPDATE tracks SET tags = '[' || ltrim(substr(tags, 15), ',') "
+              "WHERE tags LIKE '[\"Années ____\"%' AND enrichment_status NOT LIKE 'enrichedManual%'",
             );
             await _createMyPlaylistsCarousel();
             // « Mes playlists » reçoit tout, dans l'ordre que l'utilisateur
@@ -685,7 +695,8 @@ class AppDatabase extends _$AppDatabase {
         await customStatement('PRAGMA user_version = $latestSchemaVersion');
       }
       await customStatement('COMMIT');
-    } catch (_) {
+    } catch (error, stack) {
+      recordError('Base de données', error, stack);
       // Certaines erreurs (disque plein) ont déjà annulé la transaction : le
       // ROLLBACK échoue alors, sans devoir masquer la vraie cause.
       try {

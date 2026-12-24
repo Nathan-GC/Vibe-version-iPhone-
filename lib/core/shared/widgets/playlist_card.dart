@@ -1,9 +1,13 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../features/carousels/data/artist_playlist_providers.dart';
 import '../../../features/playlists/data/playlist_providers.dart';
+import '../../../features/playlists/data/playlist_repository.dart';
 import '../../../features/playlists/domain/playlist_editor_entry.dart';
+import '../../../features/playlists/domain/playlist_summary.dart';
 import '../../audio_engine/player_controller.dart';
 import '../../navigation/open_player.dart';
 import '../../storage/database/app_database.dart';
@@ -11,10 +15,9 @@ import '../../theme/design_system/app_spacing.dart';
 import '../../theme/design_system/vibe_design_system.dart';
 import 'playlist_cover_image.dart';
 
-// Playlists dont le lancement est en cours : un double tap rapide (fréquent
-// maintenant que l'appui simple lance directement la lecture) ne doit pas
-// relancer deux fois la même playlist depuis le début.
-final Set<String> _launchingPlaylistIds = {};
+/// Numéro du dernier lancement demandé : un autre appui pendant la lecture de la
+/// base l'emporte, et un double appui ne lance qu'une fois.
+int _lastLaunch = 0;
 
 /// Lecture immédiate d'une playlist (appui simple sur une carte ou une ligne
 /// de playlist, voir la convention de gestes de [PlaylistCard]) puis bascule
@@ -24,35 +27,39 @@ final Set<String> _launchingPlaylistIds = {};
 /// rappelle que l'appui long ouvre l'éditeur — plutôt qu'un tap sans aucun
 /// effet visible, qui ressemblerait à un geste non pris en compte.
 Future<void> playPlaylistAndNavigate(BuildContext context, WidgetRef ref, Playlist playlist) async {
-  if (!_launchingPlaylistIds.add(playlist.id)) return;
-  try {
-    // Le contenu d'une playlist d'artiste suit la bibliothèque : à jour avant de jouer.
-    if (playlist.artistKey != null) await ref.read(artistPlaylistRepositoryProvider).sync(playlist.id);
-    final List<Track> tracks = await ref.read(playlistRepositoryProvider).fetchOrderedTracks(playlist.id);
-    if (tracks.isEmpty) {
-      if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          // Vide, ou uniquement des titres importés introuvables (grisés).
-          SnackBar(content: Text('"${playlist.title}" n\'a aucun titre lisible — appui long pour l\'éditer.')),
-        );
-      }
-      return;
-    }
-    await ref.read(playerControllerProvider.notifier).playPlaylist(playlist.id, tracks);
-    if (context.mounted) openPlayer(context, ref);
-  } finally {
-    _launchingPlaylistIds.remove(playlist.id);
+  final int launch = ++_lastLaunch;
+  // Lus avant toute attente : la carte peut quitter l'écran entre-temps.
+  final PlayerController player = ref.read(playerControllerProvider.notifier);
+  final PlaylistRepository playlists = ref.read(playlistRepositoryProvider);
+  final ScaffoldMessengerState messenger = ScaffoldMessenger.of(context);
+  // Le contenu d'une playlist d'artiste suit la bibliothèque : à jour avant de jouer.
+  if (playlist.artistKey != null) await ref.read(artistPlaylistRepositoryProvider).sync(playlist.id);
+  final List<Track> tracks = await playlists.fetchOrderedTracks(playlist.id);
+  if (launch != _lastLaunch) return;
+  if (tracks.isEmpty) {
+    messenger.showSnackBar(
+      // Vide, ou uniquement des titres importés introuvables (grisés).
+      SnackBar(content: Text('"${playlist.title}" n\'a aucun titre lisible — appui long pour l\'éditer.')),
+    );
+    return;
   }
+  // Sans attendre le chargement du fichier : le lecteur montre déjà le titre.
+  unawaited(player.playPlaylist(playlist.id, tracks));
+  if (context.mounted) openPlayer(context, ref);
 }
 
 /// Sous-titre d'une playlist : « 12 titres », « 12 titres · 3 introuvables ».
 /// Les titres masqués ne comptent pas, ni l'auteur ni la version n'apparaissent.
-String playlistCountLabel(List<PlaylistEditorEntry> entries) {
-  final int missing = entries.where((e) => e.isMissing).length;
-  final int count = entries.where((e) => !e.isMissing && !e.hidden).length;
-  return '$count titre${count > 1 ? 's' : ''}'
-      '${missing > 0 ? ' · $missing introuvable${missing > 1 ? 's' : ''}' : ''}';
-}
+String playlistCountLabel(List<PlaylistEditorEntry> entries) => _countLabel(
+      entries.where((e) => !e.isMissing && !e.hidden).length,
+      entries.where((e) => e.isMissing).length,
+    );
+
+/// Le même sous-titre à partir du résumé d'une carte.
+String playlistSummaryLabel(PlaylistSummary summary) => _countLabel(summary.visible, summary.missing);
+
+String _countLabel(int count, int missing) => '$count titre${count > 1 ? 's' : ''}'
+    '${missing > 0 ? ' · $missing introuvable${missing > 1 ? 's' : ''}' : ''}';
 
 const double _titleHeight = 1.25;
 const double _subtitleHeight = 1.35;
@@ -81,7 +88,6 @@ class PlaylistCard extends StatelessWidget {
     required this.onTap,
     this.onLongPress,
     this.subtitle,
-    this.width = defaultWidth,
   });
 
   static const double defaultWidth = 152;
@@ -92,16 +98,15 @@ class PlaylistCard extends StatelessWidget {
 
   /// Remplace le nombre de titres (carrousels d'artistes).
   final String? subtitle;
-  final double width;
 
   /// Hauteur d'une carte à l'échelle de texte courante, pour les listes
   /// horizontales : en dur, elle débordait en grand texte.
-  static double heightOf(BuildContext context, {double width = defaultWidth}) {
+  static double heightOf(BuildContext context) {
     final TextScaler scaler = MediaQuery.textScalerOf(context);
     final TextTheme theme = Theme.of(context).textTheme;
-    final double text = _lineHeight(scaler, theme.titleMedium!, _titleHeight) +
-        _lineHeight(scaler, theme.bodySmall!, _subtitleHeight);
-    return width + AppSpacing.s + 2 + text * _lines(scaler);
+    final double text =
+        _lineHeight(scaler, theme.titleMedium!, _titleHeight) + _lineHeight(scaler, theme.bodySmall!, _subtitleHeight);
+    return defaultWidth + AppSpacing.s + 2 + text * _lines(scaler);
   }
 
   @override
@@ -122,7 +127,7 @@ class PlaylistCard extends StatelessWidget {
         );
 
     return SizedBox(
-      width: width,
+      width: defaultWidth,
       child: InkWell(
         borderRadius: const BorderRadius.all(Radius.circular(AppRadii.card)),
         onTap: onTap,
@@ -140,9 +145,8 @@ class PlaylistCard extends StatelessWidget {
             Consumer(
               builder: (context, ref, _) {
                 // Flux pas encore chargé : rien, plutôt qu'un « 0 titre » un instant.
-                final List<PlaylistEditorEntry>? entries =
-                    subtitle == null ? ref.watch(playlistEditorEntriesProvider(playlist.id)).value : null;
-                return text(subtitle ?? (entries == null ? '' : playlistCountLabel(entries)), subtitleStyle);
+                final PlaylistSummary? summary = subtitle == null ? ref.watch(playlistSummary(playlist.id)) : null;
+                return text(subtitle ?? (summary == null ? '' : playlistSummaryLabel(summary)), subtitleStyle);
               },
             ),
           ],

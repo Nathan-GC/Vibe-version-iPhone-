@@ -1,8 +1,9 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_riverpod/misc.dart' show ProviderListenable;
 
 import '../../../core/storage/database/app_database.dart';
 import '../../../core/storage/database/database_provider.dart';
-import '../domain/playlist_editor_entry.dart';
+import '../domain/playlist_summary.dart';
 import 'drift_playlist_repository.dart';
 import 'playlist_manifest_service.dart';
 import 'playlist_repository.dart';
@@ -38,9 +39,17 @@ final playlistByIdProvider = StreamProvider.family<Playlist?, String>((ref, play
   return ref.watch(playlistRepositoryProvider).watchPlaylist(playlistId);
 });
 
-final playlistEditorEntriesProvider = StreamProvider.family<List<PlaylistEditorEntry>, String>((ref, playlistId) {
-  return ref.watch(playlistRepositoryProvider).watchEditorEntries(playlistId);
+/// Titres, titres attendus et pochettes de toutes les playlists, en un seul flux.
+final StreamProvider<Map<String, PlaylistSummary>> playlistSummariesProvider =
+    StreamProvider<Map<String, PlaylistSummary>>((ref) {
+  return ref.watch(playlistRepositoryProvider).watchSummaries();
 });
+
+/// Le résumé d'une playlist, null tant que rien n'est lu. Qui l'observe ne se
+/// redessine que si CE résumé change.
+ProviderListenable<PlaylistSummary?> playlistSummary(String playlistId) => playlistSummariesProvider.select(
+      (all) => all.value == null ? null : all.value![playlistId] ?? PlaylistSummary.empty,
+    );
 
 /// État du bouton "J'aime" (Étape 3) — réactif, pas besoin que la playlist
 /// "Titres likés" existe déjà pour regarder si `trackId` en fait partie.

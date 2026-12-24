@@ -1,13 +1,22 @@
 import 'dart:async';
+import 'dart:io';
 
+import 'package:drift/native.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:playlist_app/core/storage/database/track_auto_enricher.dart';
+import 'package:playlist_app/core/storage/database/app_database.dart';
+import 'package:playlist_app/core/storage/database/database_provider.dart';
+import 'package:playlist_app/core/storage/database/track_enricher.dart';
 import 'package:playlist_app/core/storage/scanner/documents_library_sync.dart';
 import 'package:playlist_app/core/storage/scanner/full_device_scan_service.dart';
+import 'package:playlist_app/core/storage/scanner/library_scan_service.dart';
 import 'package:playlist_app/core/storage/scanner/scanned_track.dart';
 import 'package:playlist_app/features/library/data/documents_sync_controller.dart';
+import 'package:playlist_app/features/library/data/library_enrichment_runner.dart';
+import 'package:playlist_app/features/library/data/library_enrichment_session.dart';
+import 'package:playlist_app/features/library/data/library_providers.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 /// Synchronisation pilotée par le test : chaque `run` attend [release].
@@ -20,60 +29,79 @@ class _ControlledSync implements DocumentsLibrarySync {
     runs++;
     onProgress?.call(const FullDeviceScanProgress(phase: FullDeviceScanPhase.indexing, processed: 1, total: 4));
     await release.future;
-    return const DocumentsSyncResult(added: 4, enriched: 1, skippedIncompleteDownloads: 0);
+    return const DocumentsSyncResult(added: 4);
   }
 }
 
-class _CountingEnricher implements TrackAutoEnricher {
-  int calls = 0;
-
+/// Un titre sans étiquettes par fichier : ffprobe et ffmpeg n'existent pas ici.
+class _UntaggedReader implements LibraryScanService {
   @override
-  Future<bool> enrichTrack({
-    required String trackId,
-    required String title,
-    required List<String> artists,
-    bool singleAttempt = false,
-  }) async {
-    calls++;
-    return true;
-  }
+  Future<ScannedTrack?> processSingleFile(File file, {Future<bool> Function(String trackKey)? skipKey}) async =>
+      ScannedTrack(
+        id: 'renamed',
+        title: 'Title',
+        album: '',
+        primaryArtist: 'Artist',
+        artists: const ['Artist'],
+        filePath: file.path,
+        durationMs: 180000,
+        requiresUserReview: false,
+        trimStartMs: 0,
+        trimEndMs: 0,
+        wasRenamedFromFilename: true,
+      );
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
-const ScannedTrack _renamed = ScannedTrack(
-  id: 'renamed',
-  title: 'Title',
-  album: '',
-  primaryArtist: 'Artist',
-  artists: ['Artist'],
-  filePath: '/Documents/Artist - Title.mp3',
-  durationMs: 180000,
-  requiresUserReview: false,
-  trimStartMs: 0,
-  trimEndMs: 0,
-  wasRenamedFromFilename: true,
-  lastModifiedEpochMs: 0,
-);
+class _RecordingSession extends LibraryEnrichmentSession {
+  final List<({bool automatic, Set<String>? only, bool queue})> started = [];
+
+  @override
+  Future<LibraryEnrichmentResult?> start({
+    TrackEnricher? enricher,
+    bool automatic = false,
+    Set<String>? only,
+    bool queue = false,
+  }) async {
+    started.add((automatic: automatic, only: only, queue: queue));
+    return null;
+  }
+}
 
 void main() {
-  group('enrichSyncedTrack (privacy: auto-enrichment opt-out)', () {
-    test('enriches a renamed track by default', () async {
-      SharedPreferences.setMockInitialValues({});
-      final _CountingEnricher enricher = _CountingEnricher();
+  // Passe « automatique » : c'est elle qui relit le réglage « Enrichissement
+  // automatique » avant chaque titre (voir library_enrichment_session_test).
+  testWidgets('tracks renamed from their file name are enriched as an automatic pass', (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+    SharedPreferences.setMockInitialValues({});
+    final Directory documents = Directory.systemTemp.createTempSync('vibe_documents');
+    addTearDown(() => documents.deleteSync(recursive: true));
+    File('${documents.path}/Artist - Title.mp3').writeAsBytesSync([1, 2, 3]);
+    const MethodChannel paths = MethodChannel('plugins.flutter.io/path_provider');
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(paths, (_) async => documents.path);
+    addTearDown(() => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(paths, null));
+    final AppDatabase db = AppDatabase.forTesting(NativeDatabase.memory());
+    final _RecordingSession session = _RecordingSession();
+    final ProviderContainer container = ProviderContainer(overrides: [
+      appDatabaseProvider.overrideWithValue(db),
+      libraryScanServiceProvider.overrideWithValue(_UntaggedReader()),
+      libraryEnrichmentSessionProvider.overrideWith(() => session),
+    ]);
 
-      expect(await enrichSyncedTrack(enricher, _renamed), isTrue);
-      expect(enricher.calls, 1);
+    await tester.runAsync(() async {
+      final DocumentsSyncResult? result = await container.read(documentsSyncControllerProvider.notifier).sync();
+
+      expect(result?.added, 1);
+      expect(session.started, hasLength(1));
+      expect(session.started.single.automatic, isTrue);
+      expect(session.started.single.only, {'renamed'});
+      expect(session.started.single.queue, isTrue, reason: 'une passe déjà en cours ne la fait pas perdre');
+      container.dispose();
+      await db.close();
     });
-
-    test('stays offline once the user opted out in Settings', () async {
-      SharedPreferences.setMockInitialValues({'privacy.auto_enrich_on_import': false});
-      final _CountingEnricher enricher = _CountingEnricher();
-
-      expect(await enrichSyncedTrack(enricher, _renamed), isFalse);
-      expect(enricher.calls, 0, reason: 'aucune requête iTunes/MusicBrainz');
-    });
+    debugDefaultTargetPlatformOverride = null;
   });
 
   late _ControlledSync fake;

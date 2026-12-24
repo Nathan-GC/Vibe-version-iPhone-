@@ -88,4 +88,16 @@ void main() {
       expect(choice, expected, reason: label);
     }
   });
+
+  testWidgets('long lists show 50 titles each, then how many are left', (tester) async {
+    List<ManifestTrackRef> many(String prefix, int count) =>
+        [for (int i = 1; i <= count; i++) ManifestTrackRef(title: '$prefix $i', artist: 'X')];
+    await show(tester, diff(added: many('A', 60), removed: many('R', 51)));
+
+    expect(find.text('A 50 — X'), findsOneWidget);
+    expect(find.text('A 51 — X'), findsNothing);
+    expect(find.text('R 51 — X'), findsNothing);
+    expect(find.text('et 10 autres'), findsOneWidget);
+    expect(find.text('et 1 autre'), findsOneWidget);
+  });
 }

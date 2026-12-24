@@ -29,10 +29,6 @@ class FileScanResult {
 ///    Fichiers : un morceau supprimé par l'utilisateur y est seulement
 ///    déplacé, il ne doit pas réapparaître dans la Bibliothèque).
 class FileScanner {
-  FileScanner({Set<String>? extensions})
-      : _supportedExtensions = extensions ?? (AppPlatform.isIOS ? _iosDefaultExtensions : _defaultExtensions),
-        _excludedDirs = AppPlatform.isIOS ? {..._excludedDirNames, ..._iosExcludedDirNames} : _excludedDirNames;
-
   static const Set<String> _defaultExtensions = {'.mp3', '.m4a', '.flac', '.aac', '.ogg'};
   static const Set<String> _iosDefaultExtensions = {'.mp3', '.m4a', '.flac', '.aac'};
   static const Set<String> _excludedDirNames = {
@@ -53,8 +49,9 @@ class FileScanner {
   // cette extension est un signal fiable à elle seule.
   static const String _incompleteDownloadExtension = '.giga';
 
-  final Set<String> _supportedExtensions;
-  final Set<String> _excludedDirs;
+  final Set<String> _extensions = AppPlatform.isIOS ? _iosDefaultExtensions : _defaultExtensions;
+  final Set<String> _excludedDirs =
+      AppPlatform.isIOS ? {..._excludedDirNames, ..._iosExcludedDirNames} : _excludedDirNames;
 
   /// Scan récursif tolérant aux erreurs : un sous-dossier illisible (permission
   /// refusée sur le dossier privé d'une autre app, point de montage retiré en
@@ -92,7 +89,7 @@ class FileScanner {
     final String ext = _extensionOf(normalizedPath);
     if (ext.isEmpty) return false;
     if (_excludedExtensions.contains(ext)) return false;
-    return _supportedExtensions.contains(ext);
+    return _extensions.contains(ext);
   }
 
   bool _hasExtension(String normalizedPath, String extension) => _extensionOf(normalizedPath) == extension;

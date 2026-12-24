@@ -1,48 +1,73 @@
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:shared_preferences/shared_preferences.dart';
 
 class PersistedPlayerState {
-  const PersistedPlayerState({required this.queueTrackIds, required this.currentIndex, this.currentPlaylistId});
+  const PersistedPlayerState({
+    required this.queueTrackIds,
+    this.orderedTrackIds = const [],
+    this.currentTrackId,
+    this.currentPlaylistId,
+    this.repeatMode,
+  });
 
   final List<String> queueTrackIds;
-  final int currentIndex;
-  // Bug critique QA (Vibe Engine après redémarrage à froid) : absent jusqu'ici
-  // de la persistance, donc toujours `null` après `_restoreLastSession` —
-  // MasterPlayerScreen/activeVibeProvider retombaient alors indéfiniment sur
-  // leur repli neutre (dégradé gris, accentColor black87) après un force-stop/
-  // relance, jamais sur la Vibe réelle de la playlist en cours.
+
+  /// Ordre d'origine, en mode Aléatoire seulement.
+  final List<String> orderedTrackIds;
+  final String? currentTrackId;
+
+  /// Sans elle, le Lecteur retrouvé n'a pas les couleurs de sa playlist.
   final String? currentPlaylistId;
+  final String? repeatMode;
 }
 
-/// Persiste la queue + l'index courant (+ la playlist active, voir
-/// [PersistedPlayerState.currentPlaylistId]) pour reprendre au début du
-/// dernier morceau actif au lancement (Étape 5 — "State Retention"). Écrit à
-/// chaque changement de piste/pause plutôt qu'à un hook de fermeture précis :
-/// le process peut être tué par l'OS à tout moment sur mobile.
+/// Dernière session (file, titre, playlist, mode), pour la retrouver au
+/// lancement. Écrite à chaque titre et non à la fermeture : Android peut
+/// arrêter l'app à tout moment.
 class PlayerStateStorage {
-  static const String _keyQueueIds = 'player.queue_track_ids';
-  static const String _keyCurrentIndex = 'player.current_index';
+  @visibleForTesting
+  static const String keyQueueIds = 'player.queue_track_ids';
+  static const String _keyOrderedIds = 'player.ordered_track_ids';
+  static const String _keyTrackId = 'player.current_track_id';
   static const String _keyPlaylistId = 'player.current_playlist_id';
+  static const String _keyRepeatMode = 'player.repeat_mode';
 
-  Future<void> save({required List<String> queueTrackIds, required int currentIndex, String? currentPlaylistId}) async {
+  /// Rang du titre, écrit jusqu'à la 1.6.1.
+  static const String _legacyKeyIndex = 'player.current_index';
+
+  /// [queueTrackIds] et [orderedTrackIds] : seulement quand la file a changé,
+  /// jusqu'à 5 000 identifiants seraient sinon réécrits à chaque titre.
+  Future<void> save({
+    List<String>? queueTrackIds,
+    List<String> orderedTrackIds = const [],
+    required String? currentTrackId,
+    required String? currentPlaylistId,
+    required String repeatMode,
+  }) async {
     final SharedPreferences prefs = await SharedPreferences.getInstance();
-    await prefs.setStringList(_keyQueueIds, queueTrackIds);
-    await prefs.setInt(_keyCurrentIndex, currentIndex);
-    if (currentPlaylistId == null) {
-      await prefs.remove(_keyPlaylistId);
-    } else {
-      await prefs.setString(_keyPlaylistId, currentPlaylistId);
-    }
+    Future<bool> put(String key, String? value) => value == null ? prefs.remove(key) : prefs.setString(key, value);
+    // D'un seul départ : deux enregistrements rapprochés ne se mélangent pas.
+    await Future.wait([
+      if (queueTrackIds != null) ...[
+        prefs.setStringList(keyQueueIds, queueTrackIds),
+        prefs.setStringList(_keyOrderedIds, orderedTrackIds),
+      ],
+      put(_keyTrackId, currentTrackId),
+      put(_keyPlaylistId, currentPlaylistId),
+      put(_keyRepeatMode, repeatMode),
+    ]);
   }
 
   Future<PersistedPlayerState?> load() async {
     final SharedPreferences prefs = await SharedPreferences.getInstance();
-    final List<String>? ids = prefs.getStringList(_keyQueueIds);
-    final int? index = prefs.getInt(_keyCurrentIndex);
-    if (ids == null || ids.isEmpty || index == null) return null;
+    final List<String>? ids = prefs.getStringList(keyQueueIds);
+    if (ids == null || ids.isEmpty) return null;
     return PersistedPlayerState(
       queueTrackIds: ids,
-      currentIndex: index,
+      orderedTrackIds: prefs.getStringList(_keyOrderedIds) ?? const [],
+      currentTrackId: prefs.getString(_keyTrackId) ?? ids.elementAtOrNull(prefs.getInt(_legacyKeyIndex) ?? 0),
       currentPlaylistId: prefs.getString(_keyPlaylistId),
+      repeatMode: prefs.getString(_keyRepeatMode),
     );
   }
 }

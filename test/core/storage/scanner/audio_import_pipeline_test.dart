@@ -24,7 +24,7 @@ class _FakeStorageManager extends StorageManagerService {
   final Directory appFolder;
 
   @override
-  Future<ImportedAudioFile> importAudioFile(File sourceFile, {bool moveFile = false}) async {
+  Future<ImportedAudioFile> importAudioFile(File sourceFile) async {
     final File copy = await sourceFile.copy(p.join(appFolder.path, 'Unknown-${p.basename(sourceFile.path)}'));
     return ImportedAudioFile(
       file: copy,
@@ -33,10 +33,9 @@ class _FakeStorageManager extends StorageManagerService {
   }
 }
 
-/// Évite ffprobe/ffmpeg : `durationMs` null court-circuite aussi le détecteur
-/// de silence (voir LibraryScanService._process).
+/// Évite ffprobe/ffmpeg. Par défaut 320 s, la durée des titres déjà en base.
 class _FakeMetadataExtractor extends MetadataExtractor {
-  _FakeMetadataExtractor({this.durationMs, this.error});
+  _FakeMetadataExtractor({this.durationMs = 320000, this.error});
   final int? durationMs;
   final Object? error;
 
@@ -111,6 +110,20 @@ void main() {
     );
     expect(appFolder.listSync(), isEmpty);
     expect(source.existsSync(), isTrue);
+  });
+
+  test('a file without duration is unreadable: refused before any copy', () async {
+    for (final int? duration in [null, 0]) {
+      final File source = sourceFile();
+
+      await expectLater(
+        pipeline(_FakeMetadataExtractor(durationMs: duration)).importFile(source),
+        throwsA(isA<UnreadableImportException>()),
+      );
+      expect(appFolder.listSync(), isEmpty);
+      expect(await db.select(db.tracks).get(), isEmpty);
+      expect(source.existsSync(), isTrue);
+    }
   });
 
   group('P1 — a blacklisted title is refused before any copy', () {
@@ -337,7 +350,7 @@ void main() {
       expect(appFolder.listSync(), hasLength(1));
       final Track saved = await db.select(db.tracks).getSingle();
       expect(saved.filePath, appFolder.listSync().single.path);
-      expect(saved.durationSeconds, 0, reason: 'physical duration of the new file (fake extractor reports none)');
+      expect(saved.durationSeconds, 320, reason: 'physical duration of the new file');
       expect(saved.album, 'Discovery (édité)');
       expect(saved.coverArtPath, '/covers/omt.jpg');
       expect(saved.enrichmentStatus, EnrichmentStatus.enrichedManualEdit);

@@ -1,6 +1,7 @@
 import 'package:drift/drift.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/identity/track_search.dart';
 import '../../../core/networking/metadata_api_client/metadata_api_client.dart';
 import '../../../core/networking/musicbrainz/musicbrainz_client.dart';
 import '../../../core/storage/database/app_database.dart';
@@ -11,6 +12,7 @@ import '../../../core/storage/database/library_category.dart';
 import '../../../core/storage/database/musicbrainz_auto_enricher.dart';
 import '../../../core/storage/database/track_auto_enricher.dart';
 import '../../../core/storage/database/track_repository.dart';
+import '../../../core/shared/widgets/list_search_field.dart' show kSearchFieldMinTracks;
 import '../../../core/storage/scanner/library_scan_service.dart';
 import '../../../core/storage/storage_manager/storage_manager_service.dart';
 
@@ -34,7 +36,7 @@ final Provider<TrackAutoEnricher> trackAutoEnricherProvider = Provider<TrackAuto
 });
 
 final Provider<StorageManagerService> storageManagerServiceProvider = Provider<StorageManagerService>((ref) {
-  return StorageManagerService();
+  return StorageManagerService(isUsed: ref.watch(trackRepositoryProvider).isCoverUsed);
 });
 
 final Provider<MusicBrainzClient> musicBrainzClientProvider = Provider<MusicBrainzClient>((ref) => MusicBrainzClient());
@@ -177,11 +179,14 @@ List<Track> filterLibraryTracks(List<Track> tracks, LibraryFilterState filter) {
 
 /// Morceaux strictement en double (Titre + Artiste identiques) — alerte
 /// visible dans la Bibliothèque tant que la liste n'est pas vide, voir
-/// [DuplicateDetectorService].
-final StreamProvider<List<DuplicateTrackGroup>> duplicateTrackGroupsProvider =
-    StreamProvider<List<DuplicateTrackGroup>>((ref) {
-  final AppDatabase db = ref.watch(appDatabaseProvider);
-  return DuplicateDetectorService(db).watchDuplicates();
+/// [DuplicateDetectorService]. Tirés de [libraryTracksProvider] : pas de
+/// deuxième lecture de la base.
+final Provider<AsyncValue<List<DuplicateTrackGroup>>> duplicateTrackGroupsProvider =
+    Provider<AsyncValue<List<DuplicateTrackGroup>>>((ref) {
+  // À l'envers, les plus anciens d'abord : l'ordre d'arrivée dans la base.
+  return ref.watch(libraryTracksProvider).whenData(
+        (tracks) => DuplicateDetectorService.groupDuplicates(tracks.reversed.toList()),
+      );
 });
 
 /// 3 tris disponibles sur la Bibliothèque (Feuille de route pt.5) — appliqué
@@ -213,19 +218,48 @@ final NotifierProvider<LibrarySortController, LibrarySort> librarySortProvider =
 List<Track> sortLibraryTracks(List<Track> tracks, LibrarySort sort) {
   if (sort == LibrarySort.dateAdded) return tracks;
 
-  final List<Track> sorted = [...tracks];
-  sorted.sort((a, b) {
-    switch (sort) {
-      case LibrarySort.titleAz:
-        return a.title.toLowerCase().compareTo(b.title.toLowerCase());
-      case LibrarySort.artistAz:
-        final String artistA = a.artists.isNotEmpty ? a.artists.first.toLowerCase() : '';
-        final String artistB = b.artists.isNotEmpty ? b.artists.first.toLowerCase() : '';
-        final int artistCompare = artistA.compareTo(artistB);
-        return artistCompare != 0 ? artistCompare : a.title.toLowerCase().compareTo(b.title.toLowerCase());
-      case LibrarySort.dateAdded:
-        return 0;
-    }
-  });
-  return sorted;
+  // Par artiste puis titre : le caractère nul passe avant toutes les lettres.
+  return sortedFolded(
+    tracks,
+    sort == LibrarySort.titleAz ? (t) => t.title : (t) => '${t.artists.firstOrNull ?? ''}\u0000${t.title}',
+  );
 }
+
+/// Texte cherché dans la Bibliothèque, oublié quand on la quitte.
+class LibrarySearchQuery extends Notifier<String> {
+  @override
+  String build() => '';
+
+  void set(String value) => state = value;
+}
+
+final librarySearchQueryProvider = NotifierProvider.autoDispose<LibrarySearchQuery, String>(LibrarySearchQuery.new);
+
+/// La liste affichée : recalculée seulement quand les titres, le filtre, le tri
+/// ou la recherche changent. La recherche et le filtre se combinent ; la
+/// recherche ne vaut que si le champ est à l'écran.
+final libraryShownTracksProvider = Provider.autoDispose<AsyncValue<List<Track>>>((ref) {
+  final String typed = ref.watch(librarySearchQueryProvider);
+  final LibraryFilterState filter = ref.watch(libraryFilterProvider);
+  final LibrarySort sort = ref.watch(librarySortProvider);
+  return ref.watch(libraryTracksProvider).whenData((tracks) {
+    final matches = trackSearchMatcher(tracks.length >= kSearchFieldMinTracks ? typed : '');
+    return sortLibraryTracks(
+      filterLibraryTracks(tracks, filter).where((t) => matches(t.title, t.artists, t.album)).toList(),
+      sort,
+    );
+  });
+});
+
+typedef LibraryCounts = ({Map<LibraryCategory, int> categories, Map<EnrichmentStatus, int> statuses});
+
+/// Comptes des puces, sur toute la bibliothèque.
+final libraryCountsProvider = Provider.autoDispose<LibraryCounts>((ref) {
+  final Map<LibraryCategory, int> categories = {for (final category in LibraryCategory.values) category: 0};
+  final Map<EnrichmentStatus, int> statuses = {};
+  for (final Track track in ref.watch(libraryTracksProvider).value ?? const <Track>[]) {
+    categories.update(libraryCategoryOf(track), (count) => count + 1);
+    statuses.update(track.enrichmentStatus, (count) => count + 1, ifAbsent: () => 1);
+  }
+  return (categories: categories, statuses: statuses);
+});

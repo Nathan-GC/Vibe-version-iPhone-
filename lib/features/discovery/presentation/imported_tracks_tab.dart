@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/audio_engine/player_controller.dart';
+import '../../../core/diagnostics/error_journal.dart';
 import '../../../core/identity/track_search.dart';
 import '../../../core/shared/widgets/fast_scrollbar.dart';
 import '../../../core/shared/widgets/list_search_field.dart';
@@ -42,7 +43,11 @@ class ImportedTracksTab extends ConsumerStatefulWidget {
   ConsumerState<ImportedTracksTab> createState() => _ImportedTracksTabState();
 }
 
-class _ImportedTracksTabState extends ConsumerState<ImportedTracksTab> {
+class _ImportedTracksTabState extends ConsumerState<ImportedTracksTab> with AutomaticKeepAliveClientMixin {
+  // Cases cochées et recherche gardées en passant à « Playlists ».
+  @override
+  bool get wantKeepAlive => true;
+
   ImportedTracksFilter _filter = ImportedTracksFilter.all;
   final Set<String> _selected = {};
   bool _busy = false;
@@ -69,6 +74,7 @@ class _ImportedTracksTabState extends ConsumerState<ImportedTracksTab> {
 
   @override
   Widget build(BuildContext context) {
+    super.build(context);
     final int blacklisted = ref.watch(blacklistedTracksProvider).value?.length ?? 0;
     final Widget selector = Padding(
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
@@ -106,9 +112,8 @@ class _ImportedTracksTabState extends ConsumerState<ImportedTracksTab> {
             }
             final bool searchable = tracks.length >= kSearchFieldMinTracks;
             final String query = searchable ? _query : '';
-            final List<Track> shown = tracks
-                .where((t) => trackMatchesSearch(title: t.title, artists: t.artists, album: t.album, query: query))
-                .toList();
+            final matches = trackSearchMatcher(query);
+            final List<Track> shown = tracks.where((t) => matches(t.title, t.artists, t.album)).toList();
             return Column(
               children: [
                 Expanded(
@@ -291,16 +296,19 @@ class _ImportedTracksTabState extends ConsumerState<ImportedTracksTab> {
     if (confirmed != true || !mounted) return;
 
     setState(() => _busy = true);
-    await blacklist.blacklist(tracks, reason: BlacklistReason.manual);
-    await player.removeTracks({for (final Track track in tracks) track.id});
-    if (!mounted) return;
-    setState(() {
-      _busy = false;
-      _selected.clear();
-    });
-    messenger.showSnackBar(
-      SnackBar(content: Text('$count titre${count > 1 ? 's' : ''} ajouté${count > 1 ? 's' : ''} à la liste noire.')),
-    );
+    try {
+      await blacklist.blacklist(tracks, reason: BlacklistReason.manual);
+      await player.removeTracks({for (final Track track in tracks) track.id});
+      if (mounted) setState(_selected.clear);
+      messenger.showSnackBar(
+        SnackBar(content: Text('$count titre${count > 1 ? 's' : ''} ajouté${count > 1 ? 's' : ''} à la liste noire.')),
+      );
+    } catch (error, stack) {
+      recordError('Liste noire', error, stack);
+      messenger.showSnackBar(const SnackBar(content: Text('Masquage impossible. Réessaie.')));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
   }
 
   /// Masque des fichiers de l'appareil, importés ou non : jamais indexés
@@ -322,12 +330,17 @@ class _ImportedTracksTabState extends ConsumerState<ImportedTracksTab> {
         try {
           final ScannedTrack? file = await scanner.identify(File(path));
           if (file != null) files.add(file);
-        } catch (_) {
+        } catch (error, stack) {
           // Illisible : le scan l'écarterait de toute façon, rien à masquer.
+          recordError('Liste noire', error, stack);
         }
       }
       removed = await blacklist.hideFiles(files);
       await player.removeTracks({for (final Track track in removed) track.id});
+    } catch (error, stack) {
+      recordError('Liste noire', error, stack);
+      messenger.showSnackBar(const SnackBar(content: Text('Masquage impossible. Réessaie.')));
+      return;
     } finally {
       // Copies du sélecteur (cache Android) : seule l'identité est retenue.
       await clearPickedFileCache();
@@ -345,8 +358,16 @@ class _ImportedTracksTabState extends ConsumerState<ImportedTracksTab> {
   Future<void> _restore(BlacklistedTrack entry) async {
     final ScaffoldMessengerState messenger = ScaffoldMessenger.of(context);
     setState(() => _busy = true);
-    final RestoreOutcome outcome = await ref.read(blacklistRepositoryProvider).restore(entry);
-    if (mounted) setState(() => _busy = false);
+    final RestoreOutcome outcome;
+    try {
+      outcome = await ref.read(blacklistRepositoryProvider).restore(entry);
+    } catch (error, stack) {
+      recordError('Liste noire', error, stack);
+      messenger.showSnackBar(const SnackBar(content: Text('Restauration impossible. Réessaie.')));
+      return;
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
     messenger.showSnackBar(SnackBar(
       content: Text(switch (outcome) {
         RestoreOutcome.restored => '« ${entry.title} » est de retour dans la bibliothèque.',

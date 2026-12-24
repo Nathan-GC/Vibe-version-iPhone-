@@ -10,6 +10,7 @@ import '../../carousels/presentation/carousel_board.dart';
 import '../../carousels/presentation/playlist_picker_sheet.dart';
 import '../data/playlist_providers.dart';
 import '../data/playlist_repository.dart';
+import 'editor/playlist_editor_screen.dart';
 import 'import/playlist_import_flow.dart';
 
 const String _carouselHint = 'Ex. : Pour la route';
@@ -25,7 +26,7 @@ class PersonalSpaceScreen extends ConsumerWidget {
         await askName(context, title: 'Nouvelle playlist', confirmLabel: 'Créer', hint: 'Nom de la playlist');
     if (title == null) return;
     final Playlist created = await playlists.createEmpty(title: title, vibeStyle: VibePreset.newOled);
-    if (context.mounted) context.push('/space/playlist/${created.id}/edit');
+    if (context.mounted) context.push(PlaylistEditorScreen.locationFor(created.id));
   }
 
   static AsyncValue<List<CarouselEntry>> _entries(WidgetRef ref, String carouselId, {required bool editing}) =>

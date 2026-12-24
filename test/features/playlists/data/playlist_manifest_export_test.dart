@@ -102,11 +102,10 @@ void main() {
     final String id = await addTrack('Halo', 'Beyoncé');
     await placeTrack(kLikedPlaylistId, id, 0);
 
-    final String json = await service.exportManifestJson(kLikedPlaylistId);
+    final String json = PlaylistManifestService.manifestJson(await service.buildManifest(kLikedPlaylistId));
     final PlaylistManifest manifest = PlaylistManifest.fromJson(_decode(json));
 
     expect(manifest.title, 'Titres likés');
-    expect(manifest.creatorHandle, isNull);
     expect(manifest.tracks.map((t) => t.title), ['Halo']);
     // Export exploitable : le titre est relu, l'id ne sert qu'au renommage rapide.
     expect(manifest.tracks.first.id, isNull);
@@ -115,7 +114,7 @@ void main() {
   test('"Tous les titres importés" exporté en JSON contient les ids', () async {
     final String id = await addTrack('Halo', 'Beyoncé');
 
-    final String json = await service.exportManifestJson(kAllImportedPlaylistId);
+    final String json = PlaylistManifestService.manifestJson(await service.buildManifest(kAllImportedPlaylistId));
 
     expect(json, contains('"id": "$id"'));
     expect(PlaylistManifest.fromJson(_decode(json)).tracks.first.id, id);
@@ -130,7 +129,7 @@ void main() {
         PlaylistTracksCompanion.insert(playlistId: 'mix', trackId: hidden, position: 0, hidden: const Value(true)));
     await placeMissing('mix', 1, 'Introuvable', 'Nul');
 
-    final List<String> files = await service.exportTuneMyMusicCsv('mix');
+    final List<String> files = PlaylistManifestService.tuneMyMusicCsv(await service.buildManifest('mix'));
 
     expect(files, [
       '\uFEFFTitle,Artist,Album,Playlist name\r\n'
@@ -139,7 +138,7 @@ void main() {
           'Sans artiste,,,Mix\r\n',
     ]);
     // Le JSON, lui, garde « Unknown » : le renommage rapide exige un artiste.
-    expect(await service.exportManifestJson('mix'), contains('"artist": "Unknown"'));
+    expect(PlaylistManifestService.manifestJson(await service.buildManifest('mix')), contains('"artist": "Unknown"'));
   });
 }
 

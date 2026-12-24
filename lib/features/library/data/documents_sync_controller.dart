@@ -1,13 +1,14 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../../core/diagnostics/error_journal.dart';
 import '../../../core/platform/app_platform.dart';
-import '../../../core/storage/database/track_auto_enricher.dart';
 import '../../../core/storage/database/track_repository.dart';
 import '../../../core/storage/scanner/documents_library_sync.dart';
 import '../../../core/storage/scanner/full_device_scan_service.dart';
-import '../../../core/storage/scanner/scanned_track.dart';
-import '../../settings/data/auto_enrich_preference.dart';
+import 'library_enrichment_session.dart';
 import 'library_providers.dart';
 
 /// État de la synchronisation du dossier Documents (iOS), affiché dans la
@@ -22,21 +23,16 @@ class DocumentsSyncState {
 }
 
 final Provider<DocumentsLibrarySync> documentsLibrarySyncProvider = Provider<DocumentsLibrarySync>((ref) {
-  final TrackAutoEnricher enricher = ref.watch(trackAutoEnricherProvider);
   return DocumentsLibrarySync(
     scanService: FullDeviceScanService(scanService: ref.watch(libraryScanServiceProvider)),
     repository: ref.watch(trackRepositoryProvider),
-    enrichRenamedTrack: (track) => enrichSyncedTrack(enricher, track),
+    // En fond, comme après le premier scan : la Bibliothèque montre la passe et
+    // peut l'arrêter. Le réglage « Enrichissement automatique » y est relu.
+    enrichRenamed: (ids) => unawaited(
+      ref.read(libraryEnrichmentSessionProvider.notifier).start(automatic: true, only: ids, queue: true),
+    ),
   );
 });
-
-/// Phase 2 de [DocumentsLibrarySync] pour un morceau renommé : passe unique
-/// iTunes puis MusicBrainz — même règle que le premier scan (voir
-/// OnboardingScanController.start et TrackAutoEnricher.enrichTrack). Droit
-/// d'opposition (Paramètres) : désactivé, la synchronisation reste hors-ligne.
-Future<bool> enrichSyncedTrack(TrackAutoEnricher enricher, ScannedTrack track) async =>
-    await AutoEnrichPreference.isEnabled() &&
-    await enricher.enrichTrack(trackId: track.id, title: track.title, artists: track.artists, singleAttempt: true);
 
 /// Déclencheurs de [DocumentsLibrarySync] (iOS uniquement) : lancement de
 /// l'app et retour au premier plan (automatiques, espacés d'au moins
@@ -67,7 +63,7 @@ class DocumentsSyncController extends Notifier<DocumentsSyncState> {
     final DateTime now = DateTime.now();
     if (automatic) {
       final DateTime? last = _lastAutomaticRun;
-      if (last != null && now.difference(last) < automaticInterval) return null;
+      if (last != null && now.difference(last).abs() < automaticInterval) return null;
       _lastAutomaticRun = now;
     }
 
@@ -80,9 +76,10 @@ class DocumentsSyncController extends Notifier<DocumentsSyncState> {
           state = DocumentsSyncState(isRunning: true, processed: progress.processed, total: progress.total);
         },
       );
-    } catch (_) {
-      // Dossier illisible, fichier corrompu en cours de scan... : la
-      // synchronisation suivante réessaiera, sans jamais bloquer l'app.
+    } catch (error, stack) {
+      // Dossier illisible, base fermée... : la synchronisation suivante
+      // réessaiera, sans jamais bloquer l'app.
+      recordError('Import', error, stack);
     }
     if (ref.mounted) state = DocumentsSyncState(lastResult: result);
     return result;

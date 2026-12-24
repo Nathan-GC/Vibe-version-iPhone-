@@ -47,8 +47,6 @@ void main() {
       expect(manifest.version, 1);
       expect(manifest.description, isEmpty);
       expect(manifest.tags, isEmpty);
-      expect(manifest.creatorHandle, isNull);
-      expect(manifest.originalCreator, isNull);
     });
 
     test('the id is stable, ignores the case of the title and fits in a route', () {
@@ -99,7 +97,7 @@ void main() {
   });
 
   group('Vibe JSON', () {
-    test('an object with tracks is read as before, id and author kept', () {
+    test('an object with tracks is read as before, id kept, old author key ignored', () {
       final PlaylistManifest manifest = _read(
         'peu importe.json',
         jsonEncode({
@@ -116,7 +114,6 @@ void main() {
 
       expect(manifest.id, 'shared-mix');
       expect(manifest.title, 'Mix partagé');
-      expect(manifest.creatorHandle, 'Alice');
       expect(manifest.version, 3);
       expect(_tracks(manifest), [('Halo', 'Beyoncé', 'I Am')]);
     });

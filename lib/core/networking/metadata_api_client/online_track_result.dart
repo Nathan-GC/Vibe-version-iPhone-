@@ -30,7 +30,7 @@ class OnlineTrackResult {
   final String? previewUrl;
   final String? coverArtUrl;
   // `primaryGenreName` iTunes — alimente l'enrichissement automatique des
-  // mots-clés de morceau (genre/mood/époque), voir MusicKeywordEnricher.
+  // mots-clés de morceau (genre), voir MusicKeywordEnricher.
   final String? genre;
   // `trackExplicitness == 'explicit'` — mention « explicite » (OnlineTrackRow).
   final bool isExplicit;

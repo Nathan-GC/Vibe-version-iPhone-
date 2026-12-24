@@ -194,7 +194,7 @@ void main() {
       // Ancienne pochette = URL http : remplacée.
       expect(after.coverArtPath, _itunes.coverArtUrl);
       // Repart de zéro : l'ancien genre « Rock » (tags du fichier absent) a disparu.
-      expect(after.tags, ['Pop', 'Années 2000', 'Feel-good']);
+      expect(after.tags, ['Pop']);
       expect(after.enrichmentStatus, EnrichmentStatus.enrichedAutoItunes);
       expect(after.enrichmentAttempts, 0);
       expect(after.requiresUserReview, isFalse);
@@ -291,7 +291,7 @@ void main() {
 
       await build().runIfPending();
 
-      expect((await track('a')).tags, ['Rap FR', 'Pop', 'Années 2000', 'Feel-good']);
+      expect((await track('a')).tags, ['Rap FR', 'Pop']);
     });
   });
 

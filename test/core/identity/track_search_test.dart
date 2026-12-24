@@ -50,6 +50,36 @@ void main() {
     expect(matches('daft punk'), isFalse);
   });
 
+  test('a prepared query answers like the one-shot function, for every track', () {
+    const List<(String, List<String>, String)> tracks = [
+      ('Halo', ['Beyoncé'], 'Été à Paris'),
+      ('Don\'t Stop Me Now', ['Queen'], ''),
+      ('Thunderstruck', ['AC/DC'], 'The Razors Edge'),
+      ('!!!', ['!!!'], ''),
+      ('Crazy in Love', ['Beyoncé', 'JAY-Z'], 'Dangerously in Love'),
+    ];
+    for (final String query in ['', '  ', 'beyonce', 'ete paris', 'acdc', 'dont stop', '!!!', 'love jay', 'zzz']) {
+      final matches = trackSearchMatcher(query);
+      for (final (String title, List<String> artists, String album) in tracks) {
+        expect(
+          matches(title, artists, album),
+          trackMatchesSearch(title: title, artists: artists, album: album, query: query),
+          reason: '$query / $title',
+        );
+      }
+    }
+    expect(trackSearchMatcher('halo')('Halo', const []), isTrue);
+  });
+
+  test('sorts ignoring case and accents', () {
+    expect(
+      sortedFolded(['Zaz', 'émilie', 'Elvis', 'daft punk', 'Daft Punk', 'Œil', 'Oasis'], (name) => name)
+          .map((name) => name.toLowerCase())
+          .toList(),
+      ['daft punk', 'daft punk', 'elvis', 'émilie', 'oasis', 'œil', 'zaz'],
+    );
+  });
+
   test('matches on the album only when it is given', () {
     bool withAlbum(String query) =>
         trackMatchesSearch(title: 'Halo', artists: const ['Beyoncé'], album: 'Été à Paris', query: query);

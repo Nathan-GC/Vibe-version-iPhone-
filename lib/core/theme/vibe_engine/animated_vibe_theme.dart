@@ -55,6 +55,9 @@ class _AnimatedVibeThemeState extends AnimatedWidgetBaseState<AnimatedVibeTheme>
     final VibeVisual? to = tween?.end;
     if (tween == null || from == null || to == null) return;
     if (_isStructuralChange(from, to)) tween.begin = to;
+    // Rien à fondre : sans cet arrêt, le contrôleur reconstruisait quand même
+    // tout le Lecteur à chaque image pendant 800 ms.
+    if (tween.begin == tween.end) controller.stop();
   }
 
   static bool _isStructuralChange(VibeVisual a, VibeVisual b) =>

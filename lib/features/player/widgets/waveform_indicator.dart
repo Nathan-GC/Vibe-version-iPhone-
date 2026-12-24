@@ -2,14 +2,12 @@ import 'package:material_ui/material_ui.dart';
 
 /// Équaliseur 4 barres animé, affiché sur l'item actif de la Queue.
 class WaveformIndicator extends StatelessWidget {
-  const WaveformIndicator({super.key, required this.isPlaying, required this.color});
+  const WaveformIndicator({super.key, required this.color});
 
-  final bool isPlaying;
   final Color color;
 
   @override
   Widget build(BuildContext context) {
-    if (!isPlaying) return const SizedBox(width: 16, height: 16);
     return SizedBox(
       width: 16,
       height: 16,
@@ -47,8 +45,7 @@ class _BarState extends State<_Bar> with SingleTickerProviderStateMixin {
   Widget build(BuildContext context) {
     return AnimatedBuilder(
       animation: _controller,
-      builder: (context, child) =>
-          Container(width: 2, height: 4 + _controller.value * 12, color: widget.color),
+      builder: (context, child) => Container(width: 2, height: 4 + _controller.value * 12, color: widget.color),
     );
   }
 }

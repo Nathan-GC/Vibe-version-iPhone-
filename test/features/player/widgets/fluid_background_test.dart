@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'dart:ui' as ui;
 
 import 'package:material_ui/material_ui.dart';
@@ -56,6 +57,76 @@ void main() {
         await tester.runAsync(() => ui.FragmentProgram.fromAsset('assets/shaders/vibe_particles.frag'));
     expect(program, isNotNull);
     expect(program!.fragmentShader(), isNotNull);
+  });
+
+  VibeVisual vibeOf(VibePreset preset) =>
+      VibeVisual(gradientColors: preset.gradientColors, accentColor: preset.accentColor, preset: preset);
+
+  testWidgets('Retro does not draw the halos hidden under its opaque shader', (tester) async {
+    final TempoSyncController tempo = TempoSyncController(vsync: const TestVSync());
+    addTearDown(tempo.dispose);
+    await tester.pumpWidget(MaterialApp(
+      home: FluidBackground(
+        tempoController: tempo,
+        vibe: vibeOf(VibePreset.retro),
+        coverArtPath: null,
+        child: const SizedBox.expand(),
+      ),
+    ));
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 300)));
+    await tester.pump(const Duration(milliseconds: 16));
+
+    final Finder paint = find.descendant(of: find.byType(FluidBackground), matching: find.byType(CustomPaint));
+    expect(paint, paintsExactlyCountTimes(#drawCircle, 0));
+    expect(paint, paintsExactlyCountTimes(#drawRect, 1));
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('only Space reads the colours of the cover, also when arriving on it', (tester) async {
+    final TempoSyncController tempo = TempoSyncController(vsync: const TestVSync());
+    addTearDown(tempo.dispose);
+    final Directory dir = Directory.systemTemp.createTempSync('cover_palette_test');
+    // Windows peut garder un instant le fichier décodé ouvert.
+    addTearDown(() {
+      try {
+        dir.deleteSync(recursive: true);
+      } on FileSystemException {
+        // Le dossier temporaire sera nettoyé par le système.
+      }
+    });
+    final File cover = File('${dir.path}/cover.png');
+    await tester.runAsync(() async {
+      final ui.Image image = await createTestImage(width: 4, height: 4);
+      final data = await image.toByteData(format: ui.ImageByteFormat.png);
+      cover.writeAsBytesSync(data!.buffer.asUint8List());
+    });
+    final ImageCache cache = PaintingBinding.instance.imageCache..clear();
+
+    Widget background(VibePreset preset) => MaterialApp(
+          home: FluidBackground(
+            tempoController: tempo,
+            vibe: vibeOf(preset),
+            coverArtPath: cover.path,
+            child: const SizedBox.expand(),
+          ),
+        );
+    Future<void> show(VibePreset preset) async {
+      await tester.pumpWidget(background(preset));
+      // Lecture puis décodage du fichier : plusieurs allers-retours hors du temps simulé.
+      for (int i = 0; i < 6; i++) {
+        await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+    }
+
+    for (final VibePreset preset in [VibePreset.retro, VibePreset.organic, VibePreset.newOled, VibePreset.custom]) {
+      await show(preset);
+      expect(cache.currentSize + cache.pendingImageCount, 0, reason: preset.name);
+    }
+    await show(VibePreset.oled);
+    expect(cache.currentSize + cache.pendingImageCount, 1);
+    await tester.pumpWidget(const SizedBox());
+    cache.clear();
   });
 
   testWidgets('changing vibe keeps the state of the content above the background', (tester) async {

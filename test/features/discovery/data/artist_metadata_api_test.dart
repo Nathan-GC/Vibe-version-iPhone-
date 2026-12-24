@@ -1,7 +1,11 @@
+import 'dart:convert';
+
 import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:playlist_app/core/networking/metadata_api_client/online_track_result.dart';
 import 'package:playlist_app/features/discovery/data/artist_metadata_api.dart';
+import 'package:playlist_app/features/discovery/domain/album_group.dart';
+import 'package:playlist_app/features/discovery/domain/artist_metadata.dart';
 
 import 'fake_itunes.dart';
 
@@ -55,6 +59,40 @@ void main() {
 
     expect(await api.fetchArtistCatalog('Queen'), isEmpty);
     expect(itunes.requests, hasLength(1));
+  });
+
+  group('artist header', () {
+    String album(String artist, {String genre = 'Rock'}) => jsonEncode({
+          'results': [
+            {
+              'artistName': artist,
+              'primaryGenreName': genre,
+              'collectionName': 'A Night at the Opera',
+              'collectionId': 1,
+              'artworkUrl100': 'https://e/100x100bb.jpg',
+              'copyright': '℗ 1975 Queen Productions',
+            },
+          ],
+        });
+
+    test('takes its picture from the discography: no request of its own', () async {
+      itunes.search = album('Queen');
+
+      final ArtistMetadata header = (await api.fetchArtistMetadata('Queen'))!;
+      final List<AlbumGroup> albums = await api.fetchAlbums('Queen');
+
+      expect(header.genre, 'Rock');
+      expect(header.artworkUrl, contains('1000x1000'));
+      expect(header.label, isNotNull);
+      expect(albums.single.album, 'A Night at the Opera');
+      expect(itunes.requests.map((u) => u.queryParameters['entity']), ['album', 'musicArtist']);
+    });
+
+    test('a result with another name gives no header at all', () async {
+      itunes.search = album('Queen Latifah', genre: 'Hip-Hop');
+
+      expect(await api.fetchArtistMetadata('Queen'), isNull);
+    });
   });
 
   test('a failure is tried once and never cached', () async {

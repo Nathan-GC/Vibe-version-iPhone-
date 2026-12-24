@@ -17,6 +17,9 @@ class ScannedTrack {
     this.lastModifiedEpochMs = 0,
     this.fileHash,
     this.coverArtPath,
+    this.releaseDate,
+    this.trackNumber,
+    this.discNumber,
   });
 
   final String id;
@@ -49,6 +52,10 @@ class ScannedTrack {
   // sans pochette intégrée ou si l'extraction a échoué. TrackRepository ne
   // l'applique que si le titre n'a pas encore de pochette (sinon supprimée).
   final String? coverArtPath;
+  // Écrits dans le fichier. TrackRepository ne s'en sert que pour combler.
+  final String? releaseDate;
+  final int? trackNumber;
+  final int? discNumber;
 
   /// Même titre scanné, sous l'id effectivement écrit en base
   /// ([TrackRepository.upsertTrack] peut attribuer un id de variante `<id>~N`
@@ -74,6 +81,9 @@ class ScannedTrack {
       lastModifiedEpochMs: lastModifiedEpochMs,
       fileHash: fileHash,
       coverArtPath: coverArtPath,
+      releaseDate: releaseDate,
+      trackNumber: trackNumber,
+      discNumber: discNumber,
     );
   }
 }

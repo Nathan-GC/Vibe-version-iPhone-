@@ -210,6 +210,34 @@ void main() {
     await h.teardown(tester);
   });
 
+  testWidgets('nothing local and no answer online: a plain message, and « Réessayer » asks again', (tester) async {
+    // iTunes simulé commun à tout le fichier : remis en état après.
+    h.itunes.requests.clear();
+    h.itunes.failSearch = true;
+    final String answer = h.itunes.search;
+    addTearDown(() => h.itunes
+      ..failSearch = false
+      ..search = answer);
+    await h.pumpDiscovery(tester);
+    await search(tester, 'introuvable');
+
+    expect(find.text('Pas de réponse du catalogue en ligne.'), findsOneWidget);
+    expect(find.textContaining('DioException'), findsNothing);
+    expect(h.itunes.requests, hasLength(1), reason: 'ni reprise du client, ni reprise de Riverpod');
+
+    h.itunes
+      ..failSearch = false
+      ..search = itunesBody([('Muse', 'Uprising', '2009-09-07')]);
+    await tester.tap(find.text('Réessayer'));
+    for (int i = 0; i < 3; i++) {
+      await h.settle(tester);
+    }
+
+    expect(find.text('Uprising'), findsOneWidget);
+    expect(find.text('Réessayer'), findsNothing);
+    await h.teardown(tester);
+  });
+
   testWidgets('nothing local: titles found online under their own heading', (tester) async {
     h.itunes.search = itunesBody([('Queen', 'Flash', '1980-11-24')]);
     addTearDown(() => h.itunes.search = '{"results":[]}');

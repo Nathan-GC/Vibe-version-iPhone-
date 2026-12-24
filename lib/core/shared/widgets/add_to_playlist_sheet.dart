@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../diagnostics/error_journal.dart';
 import '../../storage/database/app_database.dart';
 import '../../storage/database/track_repository.dart';
 import '../../theme/vibe_engine/vibe_engine.dart';
@@ -12,7 +13,8 @@ import 'fast_scrollbar.dart';
 /// Tronque un titre à [maxLength] caractères, suivi de « … » s'il est plus long.
 /// Compté en caractères visibles (`characters`) : couper au milieu d'un emoji
 /// laissait un « � » dans le snackbar.
-String truncateTitle(String title, {int maxLength = 30}) {
+String truncateTitle(String title) {
+  const int maxLength = 30;
   final Characters chars = title.characters;
   return chars.length <= maxLength ? title : '${chars.take(maxLength)}…';
 }
@@ -59,18 +61,31 @@ class AddToPlaylistSheet extends ConsumerWidget {
                     leading: CircleAvatar(backgroundColor: playlist.vibeStyle.accentColor, radius: 10),
                     title: Text(playlist.title),
                     onTap: () async {
-                      // Tout est capturé avant l'await : la feuille est fermée
-                      // ensuite, le snackbar s'affiche sur l'écran en dessous.
+                      // Un second appui pendant la fermeture fermerait la page du dessous.
+                      if (!(ModalRoute.of(context)?.isCurrent ?? false)) return;
+                      // Tout est capturé avant de fermer : le snackbar s'affiche sur
+                      // l'écran en dessous.
                       final ScaffoldMessengerState messenger = ScaffoldMessenger.of(context);
-                      final NavigatorState navigator = Navigator.of(context);
                       final Color errorColor = Theme.of(context).colorScheme.error;
                       final PlaylistTrackRepository playlistTracks = ref.read(playlistTrackRepositoryProvider);
                       final PlaylistRepository playlistRepository = ref.read(playlistRepositoryProvider);
                       final TrackRepository tracks = ref.read(trackRepositoryProvider);
 
-                      final AddTrackResult result = await playlistTracks.addTrack(playlist.id, trackId);
-                      final String title = (await tracks.findById(trackId))?.title ?? '';
-                      navigator.pop();
+                      // Fermée avant d'écrire : balayée pendant l'écriture, puis fermée
+                      // par le code, elle emportait la page du dessous.
+                      Navigator.of(context).pop();
+                      final AddTrackResult result;
+                      final String title;
+                      try {
+                        result = await playlistTracks.addTrack(playlist.id, trackId);
+                        title = (await tracks.findById(trackId))?.title ?? '';
+                      } on Object catch (error, stack) {
+                        recordError('Playlist', error, stack);
+                        messenger.showSnackBar(
+                          SnackBar(content: const Text('Ajout impossible, réessaie.'), backgroundColor: errorColor),
+                        );
+                        return;
+                      }
 
                       SnackBar undoable(String message, VoidCallback undo) => SnackBar(
                             content: Text(message),

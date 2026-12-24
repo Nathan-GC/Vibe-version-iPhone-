@@ -3,16 +3,19 @@ import 'dart:io';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../diagnostics/error_journal.dart';
 import '../../shared/onboarding_storage.dart';
 import '../database/app_database.dart';
 import '../database/track_repository.dart';
 import 'embedded_cover_extractor.dart';
 import 'metadata_extractor.dart';
+import 'raw_track_metadata.dart';
 
-/// Rattrapage UNIQUE des pochettes intégrées pour les titres déjà scannés : le
-/// scan incrémental ne relit pas un fichier inchangé, donc une bibliothèque
-/// indexée avant l'extraction des pochettes n'en recevrait jamais. 100 %
-/// local (aucun réseau, donc indépendant de l'interrupteur d'enrichissement).
+/// Rattrapage UNIQUE, pour les titres déjà scannés, de ce que leur fichier
+/// contient et que l'app ne lisait pas encore : pochette intégrée, puis année et
+/// numéros de piste et de disque (v2). Le scan incrémental ne relit pas un
+/// fichier inchangé : une bibliothèque déjà installée ne les recevrait jamais.
+/// 100 % local (aucun réseau, donc indépendant de l'interrupteur d'enrichissement).
 class EmbeddedCoverBackfill {
   EmbeddedCoverBackfill({
     required TrackRepository repository,
@@ -24,7 +27,11 @@ class EmbeddedCoverBackfill {
         _coverExtractor = coverExtractor ?? EmbeddedCoverExtractor(),
         _isFirstLaunch = isFirstLaunch ?? OnboardingStorage().isFirstLaunch;
 
-  static const String doneFlagKey = 'covers.embedded_backfill_v1_done';
+  static const String doneFlagKey = 'covers.embedded_backfill_v2_done';
+
+  /// Fin de l'accueil : les titres d'une installation neuve viennent d'être lus
+  /// avec leur pochette, il n'y a rien à rattraper.
+  static Future<void> markDone() async => (await SharedPreferences.getInstance()).setBool(doneFlagKey, true);
 
   final TrackRepository _repository;
   final MetadataExtractor _metadataExtractor;
@@ -47,7 +54,7 @@ class EmbeddedCoverBackfill {
       final List<Track> tracks = await _repository.fetchAllTracks();
       // Séquentiel : un ffprobe/ffmpeg à la fois pour ne pas saturer le téléphone.
       for (final Track track in tracks) {
-        if (track.coverArtPath.isNotEmpty) continue;
+        if (track.coverArtPath.isNotEmpty && track.releaseYear > 0) continue;
         await _backfill(track);
       }
       await prefs.setBool(doneFlagKey, true);
@@ -60,12 +67,20 @@ class EmbeddedCoverBackfill {
     try {
       final File file = File(track.filePath);
       if (!await file.exists()) return;
-      final String? codec = (await _metadataExtractor.extract(file)).embeddedCoverCodec;
-      if (codec == null) return;
+      final RawTrackMetadata metadata = await _metadataExtractor.extract(file);
+      await _repository.applyFilePlace(
+        track.id,
+        releaseDate: metadata.releaseDate,
+        trackNumber: metadata.trackNumber,
+        discNumber: metadata.discNumber,
+      );
+      final String? codec = metadata.embeddedCoverCodec;
+      if (codec == null || track.coverArtPath.isNotEmpty) return;
       final String? cover = await _coverExtractor.extract(file, trackId: track.id, codec: codec);
       await _repository.applyExtractedCover(track.id, cover);
-    } catch (_) {
-      // Un fichier illisible n'arrête pas la passe : il sera simplement sans pochette.
+    } catch (error, stack) {
+      // Un fichier illisible n'arrête pas la passe : son titre reste tel quel.
+      recordError('Pochette', error, stack);
     }
   }
 }

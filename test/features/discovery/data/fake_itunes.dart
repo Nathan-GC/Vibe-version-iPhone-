@@ -34,7 +34,10 @@ class FakeItunes implements HttpClientAdapter {
 
   late final Dio dio = Dio()..httpClientAdapter = this;
 
-  ArtistMetadataApi api() => ArtistMetadataApi(dio: dio, metadataApiClient: MetadataApiClient(dio: dio));
+  /// Sans espacement entre requêtes : un test n'attend jamais le débit d'iTunes.
+  MetadataApiClient client() => MetadataApiClient(dio: dio, wait: (_) async {});
+
+  ArtistMetadataApi api() => ArtistMetadataApi(metadataApiClient: client());
 
   @override
   Future<ResponseBody> fetch(

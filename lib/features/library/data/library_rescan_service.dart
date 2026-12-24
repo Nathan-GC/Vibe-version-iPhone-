@@ -3,8 +3,10 @@ import 'dart:io';
 import 'package:path/path.dart' as p;
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../../core/diagnostics/error_journal.dart';
 import '../../../core/shared/onboarding_storage.dart';
 import '../../../core/storage/database/app_database.dart';
+import '../../../core/storage/database/library_category.dart';
 import '../../../core/storage/database/track_auto_enricher.dart';
 import '../../../core/storage/database/track_repository.dart';
 import '../../../core/storage/scanner/library_scan_service.dart';
@@ -77,14 +79,6 @@ class LibraryRescanService {
   static const String failCountKey = 'library.rescan_fail_count';
   static const int maxConsecutiveFailures = 3;
 
-  /// Statuts posés par un choix explicite de l'utilisateur dans l'éditeur :
-  /// jamais écrasés par une passe automatique.
-  static const Set<EnrichmentStatus> _userChosenStatuses = {
-    EnrichmentStatus.enrichedManualEdit,
-    EnrichmentStatus.enrichedManualItunes,
-    EnrichmentStatus.enrichedManualMusicBrainz,
-  };
-
   final TrackRepository _repository;
   final LibraryScanService _scanService;
   final TrackAutoEnricher _enricher;
@@ -139,8 +133,9 @@ class LibraryRescanService {
     if (!completed) return;
     try {
       await _onFinished?.call();
-    } catch (_) {
+    } catch (error, stack) {
       // Le rapatriement des pochettes se rattrapera au prochain déclencheur.
+      recordError('Pochette', error, stack);
     }
   }
 
@@ -221,23 +216,25 @@ class LibraryRescanService {
     try {
       final String cover = (await _repository.findById(trackId))?.coverArtPath ?? '';
       if (cover.startsWith('http://') || cover.startsWith('https://')) await localize(trackId);
-    } catch (_) {
+    } catch (error, stack) {
       // Base fermée, réseau, disque plein… : sans conséquence pour le scan.
+      recordError('Pochette', error, stack);
     }
   }
 
   Future<_Outcome> _process(Track track) async {
     // Renommage rapide : relire les tags du fichier annulerait le nom choisi
     // par l'utilisateur, quel que soit le statut d'enrichissement du titre.
-    if (track.identityLocked || _userChosenStatuses.contains(track.enrichmentStatus)) return _Outcome.skipped;
+    if (track.identityLocked || kManualStatuses.contains(track.enrichmentStatus)) return _Outcome.skipped;
 
     final ScannedTrack? identity;
     try {
       final File file = File(track.filePath);
       if (!await file.exists()) return _Outcome.skipped;
       identity = await _scanService.identify(file);
-    } catch (_) {
+    } catch (error, stack) {
       // Fichier illisible : conservé tel quel, sans bloquer le reste de la bibliothèque.
+      recordError('Enrichissement', error, stack);
       return _Outcome.skipped;
     }
     // Illisible/trop court, ou nom trop ambigu pour interroger iTunes (même
@@ -252,9 +249,10 @@ class LibraryRescanService {
         localDurationMs: track.durationSeconds * 1000,
         skipDurationCheck: TrackAutoEnricher.mentionsVideo(p.basename(track.filePath)),
       );
-    } catch (_) {
+    } catch (error, stack) {
       // Exception inattendue de l'enrichisseur : comptée, pour que le filet
       // protège le scan d'un titre qui la provoquerait systématiquement.
+      recordError('Enrichissement', error, stack);
       return _Outcome.serverFailed;
     }
     if (lookup.networkFailed) return lookup.serverResponded ? _Outcome.serverFailed : _Outcome.offline;
@@ -273,8 +271,9 @@ class LibraryRescanService {
         match: match.result,
         swapped: match.swapped,
       );
-    } catch (_) {
+    } catch (error, stack) {
       // Écriture refusée (base fermée, contrainte) : le titre garde son état.
+      recordError('Enrichissement', error, stack);
     }
     return _Outcome.applied;
   }

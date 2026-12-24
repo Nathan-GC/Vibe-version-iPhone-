@@ -1,16 +1,15 @@
 import '../database/track_repository.dart';
 import 'full_device_scan_service.dart';
-import 'scanned_track.dart';
 
 /// Bilan d'une synchronisation du dossier Documents (iOS).
 class DocumentsSyncResult {
-  const DocumentsSyncResult({required this.added, required this.enriched, required this.skippedIncompleteDownloads});
+  const DocumentsSyncResult({required this.added, this.unreadable = 0, this.skippedIncompleteDownloads = 0});
 
   /// Morceaux nouveaux (ou modifiés depuis le dernier passage) indexés.
   final int added;
 
-  /// Parmi eux, morceaux renommés depuis leur nom de fichier puis enrichis.
-  final int enriched;
+  /// Fichiers sautés parce qu'illisibles (voir FullDeviceScanProgress.unreadable).
+  final int unreadable;
 
   /// Fichiers reconnus mais inexploitables (voir FileScanner, `.giga`).
   final int skippedIncompleteDownloads;
@@ -28,48 +27,50 @@ class DocumentsSyncResult {
 /// morceau déposé plus tard ne serait jamais indexé.
 ///
 /// Même enchaînement que le premier scan (OnboardingScanController.start) :
-/// phase 1, indexation et persistance de TOUS les fichiers nouveaux ; phase 2
-/// seulement ensuite, enrichissement en passe unique (iTunes puis MusicBrainz) des seuls
-/// morceaux renommés depuis leur nom de fichier. Les fichiers inchangés sont
+/// chaque titre est enregistré dès qu'il est lu, puis ceux qui n'avaient pas
+/// d'étiquettes sont confiés à [enrichRenamed]. Les fichiers inchangés sont
 /// ignorés sans être relus (test `lastModified`, voir FullDeviceScanService).
 class DocumentsLibrarySync {
   DocumentsLibrarySync({
     required FullDeviceScanService scanService,
     required TrackRepository repository,
-    required Future<bool> Function(ScannedTrack track) enrichRenamedTrack,
+    required void Function(Set<String> trackIds) enrichRenamed,
   })  : _scanService = scanService,
         _repository = repository,
-        _enrichRenamedTrack = enrichRenamedTrack;
+        _enrichRenamed = enrichRenamed;
 
   final FullDeviceScanService _scanService;
   final TrackRepository _repository;
-  final Future<bool> Function(ScannedTrack track) _enrichRenamedTrack;
+
+  /// Titres nommés d'après leur fichier, à chercher en ligne : pas attendu ici.
+  final void Function(Set<String> trackIds) _enrichRenamed;
 
   Future<DocumentsSyncResult> run({void Function(FullDeviceScanProgress progress)? onProgress}) async {
-    int skipped = 0;
-    final List<ScannedTrack> tracks = await _scanService.scan(
+    FullDeviceScanProgress? last;
+    int added = 0;
+    final Set<String> renamed = {};
+    await _scanService.scan(
       trackRepository: _repository,
+      onTrack: (track) async {
+        // Id effectif (voir TrackRepository.upsertTrack) : deux fichiers de même
+        // identité sont tous deux gardés sous des ids distincts (`<id>~N`) ;
+        // `null` : refusé par la liste noire, ni compté ni enrichi.
+        final String? id = await _repository.upsertTrack(track);
+        if (id == null) return;
+        added++;
+        if (track.wasRenamedFromFilename) renamed.add(id);
+      },
       onProgress: (progress) {
-        skipped = progress.skippedIncompleteDownloads;
+        last = progress;
         onProgress?.call(progress);
       },
     );
+    if (renamed.isNotEmpty) _enrichRenamed(renamed);
 
-    // Id effectif de chaque titre (voir TrackRepository.upsertTrack) : deux
-    // fichiers de même identité sont tous deux gardés sous des ids distincts
-    // (`<id>~N`, rangés dans « Doublons détectés ») ; un titre refusé par la
-    // liste noire (`null`) n'est ni compté ni enrichi.
-    final List<ScannedTrack> saved = [];
-    for (final ScannedTrack track in tracks) {
-      final String? savedId = await _repository.upsertTrack(track);
-      if (savedId != null) saved.add(track.withId(savedId));
-    }
-
-    int enriched = 0;
-    for (final ScannedTrack track in saved.where((t) => t.wasRenamedFromFilename)) {
-      if (await _enrichRenamedTrack(track)) enriched++;
-    }
-
-    return DocumentsSyncResult(added: saved.length, enriched: enriched, skippedIncompleteDownloads: skipped);
+    return DocumentsSyncResult(
+      added: added,
+      unreadable: last?.unreadable ?? 0,
+      skippedIncompleteDownloads: last?.skippedIncompleteDownloads ?? 0,
+    );
   }
 }

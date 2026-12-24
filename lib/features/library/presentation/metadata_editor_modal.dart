@@ -1,14 +1,16 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:dio/dio.dart' show CancelToken;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:path/path.dart' as p;
 
-import '../../../core/audio_engine/preview_player_controller.dart';
+import '../../../core/diagnostics/error_journal.dart';
 import '../../../core/networking/metadata_api_client/online_track_result.dart';
 import '../../../core/platform/gallery_image_picker.dart';
+import '../../../core/shared/widgets/preview_button.dart';
 import '../../../core/shared/widgets/track_cover.dart';
 import '../../../core/shared/widgets/track_row.dart';
 import '../../../core/storage/cover_art/remote_cover_localizer.dart';
@@ -21,7 +23,7 @@ import '../data/library_providers.dart';
 
 /// Terme de recherche par défaut tiré du nom du fichier audio, pour un
 /// morceau "À renommer" (Titre/Artiste trop ambigus pour une recherche
-/// automatique). Un fichier importé est stocké sous `{artiste}-{titre}.mp3`
+/// automatique). Un fichier importé est stocké sous `{artiste}-{titre}`
 /// (StorageManagerService.importAudioFile) : on retire le préfixe
 /// `Unknown-` d'un artiste non déduit et le suffixe ` (2)` d'anti-collision,
 /// et on remplace `_`/`-` par des espaces (texte libre pour iTunes/MusicBrainz).
@@ -94,7 +96,25 @@ class _MetadataEditorModalState extends ConsumerState<MetadataEditorModal> {
   // http que l'éditeur affiche par le réseau, et la seule rapatriée à
   // l'enregistrement. Une URL venue de la base n'est jamais chargée ici.
   bool _coverChosenOnline = false;
+  // Vrai si la pochette courante est une image choisie sur l'appareil : copiée
+  // dans l'app à l'enregistrement seulement, « Annuler » ne doit rien changer.
+  bool _coverPicked = false;
   bool _saving = false;
+  bool _saveFailed = false;
+  // Vrai après « Enregistrer » : un champ obligatoire vide le dit.
+  bool _submitted = false;
+
+  // Seule la dernière recherche s'affiche, la précédente est annulée.
+  int _searchRun = 0;
+  CancelToken? _searchCancel;
+  EnrichmentSource _suggestionsSource = EnrichmentSource.itunes;
+
+  // Valeurs à l'ouverture : seuls les champs changés depuis sont écrits, pour ne pas écraser
+  // ce que « Enrichir tout » a rempli entre-temps.
+  late final String _openedAlbum;
+  late final String _openedYear;
+  late final String _openedGenre;
+  late final String? _openedCover;
 
   // Sélecteur de source (Section 2.3) — bascule laquelle des deux API
   // interroge les deux champs Artiste/Titre ci-dessus, sans changer le reste
@@ -117,6 +137,9 @@ class _MetadataEditorModalState extends ConsumerState<MetadataEditorModal> {
     _albumController = TextEditingController(text: widget.track.album);
     _yearController = TextEditingController(text: widget.track.releaseYear > 0 ? '${widget.track.releaseYear}' : '');
     _genreController = TextEditingController(text: widget.track.tags.isNotEmpty ? widget.track.tags.first : '');
+    _openedAlbum = _albumController.text.trim();
+    _openedYear = _yearController.text.trim();
+    _openedGenre = _genreController.text.trim();
 
     // Pré-remplissage : privilégie l'Artiste/Titre déjà connus (déjà tagués
     // ou en cours de ré-enrichissement) — le repli sur le nom de fichier
@@ -136,6 +159,7 @@ class _MetadataEditorModalState extends ConsumerState<MetadataEditorModal> {
     _searchTitleController = TextEditingController(text: initialSearchTitle);
 
     _selectedCoverArtUrl = widget.track.coverArtPath.isEmpty ? null : widget.track.coverArtPath;
+    _openedCover = _selectedCoverArtUrl;
     WidgetsBinding.instance.addPostFrameCallback((_) => _searchOnOpen());
   }
 
@@ -157,6 +181,7 @@ class _MetadataEditorModalState extends ConsumerState<MetadataEditorModal> {
   @override
   void dispose() {
     _searchDebounce?.cancel();
+    _searchCancel?.cancel();
     _artistController.dispose();
     _titleController.dispose();
     _albumController.dispose();
@@ -182,6 +207,10 @@ class _MetadataEditorModalState extends ConsumerState<MetadataEditorModal> {
     _searchDebounce?.cancel();
     final String artist = _searchArtistController.text.trim();
     final String title = _searchTitleController.text.trim();
+    final int run = ++_searchRun;
+    final EnrichmentSource source = _searchSource;
+    _searchCancel?.cancel();
+    final CancelToken cancel = _searchCancel = CancelToken();
 
     setState(() {
       _searched = true;
@@ -193,22 +222,25 @@ class _MetadataEditorModalState extends ConsumerState<MetadataEditorModal> {
     bool failed = false;
     if (artist.isNotEmpty || title.isNotEmpty) {
       try {
-        results = switch (_searchSource) {
-          EnrichmentSource.itunes =>
-            await ref.read(metadataApiClientProvider).searchByArtistAndTitle(artist: artist, title: title, limit: 5),
+        results = switch (source) {
+          EnrichmentSource.itunes => await ref
+              .read(metadataApiClientProvider)
+              .searchByArtistAndTitle(artist: artist, title: title, limit: 5, cancelToken: cancel),
           EnrichmentSource.musicBrainz =>
             await ref.read(musicBrainzClientProvider).searchRecordings(artist: artist, title: title),
         };
-      } catch (_) {
+      } catch (error, stack) {
         // Pas de réseau, timeout, API indisponible... — la modale reste
         // utilisable en saisie manuelle, mais on distingue ce cas de "aucune
         // correspondance trouvée" pour permettre une nouvelle tentative.
+        recordError('Catalogue', error, stack);
         failed = true;
       }
     }
 
-    if (!mounted) return;
+    if (!mounted || run != _searchRun) return;
     setState(() {
+      _suggestionsSource = source;
       _suggestions = results.take(5).toList();
       _loadingSuggestions = false;
       _fetchFailed = failed;
@@ -220,12 +252,17 @@ class _MetadataEditorModalState extends ConsumerState<MetadataEditorModal> {
       _artistController.text = suggestion.artist;
       _titleController.text = suggestion.title;
       _albumController.text = suggestion.album ?? '';
-      _yearController.text = suggestion.releaseYear?.toString() ?? '';
+      // Sans année trouvée, celle du titre reste : un champ vidé l'effacerait.
+      if (suggestion.releaseYear != null) _yearController.text = '${suggestion.releaseYear}';
       if (suggestion.genre != null) _genreController.text = suggestion.genre!;
-      _selectedCoverArtUrl = suggestion.coverArtUrl;
-      _coverChosenOnline = suggestion.coverArtUrl != null;
+      // Sans pochette trouvée, celle du titre (ou l'image choisie sur l'appareil) reste.
+      if (suggestion.coverArtUrl != null || _coverChosenOnline) {
+        _selectedCoverArtUrl = suggestion.coverArtUrl ?? _openedCover;
+        _coverChosenOnline = suggestion.coverArtUrl != null;
+        _coverPicked = false;
+      }
       _lastAppliedSuggestion = suggestion;
-      _appliedSuggestionSource = _searchSource;
+      _appliedSuggestionSource = _suggestionsSource;
     });
   }
 
@@ -246,19 +283,15 @@ class _MetadataEditorModalState extends ConsumerState<MetadataEditorModal> {
         : EnrichmentStatus.enrichedManualMusicBrainz;
   }
 
-  /// Pochette manuelle (Option 2) — même mécanique que
-  /// `TrackActionsSheet._editCoverArt` : import dans le dossier de l'app puis
-  /// chemin local stocké tel quel dans `coverArtPath` (double-usage avec les
-  /// URL distantes des suggestions).
+  /// Pochette manuelle (Option 2) : son chemin remplace l'URL distante des
+  /// suggestions dans `coverArtPath`, voir [_save].
   Future<void> _pickCoverManually() async {
     final XFile? picked = await pickGalleryImage();
     if (picked == null || !mounted) return;
 
-    final File imported =
-        await ref.read(storageManagerServiceProvider).importTrackCoverImage(File(picked.path), widget.track.id);
-    if (!mounted) return;
     setState(() {
-      _selectedCoverArtUrl = imported.path;
+      _selectedCoverArtUrl = picked.path;
+      _coverPicked = true;
       _coverChosenOnline = false;
     });
   }
@@ -266,28 +299,68 @@ class _MetadataEditorModalState extends ConsumerState<MetadataEditorModal> {
   Future<void> _save() async {
     final String artist = _artistController.text.trim();
     final String title = _titleController.text.trim();
+    setState(() => _submitted = true);
     if (artist.isEmpty || title.isEmpty) return;
 
-    setState(() => _saving = true);
-    await ref.read(trackRepositoryProvider).updateMetadata(
+    setState(() {
+      _saving = true;
+      _saveFailed = false;
+    });
+    // Tout est lu avant le premier `await` : la fenêtre peut être fermée entre-temps.
+    final TrackRepository repository = ref.read(trackRepositoryProvider);
+    final RemoteCoverLocalizer localizer = ref.read(remoteCoverLocalizerProvider);
+    final String album = _albumController.text.trim();
+    final String year = _yearController.text.trim();
+    final String genre = _genreController.text.trim();
+    final EnrichmentStatus status = _resolveEnrichmentStatus();
+    final String? cover = _selectedCoverArtUrl;
+    Future<void> write(String? newCover) => repository.updateMetadata(
           widget.track.id,
           title: title,
           artist: artist,
-          album: _albumController.text.trim(),
-          releaseYear: int.tryParse(_yearController.text.trim()),
-          coverArtUrl: _selectedCoverArtUrl,
-          genre: _genreController.text.trim(),
-          enrichmentStatus: _resolveEnrichmentStatus(),
+          album: album == _openedAlbum ? null : album,
+          releaseYear: year == _openedYear ? null : (int.tryParse(year) ?? 0),
+          coverArtUrl: newCover,
+          genre: genre == _openedGenre ? null : genre,
+          enrichmentStatus: status,
         );
+    try {
+      if (_coverPicked) {
+        await ref.read(storageManagerServiceProvider).importTrackCoverImage(File(cover!), widget.track.id, save: write);
+      } else {
+        await write(cover == _openedCover ? null : cover);
+      }
+    } catch (error, stack) {
+      recordError('Bibliothèque', error, stack);
+      if (mounted) {
+        setState(() {
+          _saving = false;
+          _saveFailed = true;
+        });
+      }
+      return;
+    }
     // Pochette choisie en ligne = action explicite : téléchargée sur
     // l'appareil même interrupteur OFF, en arrière-plan (la fermeture n'attend
     // pas, et `localizeTrack` ne lève jamais d'exception).
-    final String? cover = _selectedCoverArtUrl;
     if (_coverChosenOnline && cover != null && cover.startsWith('http')) {
-      unawaited(ref.read(remoteCoverLocalizerProvider).localizeTrack(widget.track.id));
+      unawaited(localizer.localizeTrack(widget.track.id));
     }
-    if (mounted) Navigator.of(context).pop();
+    // Déjà en cours de fermeture (« Retour » juste après) : `pop` fermerait l'écran du dessous.
+    if (mounted && ModalRoute.of(context)!.isCurrent) Navigator.of(context).pop();
   }
+
+  Widget _requiredField(TextEditingController controller, String label, String error) => TextField(
+        controller: controller,
+        decoration: InputDecoration(
+          labelText: label,
+          errorText: _submitted && controller.text.trim().isEmpty ? error : null,
+          errorMaxLines: 3,
+        ),
+        onChanged: (_) {
+          if (_submitted) setState(() {});
+        },
+      );
 
   @override
   Widget build(BuildContext context) {
@@ -295,170 +368,178 @@ class _MetadataEditorModalState extends ConsumerState<MetadataEditorModal> {
       title: const Text('Modifier les métadonnées'),
       content: SizedBox(
         width: double.maxFinite,
-        child: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  _CoverPreview(
-                    path: _selectedCoverArtUrl,
-                    allowNetwork: _coverChosenOnline,
-                    onTap: _pickCoverManually,
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        TextField(
-                            controller: _artistController, decoration: const InputDecoration(labelText: 'Artiste')),
-                        const SizedBox(height: 12),
-                        TextField(controller: _titleController, decoration: const InputDecoration(labelText: 'Titre')),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 12),
-              TextField(controller: _albumController, decoration: const InputDecoration(labelText: 'Album')),
-              const SizedBox(height: 12),
-              Row(
-                children: [
-                  Expanded(
-                    child: TextField(
-                      controller: _yearController,
-                      keyboardType: TextInputType.number,
-                      decoration: const InputDecoration(labelText: 'Année'),
-                    ),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    flex: 2,
-                    child:
-                        TextField(controller: _genreController, decoration: const InputDecoration(labelText: 'Genre')),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 20),
-              Text('Recherche en ligne', style: Theme.of(context).textTheme.labelLarge),
-              const SizedBox(height: 8),
-              SizedBox(
-                width: double.infinity,
-                child: SegmentedButton<EnrichmentSource>(
-                  segments: const [
-                    ButtonSegment(
-                        value: EnrichmentSource.itunes, label: Text('iTunes'), icon: Icon(Icons.apple, size: 16)),
-                    ButtonSegment(
-                      value: EnrichmentSource.musicBrainz,
-                      label: Text('MusicBrainz'),
-                      icon: Icon(Icons.library_music_outlined, size: 16),
-                    ),
-                  ],
-                  selected: {_searchSource},
-                  showSelectedIcon: false,
-                  onSelectionChanged: (selection) {
-                    setState(() => _searchSource = selection.first);
-                    _performSearch();
-                  },
-                ),
-              ),
-              const SizedBox(height: 4),
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Expanded(
-                    child: Column(
-                      children: [
-                        TextField(
-                          controller: _searchArtistController,
-                          decoration: const InputDecoration(labelText: 'Artiste', hintText: 'Artiste recherché'),
-                          onChanged: (_) => _onSearchFieldChanged(),
-                          onSubmitted: (_) => _performSearch(),
-                        ),
-                        const SizedBox(height: 8),
-                        TextField(
-                          controller: _searchTitleController,
-                          decoration: const InputDecoration(labelText: 'Titre', hintText: 'Titre recherché'),
-                          onChanged: (_) => _onSearchFieldChanged(),
-                          onSubmitted: (_) => _performSearch(),
-                        ),
-                      ],
-                    ),
-                  ),
-                  IconButton(
-                    icon: const Icon(Icons.search),
-                    tooltip: 'Rechercher',
-                    onPressed: _performSearch,
-                  ),
-                ],
-              ),
-              const SizedBox(height: 8),
-              if (_loadingSuggestions)
-                const Padding(padding: EdgeInsets.all(12), child: CircularProgressIndicator())
-              else if (!_searched)
-                Column(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Flexible(
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const Text(
-                        'La recherche en ligne ne démarre pas toute seule : rien n\'est envoyé tant que tu ne la lances pas.'),
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        _CoverPreview(
+                          path: _selectedCoverArtUrl,
+                          allowNetwork: _coverChosenOnline,
+                          onTap: _pickCoverManually,
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              _requiredField(_artistController, 'Artiste', 'Indique un artiste.'),
+                              const SizedBox(height: 12),
+                              _requiredField(_titleController, 'Titre', 'Indique un titre.'),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+                    TextField(controller: _albumController, decoration: const InputDecoration(labelText: 'Album')),
+                    const SizedBox(height: 12),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: TextField(
+                            controller: _yearController,
+                            keyboardType: TextInputType.number,
+                            decoration: const InputDecoration(labelText: 'Année'),
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          flex: 2,
+                          child: TextField(
+                              controller: _genreController, decoration: const InputDecoration(labelText: 'Genre')),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 20),
+                    Text('Recherche en ligne', style: Theme.of(context).textTheme.labelLarge),
                     const SizedBox(height: 8),
-                    Semantics(
-                      button: true,
-                      label: 'Rechercher sur ${_searchSource == EnrichmentSource.itunes ? 'iTunes' : 'MusicBrainz'}',
-                      excludeSemantics: true,
-                      child: OutlinedButton.icon(
-                        onPressed: _performSearch,
-                        icon: const Icon(Icons.search),
-                        label: Text(
-                            'Rechercher sur ${_searchSource == EnrichmentSource.itunes ? 'iTunes' : 'MusicBrainz'}'),
+                    SizedBox(
+                      width: double.infinity,
+                      child: SegmentedButton<EnrichmentSource>(
+                        segments: const [
+                          ButtonSegment(
+                              value: EnrichmentSource.itunes, label: Text('iTunes'), icon: Icon(Icons.apple, size: 16)),
+                          ButtonSegment(
+                            value: EnrichmentSource.musicBrainz,
+                            label: Text('MusicBrainz'),
+                            icon: Icon(Icons.library_music_outlined, size: 16),
+                          ),
+                        ],
+                        selected: {_searchSource},
+                        showSelectedIcon: false,
+                        onSelectionChanged: (selection) {
+                          setState(() => _searchSource = selection.first);
+                          _performSearch();
+                        },
                       ),
                     ),
-                  ],
-                )
-              else if (_fetchFailed)
-                Row(
-                  children: [
-                    const Expanded(child: Text('Connexion impossible.')),
-                    TextButton(onPressed: _performSearch, child: const Text('Réessayer')),
-                  ],
-                )
-              else if (_suggestions.isEmpty)
-                const Text('Aucune suggestion trouvée.')
-              else
-                ..._suggestions.map((suggestion) {
-                  final String? previewUrl = suggestion.previewUrl;
-                  final String? activePreviewUrl = ref.watch(previewPlayerControllerProvider);
-                  final bool isPlayingThis = previewUrl != null && activePreviewUrl == previewUrl;
-
-                  return ListTile(
-                    contentPadding: EdgeInsets.zero,
-                    // Miniature à la taille affichée : la grande image pesait 15 fois plus.
-                    leading: TrackCover.online(url: suggestion.coverArtUrl, size: 48),
-                    title: Text(suggestion.title, maxLines: 1, overflow: TextOverflow.ellipsis),
-                    subtitle: Text(
-                      [
-                        trackSubtitle([suggestion.artist], suggestion.album ?? ''),
-                        if (suggestion.releaseYear != null) '${suggestion.releaseYear}',
-                      ].join(' · '),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                    trailing: previewUrl == null
-                        ? null
-                        : IconButton(
-                            icon: Icon(isPlayingThis ? Icons.stop_circle_outlined : Icons.play_circle_outline),
-                            tooltip: isPlayingThis ? 'Arrêter la preview' : 'Écouter un extrait',
-                            onPressed: () =>
-                                ref.read(previewPlayerControllerProvider.notifier).togglePreview(previewUrl),
+                    const SizedBox(height: 4),
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Expanded(
+                          child: Column(
+                            children: [
+                              TextField(
+                                controller: _searchArtistController,
+                                decoration: const InputDecoration(labelText: 'Artiste', hintText: 'Artiste recherché'),
+                                onChanged: (_) => _onSearchFieldChanged(),
+                                onSubmitted: (_) => _performSearch(),
+                              ),
+                              const SizedBox(height: 8),
+                              TextField(
+                                controller: _searchTitleController,
+                                decoration: const InputDecoration(labelText: 'Titre', hintText: 'Titre recherché'),
+                                onChanged: (_) => _onSearchFieldChanged(),
+                                onSubmitted: (_) => _performSearch(),
+                              ),
+                            ],
                           ),
-                    onTap: () => _applySuggestion(suggestion),
-                  );
-                }),
-            ],
-          ),
+                        ),
+                        IconButton(
+                          icon: const Icon(Icons.search),
+                          tooltip: 'Rechercher',
+                          onPressed: _performSearch,
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    if (_loadingSuggestions)
+                      const Padding(padding: EdgeInsets.all(12), child: CircularProgressIndicator())
+                    else if (!_searched)
+                      Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Text(
+                              'La recherche en ligne ne démarre pas toute seule : rien n\'est envoyé tant que tu ne la lances pas.'),
+                          const SizedBox(height: 8),
+                          Semantics(
+                            button: true,
+                            label:
+                                'Rechercher sur ${_searchSource == EnrichmentSource.itunes ? 'iTunes' : 'MusicBrainz'}',
+                            excludeSemantics: true,
+                            child: OutlinedButton.icon(
+                              onPressed: _performSearch,
+                              icon: const Icon(Icons.search),
+                              label: Text(
+                                  'Rechercher sur ${_searchSource == EnrichmentSource.itunes ? 'iTunes' : 'MusicBrainz'}'),
+                            ),
+                          ),
+                        ],
+                      )
+                    else if (_fetchFailed)
+                      Row(
+                        children: [
+                          const Expanded(child: Text('Connexion impossible.')),
+                          TextButton(onPressed: _performSearch, child: const Text('Réessayer')),
+                        ],
+                      )
+                    else if (_suggestions.isEmpty)
+                      const Text('Aucune suggestion trouvée.')
+                    else
+                      ..._suggestions.map((suggestion) {
+                        final String? previewUrl = suggestion.previewUrl;
+
+                        return ListTile(
+                          contentPadding: EdgeInsets.zero,
+                          // Miniature à la taille affichée : la grande image pesait 15 fois plus.
+                          leading: TrackCover.online(url: suggestion.coverArtUrl, size: 48),
+                          title: Text(suggestion.title, maxLines: 1, overflow: TextOverflow.ellipsis),
+                          subtitle: Text(
+                            [
+                              trackSubtitle([suggestion.artist], suggestion.album ?? ''),
+                              if (suggestion.releaseYear != null) '${suggestion.releaseYear}',
+                            ].join(' · '),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          trailing: previewUrl == null ? null : PreviewButton(url: previewUrl),
+                          onTap: () => _applySuggestion(suggestion),
+                        );
+                      }),
+                  ],
+                ),
+              ),
+            ),
+            // Hors de la zone qui défile : toujours visible au-dessus des boutons.
+            if (_saveFailed)
+              Semantics(
+                liveRegion: true,
+                child: Padding(
+                  padding: const EdgeInsets.only(top: 8),
+                  child: Text('Enregistrement impossible. Réessaie.',
+                      style: TextStyle(color: Theme.of(context).colorScheme.error)),
+                ),
+              ),
+          ],
         ),
       ),
       actions: [
@@ -504,7 +585,9 @@ class _CoverPreview extends StatelessWidget {
                   child: const Icon(Icons.add_photo_alternate_outlined),
                 )
               : Image(
-                  image: p.startsWith('http') ? NetworkImage(p) : FileImage(File(p)) as ImageProvider,
+                  // Décodée à sa taille : une pochette de 1 000 px pesait 4 Mo en mémoire.
+                  image: ResizeImage.resizeIfNeeded(null, (56 * MediaQuery.devicePixelRatioOf(context)).round(),
+                      p.startsWith('http') ? NetworkImage(p) : FileImage(File(p)) as ImageProvider),
                   fit: BoxFit.cover,
                   errorBuilder: (context, error, stackTrace) => const ColoredBox(
                     color: Colors.black26,

@@ -10,9 +10,9 @@
 /// et seulement alors la chaîne ENTIÈRE passe par la table. Sans signature, la
 /// chaîne est rendue telle quelle (un "á" seul n'est pas une signature).
 ///
-/// Limite acceptée : un "Ç"/"ä"/"Ö" légitime dans un titre bien encodé ("Ça
-/// plane pour moi", "Mädchen") est altéré. Acceptable car la correction ne sert
-/// qu'à construire la requête iTunes, jamais aux données stockées.
+/// Un "Ç"/"ä"/"Ö" légitime ("Ça plane pour moi", "Mädchen") serait altéré : les
+/// enrichisseurs cherchent d'abord le texte d'origine, et ne réparent que la
+/// requête, si rien n'est trouvé. Jamais les données stockées.
 class EncodingFixer {
   const EncodingFixer._();
 

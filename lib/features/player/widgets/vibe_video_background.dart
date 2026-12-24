@@ -1,7 +1,10 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:video_player/video_player.dart';
+
+import '../../../core/diagnostics/error_journal.dart';
 
 /// Vidéo de fond personnalisée du Vibe Creator (Section 4.3) — remplace
 /// entièrement FluidBackground pour `VibePreset.custom` quand une vidéo est
@@ -44,10 +47,30 @@ class _VibeVideoBackgroundState extends State<VibeVideoBackground> {
   /// jusqu'au crash après quelques playlists à fond vidéo).
   int _loadToken = 0;
 
+  /// Faux sur un onglet caché ou sous une autre page : la vidéo s'arrête, son
+  /// décodage coûtant autant qu'à l'écran. En arrière-plan, `video_player` s'en
+  /// charge.
+  bool _visible = true;
+
   @override
   void initState() {
     super.initState();
     _load(widget.videoPath);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final bool visible = TickerMode.valuesOf(context).enabled;
+    if (visible == _visible) return;
+    _visible = visible;
+    _playOrPause();
+  }
+
+  void _playOrPause() {
+    final VideoPlayerController? controller = _controller;
+    if (controller == null) return;
+    unawaited((_visible ? controller.play() : controller.pause()).catchError((Object _) {}));
   }
 
   @override
@@ -76,8 +99,9 @@ class _VibeVideoBackgroundState extends State<VibeVideoBackground> {
       controller.addListener(() => _restartIfCompleted(controller));
       await controller.setLooping(true);
       await controller.setVolume(0);
-      await controller.play();
-    } catch (_) {
+    } catch (error, stack) {
+      // Remplacée pendant le chargement : rien à signaler.
+      if (mounted && token == _loadToken) recordError('Vibe', error, stack);
       // Fichier absent/illisible (supprimé manuellement du stockage, format
       // non supporté par la plateforme...) — dégradation silencieuse : le
       // fond reste noir plutôt qu'un crash, comme FluidBackground le fait déjà
@@ -88,6 +112,7 @@ class _VibeVideoBackgroundState extends State<VibeVideoBackground> {
       return;
     }
     setState(() => _controller = controller);
+    _playOrPause();
   }
 
   /// Relance en cours : l'écouteur est rappelé à chaque mise à jour de
@@ -95,11 +120,13 @@ class _VibeVideoBackgroundState extends State<VibeVideoBackground> {
   bool _restarting = false;
 
   void _restartIfCompleted(VideoPlayerController controller) {
-    if (_restarting || !videoNeedsLoopRestart(controller.value)) return;
+    if (_restarting || !_visible || !videoNeedsLoopRestart(controller.value)) return;
     _restarting = true;
     controller
         .seekTo(Duration.zero)
-        .then((_) => controller.play())
+        .then((_) async {
+          if (_visible) await controller.play();
+        })
         .catchError((Object _) {}) // contrôleur libéré entre-temps
         .whenComplete(() => _restarting = false);
   }

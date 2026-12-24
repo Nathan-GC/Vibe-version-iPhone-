@@ -5,6 +5,7 @@ import 'package:drift/drift.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../identity/track_match_key.dart';
+import '../../networking/metadata_api_client/track_match_confidence.dart';
 import '../scanner/scanned_track.dart';
 import 'app_database.dart';
 import 'database_provider.dart';
@@ -49,8 +50,18 @@ class BlacklistRepository {
     return (_db.select(_db.blacklistedTracks)..orderBy([(b) => OrderingTerm.desc(b.blacklistedAt)])).watch();
   }
 
-  /// Clé (`tracks.id`) du morceau masqué par [entry].
-  static String trackKeyOf(BlacklistedTrack entry) => _Snapshot.decode(entry.trackSnapshot).trackKey;
+  /// Clé (`tracks.id`) du morceau masqué par [entry]. Lue seule, sans décoder le
+  /// morceau : consultée pour chaque titre masqué à chaque import, une copie
+  /// abîmée ferait échouer TOUS les imports. Vide si elle est illisible.
+  static String trackKeyOf(BlacklistedTrack entry) {
+    try {
+      final Object? json = jsonDecode(entry.trackSnapshot);
+      if (json is! Map<String, dynamic>) return '';
+      return (json['trackKey'] ?? json['id'] ?? '').toString();
+    } on FormatException {
+      return '';
+    }
+  }
 
   /// Masque [tracks] et les retire de Vibe en une transaction : jamais un
   /// morceau en liste noire encore présent en bibliothèque, ni l'inverse.
@@ -118,8 +129,9 @@ class BlacklistRepository {
 
   /// Entrée correspondant à [file] (identité lue sans import, voir
   /// LibraryScanService.identify) : même chemin, même clé, ou même titre +
-  /// artiste principal (clé de rapprochement des imports JSON) — un import
-  /// manuel demande alors s'il faut restaurer le titre.
+  /// artiste principal (clé de rapprochement des imports JSON) dans la même
+  /// version — un import manuel demande alors s'il faut restaurer le titre.
+  /// « Titre (Remix) » n'est pas « Titre » : l'un masqué, l'autre s'importe.
   Future<BlacklistedTrack?> findMatch(ScannedTrack file) async {
     // Titre ou artiste vide une fois normalisé (ponctuation seule, titre
     // entièrement entre parenthèses) : la clé titre + artiste confondrait
@@ -131,7 +143,8 @@ class BlacklistRepository {
       if (entry.filePath == file.filePath || trackKeyOf(entry) == file.id) return entry;
       if (matchKey != null &&
           entry.artists.isNotEmpty &&
-          buildTrackMatchKey(title: entry.title, artist: entry.artists.first) == matchKey) {
+          buildTrackMatchKey(title: entry.title, artist: entry.artists.first) == matchKey &&
+          TrackMatchConfidence.sameVersionKeywords(entry.title, file.title)) {
         return entry;
       }
     }
@@ -196,9 +209,9 @@ class _Snapshot {
   static const int _version = 2;
 
   /// Les instantanés écrits avant la v23 n'ont pas `releaseDate` : sans la
-  /// valeur par défaut du schéma, [BlacklistRepository.trackKeyOf] lèverait à
-  /// chaque scan. Seul ce champ récent est complété — l'absence d'un champ qui
-  /// a toujours existé reste une erreur.
+  /// valeur par défaut du schéma, la restauration échouerait. Seul ce champ
+  /// récent est complété — l'absence d'un champ qui a toujours existé reste une
+  /// erreur.
   static Track _trackFromJson(Map<String, dynamic> json) =>
       Track.fromJson({'releaseDate': '', ...json}, serializer: const _TrackSnapshotSerializer());
 

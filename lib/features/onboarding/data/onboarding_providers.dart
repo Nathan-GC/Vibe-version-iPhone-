@@ -3,20 +3,21 @@ import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:permission_handler/permission_handler.dart';
 
+import '../../../core/diagnostics/error_journal.dart';
 import '../../../core/platform/app_platform.dart';
 import '../../../core/purge/local_notification_service.dart';
 import '../../../core/purge/purge_providers.dart';
 import '../../../core/shared/onboarding_storage.dart';
 import '../../../core/shared/permission_retry.dart';
 import '../../../core/storage/cover_art/remote_cover_auto_trigger.dart';
+import '../../../core/storage/database/app_database.dart' show Track;
 import '../../../core/storage/database/database_provider.dart';
-import '../../../core/storage/database/track_auto_enricher.dart';
 import '../../../core/storage/database/track_repository.dart';
+import '../../../core/storage/metadata_extractor/embedded_cover_backfill.dart';
 import '../../../core/storage/scanner/full_device_scan_service.dart';
-import '../../../core/storage/scanner/scanned_track.dart';
-import '../../library/data/library_providers.dart' show trackAutoEnricherProvider;
+import '../../../core/system/focus_keep_screen_on.dart' show KeepScreenOnPlatform, keepScreenOnPlatformProvider;
+import '../../library/data/library_enrichment_session.dart';
 import '../../library/data/library_rescan_service.dart';
-import '../../settings/data/auto_enrich_preference.dart';
 
 final Provider<FullDeviceScanService> fullDeviceScanServiceProvider = Provider<FullDeviceScanService>((ref) {
   return FullDeviceScanService();
@@ -74,41 +75,32 @@ class OnboardingScanState {
     this.processed = 0,
     this.total = 0,
     this.skippedIncompleteDownloads = 0,
-    this.isEnriching = false,
-    this.enrichmentProcessed = 0,
-    this.enrichmentTotal = 0,
+    this.unreadable = 0,
+    this.readyCount = 0,
+    this.failed = false,
   });
 
   final FullDeviceScanPhase phase;
   final int processed;
   final int total;
   final int skippedIncompleteDownloads;
-  // Phase 2 (après le renommage/import complet, voir OnboardingScanController
-  // .start) : enrichissement iTunes des seuls morceaux renommés depuis leur
-  // nom de fichier. `phase` reste à `done` pendant ce temps — c'est ce
-  // booléen qui pilote l'affichage, pas un cas de plus dans
-  // [FullDeviceScanPhase] (qui ne concerne que le scan/renommage).
-  final bool isEnriching;
-  final int enrichmentProcessed;
-  final int enrichmentTotal;
+  final int unreadable;
 
-  OnboardingScanState copyWith({
-    FullDeviceScanPhase? phase,
-    int? processed,
-    int? total,
-    int? skippedIncompleteDownloads,
-    bool? isEnriching,
-    int? enrichmentProcessed,
-    int? enrichmentTotal,
-  }) {
+  /// Titres en bibliothèque à la fin, ceux d'un scan interrompu compris.
+  final int readyCount;
+
+  /// Le scan a échoué en entier : l'écran propose « Réessayer ».
+  final bool failed;
+
+  OnboardingScanState copyWith({int? readyCount, bool? failed}) {
     return OnboardingScanState(
-      phase: phase ?? this.phase,
-      processed: processed ?? this.processed,
-      total: total ?? this.total,
-      skippedIncompleteDownloads: skippedIncompleteDownloads ?? this.skippedIncompleteDownloads,
-      isEnriching: isEnriching ?? this.isEnriching,
-      enrichmentProcessed: enrichmentProcessed ?? this.enrichmentProcessed,
-      enrichmentTotal: enrichmentTotal ?? this.enrichmentTotal,
+      phase: phase,
+      processed: processed,
+      total: total,
+      skippedIncompleteDownloads: skippedIncompleteDownloads,
+      unreadable: unreadable,
+      readyCount: readyCount ?? this.readyCount,
+      failed: failed ?? this.failed,
     );
   }
 }
@@ -118,72 +110,58 @@ class OnboardingScanController extends Notifier<OnboardingScanState> {
   OnboardingScanState build() => const OnboardingScanState();
 
   /// Lancé par OnboardingScreen seulement après l'accès audio accordé, l'import
-  /// accepté et le choix d'enrichissement enregistré (étapes 3 à 5) : scan
-  /// plein-appareil (isolates séparés pour le hachage — voir
-  /// FullDeviceScanService), persistance de chaque morceau trouvé (phase 1 :
-  /// renommage/import — un seul passage par fichier,
-  /// [FullDeviceScanService]/[LibraryScanService] ne bouclent ni ne
-  /// retentent), puis, si ce choix l'autorise, enrichissement automatique
-  /// (jamais de choix de source) des seuls morceaux renommés depuis leur nom
-  /// de fichier (phase 2, jamais entrelacée avec la phase 1 — tout le
-  /// renommage est déjà en base avant qu'un seul appel réseau
-  /// d'enrichissement ne parte), avant de marquer l'onboarding comme terminé.
+  /// accepté et le choix d'enrichissement enregistré (étapes 3 à 5). Chaque
+  /// titre est enregistré dès qu'il est lu : quitter l'app ne perd rien.
+  /// L'accueil est terminé dès que tous le sont ; l'enrichissement continue
+  /// ensuite en fond ([LibraryEnrichmentSession]), sans retenir l'écran.
   Future<void> start() async {
     final TrackRepository repository = TrackRepository(ref.read(appDatabaseProvider));
-    final FullDeviceScanService scanService = ref.read(fullDeviceScanServiceProvider);
+    final KeepScreenOnPlatform screen = ref.read(keepScreenOnPlatformProvider);
+    void keepScreenOn(bool enabled) => unawaited(screen.setKeepScreenOn(enabled).catchError((Object _) {}));
 
-    final List<ScannedTrack> tracks = await scanService.scan(
-      trackRepository: repository,
-      onProgress: (progress) {
-        state = state.copyWith(
-          phase: progress.phase,
-          processed: progress.processed,
-          total: progress.total,
-          skippedIncompleteDownloads: progress.skippedIncompleteDownloads,
-        );
-      },
-    );
-
-    // Id effectif de chaque titre : deux fichiers de même identité (versions,
-    // éditions, copies) reçoivent des ids distincts (`<id>~N`) et sont tous
-    // deux en base. Un titre refusé par la liste noire (`null`) est écarté de
-    // l'enrichissement : il n'a pas de ligne à enrichir.
-    final List<ScannedTrack> saved = [];
-    for (final ScannedTrack track in tracks) {
-      final String? savedId = await repository.upsertTrack(track);
-      if (savedId != null) saved.add(track.withId(savedId));
+    state = const OnboardingScanState();
+    keepScreenOn(true);
+    // Titres nommés d'après leur fichier, faute d'étiquettes : les seuls à
+    // chercher en ligne. Ceux d'un scan interrompu se reconnaissent à l'album vide.
+    final Set<String> renamed;
+    try {
+      renamed = {
+        for (final Track track in await repository.fetchAllTracks())
+          if (track.album.isEmpty) track.id,
+      };
+      await ref.read(fullDeviceScanServiceProvider).scan(
+            trackRepository: repository,
+            onTrack: (track) async {
+              final String? id = await repository.upsertTrack(track);
+              if (id != null && track.wasRenamedFromFilename) renamed.add(id);
+            },
+            onProgress: (progress) {
+              state = OnboardingScanState(
+                phase: progress.phase,
+                processed: progress.processed,
+                total: progress.total,
+                skippedIncompleteDownloads: progress.skippedIncompleteDownloads,
+                unreadable: progress.unreadable,
+              );
+            },
+          );
+      final int ready = (await repository.fetchAllTracks()).length;
+      await ref.read(onboardingStorageProvider).markCompleted();
+      // Installation neuve : ses titres viennent d'être lus par le pipeline
+      // courant, ni nouveau scan ni rattrapage des pochettes à faire.
+      await LibraryRescanService.markDone();
+      await EmbeddedCoverBackfill.markDone();
+      state = state.copyWith(readyCount: ready);
+    } catch (error, stack) {
+      recordError('Accueil', error, stack);
+      state = state.copyWith(failed: true);
+      return;
+    } finally {
+      keepScreenOn(false);
     }
-
-    final List<ScannedTrack> renamedTracks = saved.where((t) => t.wasRenamedFromFilename).toList();
-    // Droit d'opposition (Paramètres) : désactivé, l'analyse reste hors-ligne.
-    if (renamedTracks.isNotEmpty && await AutoEnrichPreference.isEnabled()) {
-      final TrackAutoEnricher enricher = ref.read(trackAutoEnricherProvider);
-      state = state.copyWith(isEnriching: true, enrichmentProcessed: 0, enrichmentTotal: renamedTracks.length);
-      for (int i = 0; i < renamedTracks.length; i++) {
-        // Passe unique et stricte (voir TrackAutoEnricher.enrichTrack) :
-        // exactement une requête iTunes par morceau, jamais de nouvelle
-        // tentative sur le même fichier en cas d'échec/403/non-trouvé — sans
-        // quoi un blocage de débit iTunes en tout début de scan gèlerait
-        // l'écran d'onboarding le temps des reprises internes (jusqu'à
-        // plusieurs minutes chacune, voir MetadataApiClient) au lieu de
-        // passer directement au morceau suivant.
-        await enricher.enrichTrack(
-          trackId: renamedTracks[i].id,
-          title: renamedTracks[i].title,
-          artists: renamedTracks[i].artists,
-          singleAttempt: true,
-        );
-        state = state.copyWith(enrichmentProcessed: i + 1);
-      }
-    }
-
-    await ref.read(onboardingStorageProvider).markCompleted();
-    // Installation neuve : ses titres viennent d'être importés (et enrichis) par
-    // le pipeline courant, le nouveau scan post-mise-à-jour n'a rien à refaire.
-    await LibraryRescanService.markDone();
-    // L'enrichissement vient d'écrire des URL de pochettes : rapatriées en
-    // arrière-plan (sans retarder l'écran de fin), à condition que
-    // l'interrupteur soit ON — vérifié par le localiseur.
+    // Ni l'un ni l'autre n'est attendu, et chacun relit le réglage
+    // « Enrichissement automatique » avant toute connexion.
+    unawaited(ref.read(libraryEnrichmentSessionProvider.notifier).start(automatic: true, only: renamed));
     unawaited(ref.read(remoteCoverAutoTriggerProvider).runPass());
   }
 }

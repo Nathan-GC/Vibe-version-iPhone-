@@ -3,7 +3,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/purge/orphan_track.dart';
 import '../../../core/purge/purge_providers.dart';
 
-final FutureProvider<List<OrphanTrack>> orphanTracksProvider = FutureProvider<List<OrphanTrack>>((ref) {
+/// `autoDispose` : rouvrir la page relit la base, on n'efface jamais d'après une vieille liste.
+final orphanTracksProvider = FutureProvider.autoDispose<List<OrphanTrack>>((ref) {
   return ref.watch(orphanDetectorServiceProvider).findOrphans();
 });
 
@@ -15,5 +16,4 @@ class SelectedOrphanIds extends Notifier<Set<String>> {
   void set(Set<String> ids) => state = ids;
 }
 
-final NotifierProvider<SelectedOrphanIds, Set<String>> selectedOrphanIdsProvider =
-    NotifierProvider<SelectedOrphanIds, Set<String>>(SelectedOrphanIds.new);
+final selectedOrphanIdsProvider = NotifierProvider.autoDispose<SelectedOrphanIds, Set<String>>(SelectedOrphanIds.new);

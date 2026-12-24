@@ -154,18 +154,29 @@ void main() {
     expect(found, isEmpty);
   });
 
-  test('uses the stored hash when the library file has not moved since', () async {
-    // Preuve que file_hash sert : un hash volontairement faux mais à jour
-    // (même mtime) fait gagner la comparaison sans relire le fichier de la
-    // bibliothèque — le candidat de même taille n'est alors plus reconnu.
-    final File libraryCopy = write(libraryDir, 'Artist-Song.mp3', bytes('real content'), modified: DateTime(2025, 1, 1));
-    final int mtime = libraryCopy.statSync().modified.millisecondsSinceEpoch;
-    await tracks.upsertTrack(_scanned('t1', libraryCopy.path, fileHash: 'bogus', lastModifiedEpochMs: mtime));
-    write(root, 'Download/copy.mp3', bytes('real content'));
+  // 400 Ko : les extraits lus sont 0-64 Ko, 168-232 Ko et 336-400 Ko.
+  List<int> large({int? changedAt}) {
+    final List<int> data = List<int>.generate(400 * 1024, (i) => i % 251);
+    if (changedAt != null) data[changedAt] ^= 0xff;
+    return data;
+  }
 
-    final List<ImportableAudioFile> found = await finder().find();
+  for (final (String where, int offset) in [('start', 0), ('middle', 200 * 1024), ('end', 400 * 1024 - 1)]) {
+    test('keeps a same-size file that differs at the $where', () async {
+      final File libraryCopy = write(libraryDir, 'Artist-Song.mp3', large());
+      await tracks.upsertTrack(_scanned('t1', libraryCopy.path));
+      write(root, 'Download/other.mp3', large(changedAt: offset));
 
-    expect(found.map((f) => f.name), ['copy']);
+      expect((await finder().find()).map((f) => f.name), ['other']);
+    });
+  }
+
+  test('compares three 64 KB samples only, never the whole file', () async {
+    final File libraryCopy = write(libraryDir, 'Artist-Song.mp3', large());
+    await tracks.upsertTrack(_scanned('t1', libraryCopy.path));
+    write(root, 'Download/copy.mp3', large(changedAt: 100 * 1024));
+
+    expect(await finder().find(), isEmpty);
   });
 
   test('ignores a library file that has disappeared', () async {

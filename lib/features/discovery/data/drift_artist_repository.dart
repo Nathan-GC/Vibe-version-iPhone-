@@ -1,5 +1,6 @@
 import 'package:drift/drift.dart';
 
+import '../../../core/identity/track_search.dart';
 import '../../../core/storage/database/app_database.dart';
 import '../../../core/storage/database/coalesced_watch.dart';
 import '../../../core/storage/database/release_date.dart';
@@ -30,7 +31,7 @@ class DriftArtistRepository implements ArtistRepository {
   /// Morceaux crédités à l'artiste, featurings compris, sans flux : utilisable
   /// dans une transaction.
   ///
-  /// [artistName] peut être le nom canonique de [fetchAllArtistNames], qui
+  /// [artistName] peut être le nom canonique de [fetchArtistsForPlaylist], qui
   /// regroupe toutes les variantes de même clé [ArtistNameNormalizer.
   /// normalizeForGrouping] (casse, espaces, ponctuation : "Jay-Z"/"JAY Z") —
   /// chaque variante réellement stockée est donc résolue avec cette MÊME clé
@@ -94,31 +95,17 @@ class DriftArtistRepository implements ArtistRepository {
       case ArtistSort.popularity:
         sorted.sort((a, b) => b.playCount.compareTo(a.playCount));
       case ArtistSort.alphabetical:
-        sorted.sort((a, b) => a.title.toLowerCase().compareTo(b.title.toLowerCase()));
+        return sortedFolded(tracks, (t) => t.title);
     }
     return sorted;
-  }
-
-  @override
-  Future<List<String>> fetchAllArtistNames() async {
-    final List<String> rawNames = await _distinctArtistNames();
-    // QA Section 3.A : un même artiste tagué sous plusieurs casses d'un
-    // fichier à l'autre (ex. "ABBA" et "Abba") apparaissait jusqu'ici comme
-    // deux entrées distinctes dans "Ajouter par artiste" — une seule entrée
-    // canonique par variante désormais (voir fetchTracksOfArtist pour la
-    // résolution par clé qui garde ce choix sûr en aval).
-    final List<String> names = ArtistNameNormalizer.dedupeCaseInsensitive(rawNames);
-    names.sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
-    return names;
   }
 
   @override
   Future<List<PlaylistArtistCandidate>> fetchArtistsForPlaylist([String? playlistId]) async {
     // Deux lectures en bloc puis regroupement en Dart (pas une requête par
     // artiste : bibliothèques de plusieurs milliers de titres). Même clé de
-    // regroupement et même nom canonique que fetchTracksOfArtist /
-    // fetchAllArtistNames, pour que le compte annoncé soit exactement ce que
-    // l'ajout insérera.
+    // regroupement et même nom canonique que fetchTracksOfArtist, pour que le
+    // compte annoncé soit exactement ce que l'ajout insérera.
     final creditsQuery = _db.selectOnly(_db.trackArtists)
       ..addColumns([_db.trackArtists.trackId, _db.trackArtists.artistName]);
     final List<TypedResult> credits = await creditsQuery.get();
@@ -152,8 +139,7 @@ class DriftArtistRepository implements ArtistRepository {
           missingTracks: entry.value.where((id) => !inPlaylist.contains(id)).length,
         ),
     ];
-    result.sort((a, b) => a.artistName.toLowerCase().compareTo(b.artistName.toLowerCase()));
-    return result;
+    return sortedFolded(result, (c) => c.artistName);
   }
 
   @override
@@ -161,13 +147,15 @@ class DriftArtistRepository implements ArtistRepository {
     final countExp = _db.trackArtists.trackId.count();
     final query = _db.selectOnly(_db.trackArtists)
       ..addColumns([_db.trackArtists.artistName, countExp])
-      ..groupBy([_db.trackArtists.artistName])
-      ..orderBy([OrderingTerm.asc(_db.trackArtists.artistName)]);
+      ..groupBy([_db.trackArtists.artistName]);
     final List<TypedResult> rows = await query.get();
 
-    return [
-      for (final row in rows)
-        ArtistTrackCount(artistName: row.read(_db.trackArtists.artistName)!, trackCount: row.read(countExp) ?? 0),
-    ];
+    return sortedFolded(
+      [
+        for (final row in rows)
+          ArtistTrackCount(artistName: row.read(_db.trackArtists.artistName)!, trackCount: row.read(countExp) ?? 0),
+      ],
+      (a) => a.artistName,
+    );
   }
 }

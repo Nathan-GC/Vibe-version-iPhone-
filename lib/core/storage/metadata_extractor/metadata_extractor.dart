@@ -5,12 +5,14 @@ import 'package:ffmpeg_kit_flutter_new_min/media_information.dart';
 import 'package:ffmpeg_kit_flutter_new_min/media_information_session.dart';
 import 'package:flutter/foundation.dart';
 
+import '../../audio_analysis/ffmpeg_statistics.dart';
 import '../../shared/text/title_cleaner.dart';
+import '../database/release_date.dart';
 import '../protected_artist_names.dart';
 import 'artist_name_normalizer.dart';
 import 'raw_track_metadata.dart';
 
-/// Lit les tags (Title, Artist, Album, Genre, Durée) via `ffprobe` — réutilise
+/// Lit les tags (Title, Artist, Album, Genre, date, Durée) via `ffprobe` — réutilise
 /// ffmpeg_kit_flutter_new_min, déjà intégré pour le découpage de silence (Étape 2),
 /// plutôt que flutter_media_metadata (abandonné : son android/build.gradle
 /// cible AGP 3.5.0 et `jcenter()`, retiré des versions récentes de Gradle).
@@ -23,8 +25,10 @@ class MetadataExtractor {
   // Frontière aussi APRÈS (`(?:\.|\b)`, même technique que le parseur de noms
   // de fichiers) : sans elle "Feather Wilson" était coupé sur "feat". Le "x"
   // exige des espaces des deux côtés pour ne pas couper "X Ambassadors".
+  // "/" est le séparateur de spotDL ; « AC/DC » reste entier, voir
+  // [ProtectedArtistNames].
   static final RegExp _artistSplitPattern = RegExp(
-    r'\s*(\bfeat(?:\.|\b)|\bft(?:\.|\b)|,|&|\s+x\s+)\s*',
+    r'\s*(\bfeaturing\b|\bfeat(?:\.|\b)|\bft(?:\.|\b)|,|&|/|;|\s+x\s+)\s*',
     caseSensitive: false,
   );
 
@@ -55,13 +59,53 @@ class MetadataExtractor {
     return null;
   }
 
+  /// Étiquettes du conteneur ; s'il n'en a aucune (.ogg, .opus : elles sont
+  /// dans le flux), celles du premier flux audio.
+  @visibleForTesting
+  static Map<dynamic, dynamic> tagsOf(
+    Map<dynamic, dynamic>? containerTags,
+    Iterable<Map<dynamic, dynamic>?> streams,
+  ) {
+    if (containerTags != null && containerTags.isNotEmpty) return containerTags;
+    for (final stream in streams) {
+      if (stream == null || stream['codec_type'] != 'audio') continue;
+      final Object? tags = stream['tags'];
+      return tags is Map ? tags : const {};
+    }
+    return const {};
+  }
+
+  /// Date de parution (celle d'origine si le fichier la donne : une réédition
+  /// est toujours plus récente), numéros de piste et de disque (« 6/10 » → 6).
+  @visibleForTesting
+  static ({String? releaseDate, int? trackNumber, int? discNumber}) placeOf(Map<dynamic, dynamic> tags) {
+    final String? date = parseReleaseDate(
+      _tag(tags, 'TDOR') ?? _tag(tags, 'originaldate') ?? _tag(tags, 'date') ?? _tag(tags, 'year'),
+    );
+    int? number(String key) {
+      final int value = int.tryParse(_tag(tags, key)?.split('/').first.trim() ?? '') ?? 0;
+      return value > 0 ? value : null;
+    }
+
+    return (
+      releaseDate: date == null || date.startsWith('0000') ? null : date,
+      trackNumber: number('track'),
+      discNumber: number('disc'),
+    );
+  }
+
+  static String? _tag(Map<dynamic, dynamic> tags, String key) => (tags[key] ?? tags[key.toUpperCase()]) as String?;
+
   Future<RawTrackMetadata> extract(File file) async {
+    await ensureFfmpegStatisticsDisabled();
     final MediaInformationSession session = await FFprobeKit.getMediaInformation(file.path);
     final MediaInformation? info = session.getMediaInformation();
     if (info == null) return const RawTrackMetadata();
 
-    final Map<dynamic, dynamic> tags = info.getTags() ?? const {};
-    String? tag(String key) => (tags[key] ?? tags[key.toUpperCase()]) as String?;
+    final List<Map<dynamic, dynamic>?> streams = [for (final s in info.getStreams()) s.getAllProperties()];
+    final Map<dynamic, dynamic> tags = tagsOf(info.getTags(), streams);
+    String? tag(String key) => _tag(tags, key);
+    final place = placeOf(tags);
 
     final String? rawArtist = tag('artist');
     final List<String> artists = rawArtist == null ? const [] : splitArtistTag(rawArtist);
@@ -82,7 +126,10 @@ class MetadataExtractor {
       genre: tag('genre'),
       durationMs: durationSeconds == null ? null : (durationSeconds * 1000).round(),
       bpm: rawBpm?.round(),
-      embeddedCoverCodec: embeddedCoverCodecOf(info.getStreams().map((s) => s.getAllProperties())),
+      embeddedCoverCodec: embeddedCoverCodecOf(streams),
+      releaseDate: place.releaseDate,
+      trackNumber: place.trackNumber,
+      discNumber: place.discNumber,
     );
   }
 }

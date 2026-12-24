@@ -1,8 +1,12 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../../core/shared/widgets/name_dialog.dart';
 import '../../../../core/storage/database/app_database.dart';
+import '../../../../core/storage/storage_manager/storage_manager_service.dart';
+import '../../../library/data/library_providers.dart' show storageManagerServiceProvider;
 import '../../data/playlist_providers.dart';
 import '../../data/playlist_repository.dart';
 
@@ -24,6 +28,7 @@ Future<void> renamePlaylist(BuildContext context, WidgetRef ref, Playlist playli
 /// Demande confirmation puis supprime la playlist. `true` si elle l'a été.
 Future<bool> confirmAndDeletePlaylist(BuildContext context, WidgetRef ref, Playlist playlist) async {
   final PlaylistRepository repository = ref.read(playlistRepositoryProvider);
+  final StorageManagerService storage = ref.read(storageManagerServiceProvider);
   final bool? confirmed = await showDialog<bool>(
     context: context,
     builder: (context) => AlertDialog(
@@ -37,5 +42,6 @@ Future<bool> confirmAndDeletePlaylist(BuildContext context, WidgetRef ref, Playl
   );
   if (confirmed != true) return false;
   await repository.deletePlaylist(playlist.id);
+  unawaited(storage.deletePlaylistFiles(playlist.id));
   return true;
 }

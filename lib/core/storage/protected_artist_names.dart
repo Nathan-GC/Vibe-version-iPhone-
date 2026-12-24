@@ -18,7 +18,9 @@ class ProtectedArtistNames {
 
   static final List<({String canonical, RegExp pattern})> _names = [
     (canonical: 'Fred again..', pattern: RegExp(r'fred\s*again\.{0,2}', caseSensitive: false)),
-    (canonical: 'AC/DC', pattern: RegExp(r'ac[\s_-]?dc', caseSensitive: false)),
+    // La forme avec "/" (étiquettes) exige des frontières : "Isaac/DC…" réunit
+    // deux artistes.
+    (canonical: 'AC/DC', pattern: RegExp(r'(?<![a-z0-9])ac/dc(?![a-z0-9])|ac[\s_-]?dc', caseSensitive: false)),
     (canonical: 'Florence + The Machine', pattern: RegExp(r'florence\s*\+\s*the\s*machine', caseSensitive: false)),
     (canonical: 'Earth, Wind & Fire', pattern: RegExp(r'earth,?\s*wind\s*&\s*fire', caseSensitive: false)),
     (canonical: 'Panic! At The Disco', pattern: RegExp(r'panic!?\s*at\s*the\s*disco', caseSensitive: false)),

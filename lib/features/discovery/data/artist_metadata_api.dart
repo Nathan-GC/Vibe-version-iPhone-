@@ -1,10 +1,4 @@
-import 'dart:convert';
-
-import 'package:dio/dio.dart';
-
-import '../../../core/networking/app_dio.dart';
-import '../../../core/networking/metadata_api_client/itunes_artwork.dart';
-import '../../../core/networking/metadata_api_client/label_cleaner.dart';
+import '../../../core/diagnostics/error_journal.dart';
 import '../../../core/networking/metadata_api_client/metadata_api_client.dart';
 import '../../../core/networking/metadata_api_client/online_album_result.dart';
 import '../../../core/networking/metadata_api_client/online_track_result.dart';
@@ -17,27 +11,20 @@ import '../domain/artist_metadata.dart';
 /// populaires et sa discographie complète, pendant que la liste de morceaux
 /// locale se charge séparément.
 ///
-/// Deux optimisations de temps de chargement (Feuille de route pt.6) :
-/// - un cache mémoire léger par méthode/artiste, réinitialisé à chaque
-///   redémarrage de l'app — un même artiste déjà visité dans la session
-///   revient instantanément plutôt que de refaire les mêmes appels réseau ;
-/// - dans [fetchArtistMetadata], les deux appels iTunes internes (identité de
-///   l'artiste, puis pochette/label via son album représentatif) ne dépendent
-///   pas l'un de l'autre : les paralléliser via `Future.wait` évite d'attendre
-///   deux allers-retours réseau l'un après l'autre pour rien.
+/// Cache mémoire par méthode et par artiste, réinitialisé à chaque redémarrage :
+/// un artiste déjà visité revient sans nouvel appel. Toutes ces demandes ont
+/// quelqu'un qui attend devant l'écran : une seule tentative.
 class ArtistMetadataApi {
-  ArtistMetadataApi({Dio? dio, MetadataApiClient? metadataApiClient})
-      : _dio = dio ?? createAppDio(),
-        _metadataApiClient = metadataApiClient ?? MetadataApiClient();
+  ArtistMetadataApi({MetadataApiClient? metadataApiClient})
+      : _metadataApiClient = metadataApiClient ?? MetadataApiClient();
 
-  final Dio _dio;
   final MetadataApiClient _metadataApiClient;
 
   // Requêtes en cours ou réussies, par artiste : deux demandes simultanées n'en
   // font qu'une, un échec est oublié.
   final Map<String, Future<List<OnlineTrackResult>>> _songsCache = {};
   final Map<String, Future<List<OnlineTrackResult>>> _catalogCache = {};
-  final Map<String, List<AlbumGroup>> _albumsCache = {};
+  final Map<String, Future<List<OnlineAlbumResult>>> _albumsCache = {};
   final Map<String, ArtistMetadata?> _metadataCache = {};
 
   /// "Morceaux populaires" (Profil Artiste) : les [limit] premiers titres
@@ -75,11 +62,7 @@ class ArtistMetadataApi {
     });
   }
 
-  Future<List<OnlineTrackResult>> _once(
-    Map<String, Future<List<OnlineTrackResult>>> cache,
-    String artistName,
-    Future<List<OnlineTrackResult>> Function() load,
-  ) {
+  Future<T> _once<T>(Map<String, Future<T>> cache, String artistName, Future<T> Function() load) {
     final String key = ArtistNameNormalizer.normalizeForGrouping(artistName);
     return cache[key] ??= load().onError((Object error, StackTrace stackTrace) {
       cache.remove(key);
@@ -91,92 +74,56 @@ class ArtistMetadataApi {
   /// ancien — les albums sans date connue sont relégués en fin de liste
   /// plutôt qu'en tête (voir tri ci-dessous).
   Future<List<AlbumGroup>> fetchAlbums(String artistName, {int limit = 20}) async {
-    final List<AlbumGroup>? cached = _albumsCache[artistName];
-    if (cached != null) return cached;
-
-    final List<OnlineAlbumResult> albums = await _metadataApiClient.searchAlbumsByArtist(artistName, limit: limit);
-
-    final List<AlbumGroup> groups = albums
-        .map((album) => AlbumGroup(
-              album: album.title,
-              releaseYear: album.releaseYear ?? 0,
-              tracks: const [],
-              artworkUrl: album.artworkUrl,
-              label: album.label,
-              trackCount: album.trackCount,
-              collectionId: album.collectionId,
-            ))
-        .toList();
-
+    final List<AlbumGroup> groups = [
+      for (final OnlineAlbumResult album in await _artistAlbums(artistName, limit: limit))
+        AlbumGroup(
+          album: album.title,
+          releaseYear: album.releaseYear ?? 0,
+          tracks: const [],
+          artworkUrl: album.artworkUrl,
+          label: album.label,
+          collectionId: album.collectionId,
+        ),
+    ];
     groups.sort((a, b) => b.releaseYear.compareTo(a.releaseYear));
-    _albumsCache[artistName] = groups;
     return groups;
+  }
+
+  /// Les albums dans l'ordre de pertinence d'iTunes, demandés une fois pour la
+  /// discographie et l'en-tête.
+  Future<List<OnlineAlbumResult>> _artistAlbums(String artistName, {int limit = 20}) {
+    return _once(
+      _albumsCache,
+      artistName,
+      () => _metadataApiClient.searchAlbumsByArtist(artistName, limit: limit, retryOnFailure: false),
+    );
   }
 
   /// Morceaux d'un album de la discographie en ligne, pour l'écran ouvert au
   /// tap sur une vignette d'album (voir AlbumGroup.collectionId).
   Future<List<OnlineTrackResult>> fetchAlbumTracks(int collectionId) {
-    return _metadataApiClient.fetchCollectionTracks(collectionId);
+    return _metadataApiClient.fetchCollectionTracks(collectionId, retryOnFailure: false);
   }
 
+  /// En-tête : genre de l'artiste, pochette et label de son album le plus
+  /// pertinent (`musicArtist` n'en donne pas). `null` si iTunes ne connaît pas
+  /// ce nom exactement.
   Future<ArtistMetadata?> fetchArtistMetadata(String artistName) async {
     if (_metadataCache.containsKey(artistName)) return _metadataCache[artistName];
 
-    // Ni l'un ni l'autre appel ne dépend du résultat de l'autre : les
-    // démarrer tous les deux avant le premier `await` (plutôt que
-    // `await`/puis-appeler) les exécute en parallèle sans les complications
-    // de typage de `Future.wait` sur des types de retour différents.
-    final Future<Map<String, dynamic>?> artistFuture = _searchFirst(artistName, entity: 'musicArtist');
-    final Future<({String? artworkUrl, String? label})> albumInfoFuture = _fetchRepresentativeAlbumInfo(artistName);
-
-    final Map<String, dynamic>? artistResult = await artistFuture;
-    if (artistResult == null) {
-      _metadataCache[artistName] = null;
-      return null;
-    }
-    final ({String? artworkUrl, String? label}) albumInfo = await albumInfoFuture;
-
-    final ArtistMetadata metadata = ArtistMetadata(
-      name: artistResult['artistName'] as String? ?? artistName,
-      genre: artistResult['primaryGenreName'] as String?,
-      artworkUrl: albumInfo.artworkUrl,
-      label: albumInfo.label,
-    );
-    _metadataCache[artistName] = metadata;
-    return metadata;
-  }
-
-  /// L'entité `musicArtist` ne renvoie ni illustration ni label : un second
-  /// appel sur `entity=album` récupère la pochette de son résultat le plus
-  /// pertinent (1000x1000, voir ItunesArtwork) et son `copyright`
-  /// ("℗ 2001 Daft Life Limited") — le proxy le plus proche d'un label/maison
-  /// de disques disponible sans clé API supplémentaire. Échec silencieux :
-  /// l'en-tête reste utilisable sans ces deux informations.
-  Future<({String? artworkUrl, String? label})> _fetchRepresentativeAlbumInfo(String artistName) async {
+    // La discographie d'abord : la page la demande de toute façon, et elle passe
+    // ainsi devant le genre dans la file des requêtes.
+    OnlineAlbumResult? album;
     try {
-      final Map<String, dynamic>? albumResult = await _searchFirst(artistName, entity: 'album');
-      final String? artworkUrl100 = albumResult?['artworkUrl100'] as String?;
-      return (
-        artworkUrl: artworkUrl100 == null ? null : ItunesArtwork.upgrade(artworkUrl100),
-        label: LabelCleaner.clean(albumResult?['copyright'] as String?),
-      );
-    } catch (_) {
-      return (artworkUrl: null, label: null);
+      final List<OnlineAlbumResult> albums = await _artistAlbums(artistName);
+      if (albums.isNotEmpty) album = albums.first;
+    } catch (error, stack) {
+      // L'en-tête reste utile sans pochette ni label.
+      recordError('Catalogue', error, stack);
     }
-  }
 
-  Future<Map<String, dynamic>?> _searchFirst(String term, {required String entity}) async {
-    // Réponse décodée manuellement : l'API iTunes Search renvoie du JSON
-    // avec `Content-Type: text/javascript`, que Dio ne reconnaît pas comme
-    // JSON et laisse donc en String brute plutôt que de la parser en Map.
-    final Response<String> response = await _dio.get<String>(
-      'https://itunes.apple.com/search',
-      queryParameters: {'term': term, 'entity': entity, 'limit': 1},
-    );
-
-    final Map<String, dynamic> body = jsonDecode(response.data ?? '{}') as Map<String, dynamic>;
-    final List<dynamic>? results = body['results'] as List<dynamic>?;
-    if (results == null || results.isEmpty) return null;
-    return results.first as Map<String, dynamic>;
+    final artist = await _metadataApiClient.searchArtist(artistName, retryOnFailure: false);
+    return _metadataCache[artistName] =
+        artist == null ? null : ArtistMetadata(genre: artist.genre, artworkUrl: album?.artworkUrl, label: album?.label);
   }
 }

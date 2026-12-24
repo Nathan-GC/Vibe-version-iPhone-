@@ -72,6 +72,7 @@ void main() {
             coverImagePath: const Value('$_oldRoot/Documents/Music/AppFolder/playlist_covers/p1.jpg'),
             customBackgroundImagePath: const Value('$_oldRoot/Documents/Music/AppFolder/vibe_backgrounds/p1.png'),
             customBackgroundVideoPath: const Value('$_oldRoot/Documents/Music/AppFolder/vibe_backgrounds/p1.mov'),
+            windowBackgroundImagePath: const Value('$_oldRoot/Documents/Music/AppFolder/window_backgrounds/p1.jpg'),
           ));
 
       final int updated = await SandboxPathRelocator(db).relocateTo(_newRoot);
@@ -84,16 +85,21 @@ void main() {
       expect(playlist.coverImagePath, '$_newRoot/Documents/Music/AppFolder/playlist_covers/p1.jpg');
       expect(playlist.customBackgroundImagePath, '$_newRoot/Documents/Music/AppFolder/vibe_backgrounds/p1.png');
       expect(playlist.customBackgroundVideoPath, '$_newRoot/Documents/Music/AppFolder/vibe_backgrounds/p1.mov');
+      expect(playlist.windowBackgroundImagePath, '$_newRoot/Documents/Music/AppFolder/window_backgrounds/p1.jpg');
     });
 
     test('moves blacklisted files too, so an app update never re-imports them', () async {
       await insertTrack('a', '$_oldRoot/Documents/a.mp3');
+      await repository.updateCoverArtPath('a', '$_oldRoot/Documents/Music/AppFolder/track_covers/a.jpg');
       final Track track = await (db.select(db.tracks)..where((t) => t.id.equals('a'))).getSingle();
       await BlacklistRepository(db).blacklist([track], reason: BlacklistReason.manual);
 
       await SandboxPathRelocator(db).relocateTo(_newRoot);
 
       expect(await repository.isBlacklisted(filePath: '$_newRoot/Documents/a.mp3'), isTrue);
+      final BlacklistedTrack hidden = await db.select(db.blacklistedTracks).getSingle();
+      expect(hidden.trackSnapshot, contains('$_newRoot/Documents/Music/AppFolder/track_covers/a.jpg'));
+      expect(hidden.trackSnapshot, isNot(contains(_oldRoot)));
       await insertTrack('a', '$_newRoot/Documents/a.mp3'); // synchro du dossier Fichiers après la mise à jour
       expect(await repository.findById('a'), isNull);
     });

@@ -55,7 +55,7 @@ void main() {
     return ProviderScope(
       overrides: [
         appDatabaseProvider.overrideWithValue(db),
-        previewPlayerControllerProvider.overrideWithValue(null),
+        previewPlayerControllerProvider.overrideWithBuild((_, __) => null),
       ],
       child: MaterialApp(
         home: Scaffold(

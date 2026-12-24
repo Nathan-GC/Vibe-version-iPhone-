@@ -131,12 +131,15 @@ TestFlight / App Store : il faut une archive signée par une Team payante.
 | 9 | Vibes Space (nébuleuse) et Neon (pluie) | Shaders animés, pas d'écran noir |
 | 10 | Encoche / Dynamic Island | Aucun contenu masqué ; feuilles tirées au maximum sous la zone sûre |
 | 11 | Export JSON d'une playlist | Sélecteur d'export iOS ; fichier visible dans Fichiers |
-| 12 | Mise à jour de l'app (réinstaller une nouvelle version) | Bibliothèque, pochettes et fonds de Vibe toujours présents |
+| 12 | Mise à jour de l'app (réinstaller une nouvelle version) | Bibliothèque, pochettes, fonds de Vibe et image de « Behind the window » toujours présents |
 | 13 | Paramètres › Confidentialité désactivé, puis déposer un MP3 non tagué dans Fichiers | Morceau ajouté, aucun enrichissement (reste « À enrichir ») |
 | 14 | Éditeur d'un morceau › onglet MusicBrainz | Suggestions et pochettes Cover Art Archive affichées |
 | 15 | Zap rapide : 5 × Suivant (Lecteur, puis Centre de contrôle) | Avance de 5 titres, un seul chargement audio, aucune cascade |
 | 16 | Import / Export : importer un `.csv`, exporter une playlist au format Tune My Music, puis « Ouvrir Tune My Music » | Playlist créée, titres absents grisés ; étapes du site affichées après l'export ; le site s'ouvre dans Safari (code Swift de `vibe_power` jamais compilé avant ce test) |
 | 17 | Paramètres › Légal | Textes iOS (trousseau, autorisations iOS, suppression de l'app) |
+| 18 | Démarrage : musique lancée depuis l'écran verrouillé ou un casque, app fermée | Lecture au premier appui (`AudioService.init` part maintenant après l'affichage de l'interface) |
+| 19 | Import d'un gros dossier (silences lus par FFmpeg, 4 fichiers à la fois) | Interface fluide, progression, titres présents même si l'app est quittée en cours de route |
+| 20 | Paramètres › Journal des erreurs, après un fichier abîmé déposé dans Fichiers | Une entrée « Import », sans nom de titre ni chemin complet ; « Copier » et « Effacer » fonctionnent |
 
 Tester la tâche de purge en arrière-plan (app lancée depuis Xcode, mise en pause dans
 le débogueur), puis reprendre l'exécution :

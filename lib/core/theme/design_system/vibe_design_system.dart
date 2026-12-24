@@ -8,9 +8,6 @@ abstract final class AppRadii {
   /// Cartes (PlaylistCard, SuggestionCard...) et modales/bottom sheets.
   static const double card = 16;
 
-  /// Variante plus resserrée pour les petits éléments (miniatures, chips).
-  static const double cardCompact = 12;
-
   /// Boutons d'action principale et badges — assez grand pour dépasser la
   /// moitié de la hauteur d'un bouton standard et donner une forme pleinement
   /// arrondie ("Pill") quel que soit son padding.
@@ -23,10 +20,6 @@ abstract final class AppRadii {
 abstract final class AppShapes {
   static const RoundedRectangleBorder card = RoundedRectangleBorder(
     borderRadius: BorderRadius.all(Radius.circular(AppRadii.card)),
-  );
-
-  static const RoundedRectangleBorder cardCompact = RoundedRectangleBorder(
-    borderRadius: BorderRadius.all(Radius.circular(AppRadii.cardCompact)),
   );
 
   static const RoundedRectangleBorder pill = RoundedRectangleBorder(

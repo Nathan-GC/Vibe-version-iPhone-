@@ -1,8 +1,9 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:dio/dio.dart';
 
-import '../../identity/track_match_key.dart' show normalizeTrackTitle;
+import '../../identity/track_match_key.dart' show normalizeArtistName, normalizeTrackTitle;
 import '../../shared/text/title_cleaner.dart';
 import '../../storage/database/release_date.dart';
 import '../../storage/metadata_extractor/artist_name_normalizer.dart';
@@ -45,10 +46,21 @@ String songTitleKey(String title) {
 /// Recherche publique de morceaux via l'API iTunes Search (`entity=song`,
 /// sans clé requise) — utilisé par la recherche unifiée (Étape 4) quand
 /// aucun résultat local n'existe, et par le moteur de suggestions globales.
+///
+/// Une seule instance dans l'app (`metadataApiClientProvider`) : c'est elle qui
+/// tient le débit, tous appelants confondus.
+///
+/// Partout, `retryOnFailure: false` veut dire « quelqu'un attend devant
+/// l'écran » : une seule tentative, qui passe devant les demandes de fond.
 class MetadataApiClient {
-  MetadataApiClient({Dio? dio}) : _dio = dio ?? createAppDio();
+  MetadataApiClient({Dio? dio, DateTime Function()? now, Future<void> Function(Duration duration)? wait})
+      : _dio = dio ?? createAppDio(),
+        _now = now ?? DateTime.now,
+        _wait = wait ?? Future<void>.delayed;
 
   final Dio _dio;
+  final DateTime Function() _now;
+  final Future<void> Function(Duration duration) _wait;
 
   // Nombre de tentatives et délais entre elles pour les échecs réseau
   // transitoires (timeout, coupure Wi-Fi/passage en 4G) — sans clé API,
@@ -97,19 +109,20 @@ class MetadataApiClient {
   // fenêtre de `_burst × 3 s`, soit le même débit moyen (~20 req/min).
   static const int _burst = 2;
 
-  /// Créneaux d'envoi des [_burst] dernières requêtes réservées.
-  final List<DateTime> _recentSlots = [];
+  /// Instants des [_burst] derniers envois.
+  final List<DateTime> _recentSends = [];
+
+  /// Demandes en attente d'envoi : l'écran d'abord, le fond ensuite.
+  final List<Completer<void>> _screenQueue = [];
+  final List<Completer<void>> _backgroundQueue = [];
+  bool _dispatching = false;
 
   /// `cancelToken` : annule la requête HTTP précédente encore en vol quand
   /// l'utilisateur retape avant qu'elle n'ait répondu (autocomplétion —
   /// évite d'afficher une réponse obsolète après une réponse plus récente).
   ///
-  /// `retryOnFailure` (défaut `true`) : passé à `false` par l'enrichissement
-  /// automatique du premier scan (voir `OnboardingScanController.start` /
-  /// `TrackAutoEnricher.enrichTrack(singleAttempt: true)`), qui exige
-  /// exactement une requête par morceau — sans quoi un blocage de débit
-  /// iTunes en tout début de scan geler l'écran d'onboarding le temps des
-  /// reprises internes ci-dessous (jusqu'à plusieurs minutes chacune).
+  /// `retryOnFailure` (défaut `true`) : reprises patientes en cas d'échec, pour
+  /// le travail de fond (jusqu'à plusieurs minutes sur un blocage de débit).
   ///
   /// `country` (code de store à deux lettres, ex. `US`/`FR`) : envoyé tel quel
   /// en paramètre `country` quand il est renseigné. iTunes interroge par
@@ -171,6 +184,8 @@ class MetadataApiClient {
       'https://itunes.apple.com/search',
       queryParameters: {'term': term, 'media': 'music', 'entity': 'song', 'limit': limit},
       cancelToken: cancelToken,
+      // L'éditeur seul l'appelle, sous les yeux de quelqu'un.
+      retryOnFailure: false,
     );
 
     final Map<String, dynamic> body = jsonDecode(response.data ?? '{}') as Map<String, dynamic>;
@@ -190,7 +205,6 @@ class MetadataApiClient {
   Future<List<OnlineTrackResult>> searchByArtist(
     String artistName, {
     int limit = 10,
-    CancelToken? cancelToken,
     bool retryOnFailure = true,
   }) async {
     if (artistName.trim().isEmpty) return const [];
@@ -198,7 +212,6 @@ class MetadataApiClient {
     final Response<String> response = await _getWithRetry(
       'https://itunes.apple.com/search',
       queryParameters: {'term': artistName, 'entity': 'song', 'attribute': 'artistTerm', 'limit': limit},
-      cancelToken: cancelToken,
       retryOnFailure: retryOnFailure,
     );
 
@@ -215,13 +228,11 @@ class MetadataApiClient {
   /// ceux où il n'est qu'invité sont compris, à l'appelant de trier.
   Future<List<OnlineTrackResult>> lookupArtistSongs(
     int artistId, {
-    CancelToken? cancelToken,
     bool retryOnFailure = true,
   }) async {
     final Response<String> response = await _getWithRetry(
       'https://itunes.apple.com/lookup',
       queryParameters: {'id': artistId, 'entity': 'song', 'limit': 200},
-      cancelToken: cancelToken,
       retryOnFailure: retryOnFailure,
     );
 
@@ -234,26 +245,44 @@ class MetadataApiClient {
         .toList();
   }
 
+  /// Fiche `musicArtist` au nom exact [artistName] (accents et ponctuation à
+  /// part), pour son genre — `null` quand iTunes n'a qu'un homonyme approchant.
+  Future<({String? genre})?> searchArtist(String artistName, {bool retryOnFailure = true}) async {
+    final Response<String> response = await _getWithRetry(
+      'https://itunes.apple.com/search',
+      queryParameters: {'term': artistName, 'entity': 'musicArtist', 'limit': 5},
+      retryOnFailure: retryOnFailure,
+    );
+
+    final Map<String, dynamic> body = jsonDecode(response.data ?? '{}') as Map<String, dynamic>;
+    final List<dynamic> results = body['results'] as List<dynamic>? ?? const [];
+    for (final Map<String, dynamic> json in results.cast<Map<String, dynamic>>()) {
+      if (_isExactArtist(json, artistName)) return (genre: json['primaryGenreName'] as String?);
+    }
+    return null;
+  }
+
   /// Discographie complète d'un artiste ("Discographie & Albums", Profil
   /// Artiste) — mêmes réserves sur `attribute=artistTerm` que [searchByArtist].
   Future<List<OnlineAlbumResult>> searchAlbumsByArtist(
     String artistName, {
     int limit = 20,
-    CancelToken? cancelToken,
+    bool retryOnFailure = true,
   }) async {
     if (artistName.trim().isEmpty) return const [];
 
     final Response<String> response = await _getWithRetry(
       'https://itunes.apple.com/search',
       queryParameters: {'term': artistName, 'entity': 'album', 'attribute': 'artistTerm', 'limit': limit},
-      cancelToken: cancelToken,
+      retryOnFailure: retryOnFailure,
     );
 
     final Map<String, dynamic> body = jsonDecode(response.data ?? '{}') as Map<String, dynamic>;
     final List<dynamic> results = body['results'] as List<dynamic>? ?? const [];
     return results
         .cast<Map<String, dynamic>>()
-        .where((json) => _isExactArtist(json, artistName))
+        // Sans identifiant, l'album ne s'ouvre pas : il ne doit pas vider la liste.
+        .where((json) => json['collectionId'] is int && _isExactArtist(json, artistName))
         .map(_mapAlbum)
         .toList();
   }
@@ -261,11 +290,14 @@ class MetadataApiClient {
   /// Morceaux d'un album via `/lookup` (id de collection connu, voir
   /// [OnlineAlbumResult.collectionId]) — `results[0]` est la collection
   /// elle-même, les morceaux suivent, dans le même format que `entity=song`.
-  Future<List<OnlineTrackResult>> fetchCollectionTracks(int collectionId, {CancelToken? cancelToken}) async {
+  Future<List<OnlineTrackResult>> fetchCollectionTracks(
+    int collectionId, {
+    bool retryOnFailure = true,
+  }) async {
     final Response<String> response = await _getWithRetry(
       'https://itunes.apple.com/lookup',
       queryParameters: {'id': collectionId, 'entity': 'song'},
-      cancelToken: cancelToken,
+      retryOnFailure: retryOnFailure,
     );
 
     final Map<String, dynamic> body = jsonDecode(response.data ?? '{}') as Map<String, dynamic>;
@@ -298,7 +330,7 @@ class MetadataApiClient {
     int rateLimitAttempt = 0;
 
     while (true) {
-      await _throttle();
+      await _turn(urgent: !retryOnFailure, cancelToken: cancelToken);
       try {
         return await _dio.get<String>(path, queryParameters: queryParameters, cancelToken: cancelToken);
       } on DioException catch (e) {
@@ -306,34 +338,53 @@ class MetadataApiClient {
 
         if (_isRateLimited(e)) {
           if (rateLimitAttempt >= _rateLimitRetryDelays.length) rethrow;
-          await Future.delayed(_rateLimitRetryDelays[rateLimitAttempt]);
+          await _wait(_rateLimitRetryDelays[rateLimitAttempt]);
           rateLimitAttempt++;
           continue;
         }
 
         if (!_isTransient(e) || genericAttempt >= _maxAttempts - 1) rethrow;
-        await Future.delayed(_retryDelays[genericAttempt]);
+        await _wait(_retryDelays[genericAttempt]);
         genericAttempt++;
       }
     }
   }
 
+  /// Rend la main quand la requête peut partir. Le créneau n'est pris qu'à
+  /// l'envoi : une demande annulée en attendant quitte la file sans rien coûter.
+  Future<void> _turn({required bool urgent, CancelToken? cancelToken}) {
+    if (cancelToken != null && cancelToken.isCancelled) return Future.error(cancelToken.cancelError!);
+    final Completer<void> turn = Completer<void>();
+    final List<Completer<void>> queue = urgent ? _screenQueue : _backgroundQueue;
+    queue.add(turn);
+    cancelToken?.whenCancel.then((DioException error) {
+      if (queue.remove(turn)) turn.completeError(error);
+    });
+    _dispatch();
+    return turn.future;
+  }
+
   /// Débit moyen d'une requête toutes les [_minIntervalBetweenRequests], tous
   /// appelants confondus, avec des rafales de [_burst] (catalogues US + FR
-  /// simultanés). Le créneau est RÉSERVÉ avant toute attente : deux appels
-  /// concurrents lisaient auparavant le même horodatage et partaient
-  /// ensemble, doublant le débit réel et le risque de blocage 403.
-  Future<void> _throttle() async {
-    final DateTime now = DateTime.now();
-    DateTime slot = now;
-    if (_recentSlots.length >= _burst) {
-      final DateTime windowEnd = _recentSlots[_recentSlots.length - _burst].add(_minIntervalBetweenRequests * _burst);
-      if (windowEnd.isAfter(slot)) slot = windowEnd;
+  /// simultanés).
+  Future<void> _dispatch() async {
+    if (_dispatching) return;
+    _dispatching = true;
+    while (_screenQueue.isNotEmpty || _backgroundQueue.isNotEmpty) {
+      if (_recentSends.length >= _burst) {
+        final Duration window = _minIntervalBetweenRequests * _burst;
+        final Duration delay = window - _now().difference(_recentSends.first);
+        // Une fenêtre au plus : l'heure du téléphone a pu reculer entre-temps.
+        if (delay > Duration.zero) await _wait(delay > window ? window : delay);
+      }
+      // Choisie après l'attente : une demande d'écran arrivée entre-temps passe devant.
+      final List<Completer<void>> queue = _screenQueue.isNotEmpty ? _screenQueue : _backgroundQueue;
+      if (queue.isEmpty) break; // tout a été annulé pendant l'attente
+      _recentSends.add(_now());
+      if (_recentSends.length > _burst) _recentSends.removeAt(0);
+      queue.removeAt(0).complete();
     }
-    _recentSlots.add(slot);
-    if (_recentSlots.length > _burst) _recentSlots.removeAt(0);
-    final Duration wait = slot.difference(now);
-    if (wait > Duration.zero) await Future.delayed(wait);
+    _dispatching = false;
   }
 
   /// iTunes signale son blocage de débit par un 403 (pas le 429 standard,
@@ -365,7 +416,11 @@ class MetadataApiClient {
 
   bool _isExactArtist(Map<String, dynamic> json, String artistName) {
     final String? resultArtist = json['artistName'] as String?;
-    return resultArtist != null && resultArtist.toLowerCase() == artistName.trim().toLowerCase();
+    if (resultArtist == null) return false;
+    final String key = normalizeArtistName(artistName);
+    // Un nom tout en ponctuation (« !!! ») se compare tel quel.
+    if (key.isEmpty) return resultArtist.trim().toLowerCase() == artistName.trim().toLowerCase();
+    return normalizeArtistName(resultArtist) == key;
   }
 
   OnlineAlbumResult _mapAlbum(Map<String, dynamic> json) {
@@ -375,11 +430,9 @@ class MetadataApiClient {
     return OnlineAlbumResult(
       collectionId: json['collectionId'] as int,
       title: json['collectionName'] as String? ?? '',
-      artist: json['artistName'] as String? ?? '',
       releaseYear: (releaseDate != null && releaseDate.length >= 4) ? int.tryParse(releaseDate.substring(0, 4)) : null,
       artworkUrl: artworkUrl100 == null ? null : ItunesArtwork.upgrade(artworkUrl100),
       label: LabelCleaner.clean(json['copyright'] as String?),
-      trackCount: json['trackCount'] as int?,
     );
   }
 

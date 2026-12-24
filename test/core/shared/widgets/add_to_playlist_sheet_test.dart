@@ -149,10 +149,8 @@ void main() {
       }
     });
     await openSheet(tester);
-    List<String> titles() => tester
-        .widgetList<ListTile>(find.byType(ListTile))
-        .map((tile) => (tile.title! as Text).data!)
-        .toList();
+    List<String> titles() =>
+        tester.widgetList<ListTile>(find.byType(ListTile)).map((tile) => (tile.title! as Text).data!).toList();
     expect(titles(), isNot(contains('Liste 39')));
     await dragThumbToBottom(tester);
     // La longueur d'une liste paresseuse est estimée : un second coup finit la course.
@@ -160,6 +158,46 @@ void main() {
     await tester.dragFrom(Offset(list.right - 4, list.bottom - 20), Offset(0, list.height));
     await tester.pumpAndSettle();
     expect(titles(), contains('Liste 39'));
+    await dispose(tester);
+  });
+
+  testWidgets('a double tap closes the sheet once, never the page underneath', (tester) async {
+    await tester.pumpWidget(ProviderScope(
+      overrides: [appDatabaseProvider.overrideWithValue(db)],
+      child: const MaterialApp(home: Scaffold(body: Text('accueil'))),
+    ));
+    tester.state<NavigatorState>(find.byType(Navigator)).push(MaterialPageRoute<void>(
+          builder: (_) => Scaffold(
+            body: Builder(
+              builder: (context) =>
+                  TextButton(onPressed: () => AddToPlaylistSheet.show(context, 't1'), child: const Text('open')),
+            ),
+          ),
+        ));
+    await tester.pumpAndSettle();
+    await openSheetAgain(tester);
+
+    await tester.tap(find.text('Mix'));
+    await tester.tap(find.text('Mix'), warnIfMissed: false);
+    await settle(tester);
+
+    expect(find.text('open'), findsOneWidget);
+    expect((await rows(tester)).length, 1);
+
+    await dispose(tester);
+  });
+
+  testWidgets('a refused write closes the sheet and says so', (tester) async {
+    await tester.runAsync(() =>
+        db.customStatement("CREATE TRIGGER boom BEFORE INSERT ON playlist_tracks BEGIN SELECT RAISE(ABORT, 'x'); END"));
+    await openSheet(tester);
+
+    await tester.tap(find.text('Mix'));
+    await settle(tester);
+
+    expect(find.text('Ajout impossible, réessaie.'), findsOneWidget);
+    expect(find.byType(BottomSheet), findsNothing);
+
     await dispose(tester);
   });
 

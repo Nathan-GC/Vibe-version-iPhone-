@@ -6,8 +6,10 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../../../core/diagnostics/error_journal.dart';
 import '../../../../core/storage/database/library_category.dart';
 import '../../../../core/storage/database/track_repository.dart';
+import '../../../../core/storage/storage_manager/picked_file_cache.dart';
 import '../../data/library_providers.dart';
 import '../../data/quick_rename_service.dart';
 import 'quick_rename_preview_screen.dart';
@@ -29,7 +31,8 @@ class QuickRenameFlow {
   /// découpés UNIQUEMENT sur « feat. » (jamais sur `,` `&` `x`, d'où un « feat. »
   /// par invité), fichier partiel accepté tant que chaque titre garde son `id`,
   /// mélange avec / sans `id` refusé.
-  static const String aiPrompt = r'''Tu vas corriger les métadonnées d'une bibliothèque musicale exportée en JSON par l'application Vibe.
+  static const String aiPrompt =
+      r'''Tu vas corriger les métadonnées d'une bibliothèque musicale exportée en JSON par l'application Vibe.
 
 ## Ce que tu dois rendre
 - Le JSON corrigé, et UNIQUEMENT lui : pas de texte avant ou après, pas de balises ```, pas de commentaires.
@@ -70,6 +73,9 @@ Voici le fichier :''';
     final ScaffoldMessengerState messenger = ScaffoldMessenger.of(context);
     final GoRouter router = GoRouter.of(context);
     final NavigatorState navigator = Navigator.of(context, rootNavigator: true);
+    // `ref` appartient à la carte de playlist qui lance le flux et peut disparaître en route :
+    // le conteneur, lu avant le premier `await`, reste utilisable.
+    final ProviderContainer container = ProviderScope.containerOf(context, listen: false);
 
     final bool? go = await showDialog<bool>(context: context, builder: (_) => const _ExplanationDialog());
     if (go != true) return;
@@ -81,13 +87,16 @@ Voici le fichier :''';
     final String text;
     try {
       text = await File(path).readAsString();
-    } catch (error) {
+    } catch (error, stack) {
+      recordError('Renommage rapide', error, stack);
       messenger.showSnackBar(SnackBar(content: Text('Lecture du fichier impossible : $error')));
       return;
+    } finally {
+      await clearPickedFileCache();
     }
     if (!context.mounted) return;
 
-    final QuickRenameAnalysis analysis = await ref.read(quickRenameServiceProvider).analyze(text);
+    final QuickRenameAnalysis analysis = await container.read(quickRenameServiceProvider).analyze(text);
     if (!context.mounted) return;
     switch (analysis) {
       case QuickRenameFailure(:final String message):
@@ -103,7 +112,8 @@ Voici le fichier :''';
         if (plan.items.isEmpty) {
           final int same = plan.unchangedCount;
           messenger.showSnackBar(
-            SnackBar(content: Text('Aucun changement : $same titre${same > 1 ? 's' : ''} identique${same > 1 ? 's' : ''}.')),
+            SnackBar(
+                content: Text('Aucun changement : $same titre${same > 1 ? 's' : ''} identique${same > 1 ? 's' : ''}.')),
           );
           return;
         }
@@ -115,7 +125,7 @@ Voici le fichier :''';
           SnackBar(content: Text('$renamed titre${renamed > 1 ? 's' : ''} renommé${renamed > 1 ? 's' : ''}.')),
         );
         if (!context.mounted) return;
-        await _proposeReenrichment(context, ref, router, [for (final QuickRenameItem i in plan.items) i.trackId]);
+        await _proposeReenrichment(context, container, router, [for (final QuickRenameItem i in plan.items) i.trackId]);
     }
   }
 
@@ -123,7 +133,7 @@ Voici le fichier :''';
   /// pochette, genre) viennent encore de l'ancien nom.
   static Future<void> _proposeReenrichment(
     BuildContext context,
-    WidgetRef ref,
+    ProviderContainer container,
     GoRouter router,
     List<String> ids,
   ) async {
@@ -143,20 +153,17 @@ Voici le fichier :''';
         ],
       ),
     );
-    // `ref` appartient à la carte de playlist qui a lancé le flux : plus
-    // utilisable si elle a disparu pendant la fenêtre.
-    if (proceed != true || !context.mounted) return;
+    if (proceed != true) return;
 
-    await ref.read(trackRepositoryProvider).markForReenrichment(ids);
+    await container.read(trackRepositoryProvider).markForReenrichment(ids);
 
     // Requête posée AVANT la navigation : la Bibliothèque (route poussée, donc
     // montée à neuf) la consomme à son premier cadre ; si elle était déjà
     // montée, son écoute la reçoit. Filtre « À enrichir » pour voir la file.
-    final LibraryFilterController filter = ref.read(libraryFilterProvider.notifier);
-    if (ref.read(libraryFilterProvider).category != LibraryCategory.toEnrich) {
-      filter.toggleCategory(LibraryCategory.toEnrich);
+    if (container.read(libraryFilterProvider).category != LibraryCategory.toEnrich) {
+      container.read(libraryFilterProvider.notifier).toggleCategory(LibraryCategory.toEnrich);
     }
-    ref.read(enrichAllRequestProvider.notifier).request();
+    container.read(enrichAllRequestProvider.notifier).request();
     router.push('/space/library');
   }
 }

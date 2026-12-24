@@ -92,7 +92,7 @@ void main() {
         playerControllerProvider.overrideWith(_PausedPlayerController.new),
         playlistByIdProvider.overrideWith((ref, id) => Stream.value(playlist)),
         allPlaylistsProvider.overrideWith((ref) => Stream.value([playlist])),
-        queueTracksProvider.overrideWith((ref) async => const <Track>[]),
+        queueTracksProvider.overrideWith((ref) => const <Track>[]),
         trackAudioAnalysisProvider.overrideWith((ref, id) async {
           requested.add(id);
           return (envelope: Uint8List.fromList([255, 255]), estimatedBpm: 140);

@@ -22,11 +22,13 @@ import '../../carousels/presentation/artist_picker_sheet.dart';
 import '../../carousels/presentation/carousel_board.dart';
 import '../../playlists/data/playlist_providers.dart';
 import '../../playlists/data/playlist_repository.dart';
-import '../../playlists/domain/playlist_editor_entry.dart';
+import '../../playlists/domain/playlist_summary.dart';
+import '../../playlists/presentation/editor/playlist_editor_screen.dart';
 import '../data/autocomplete_providers.dart';
 import '../data/search_providers.dart';
 import '../domain/search_result.dart';
 import 'artist_profile_screen.dart';
+import 'catalog_error.dart';
 import 'owned_track_row.dart';
 
 /// Délai de debounce avant d'interroger l'autocomplétion — évite une requête
@@ -145,11 +147,13 @@ class _DiscoveryScreenState extends ConsumerState<DiscoveryScreen> {
                   emptyState: _NoArtistCarousel(),
                 )
               : results.when(
+                  // Après « Réessayer » : les squelettes, pas le message d'avant.
+                  skipLoadingOnRefresh: !results.hasError,
                   data: (data) => data.isEmpty
                       ? const Center(child: Text('Aucun résultat.'))
                       : _SearchResults(key: ValueKey(activeQuery), results: data),
                   loading: () => ListView(children: List.generate(6, (_) => const SkeletonLoader())),
-                  error: (error, _) => Center(child: Text('Erreur de recherche : $error')),
+                  error: (_, __) => Center(child: CatalogError(onRetry: () => ref.invalidate(searchResultsProvider))),
                 ),
     );
 
@@ -196,7 +200,7 @@ class _AutocompletePanel extends ConsumerWidget {
           ArtistSearchResult(:final artistName) =>
             _ArtistResult(name: artistName, onOpen: () => open(ArtistProfileScreen.locationFor(artistName))),
           PlaylistSearchResult(:final playlist) =>
-            _PlaylistResult(playlist: playlist, onEdit: () => open('/space/playlist/${playlist.id}/edit')),
+            _PlaylistResult(playlist: playlist, onEdit: () => open(PlaylistEditorScreen.locationFor(playlist.id))),
           TrackSearchResult(:final track) =>
             OwnedTrackRow(track: track, onTap: () => _playFromImported(context, ref, track), onChanged: refresh),
           // Avec l'artiste : le titre seul ne montrerait que les homonymes possédés.
@@ -311,7 +315,8 @@ Future<void> _playFromImported(BuildContext context, WidgetRef ref, Track track)
     tracks = [track, ...tracks];
     start = 0;
   }
-  await player.playPlaylist(kAllImportedPlaylistId, tracks, startIndex: start);
+  // Sans attendre le chargement du fichier : le lecteur montre déjà le titre.
+  unawaited(player.playPlaylist(kAllImportedPlaylistId, tracks, startIndex: start));
   if (context.mounted) openPlayer(context, ref);
 }
 
@@ -377,7 +382,7 @@ class _SearchResultsState extends ConsumerState<_SearchResults> {
                 final Playlist playlist = playlists[index].playlist;
                 return _PlaylistResult(
                   playlist: playlist,
-                  onEdit: () => _open('/space/playlist/${playlist.id}/edit'),
+                  onEdit: () => _open(PlaylistEditorScreen.locationFor(playlist.id)),
                 );
               },
             ),
@@ -437,10 +442,10 @@ class _PlaylistResult extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final List<PlaylistEditorEntry>? entries = ref.watch(playlistEditorEntriesProvider(playlist.id)).value;
+    final PlaylistSummary? summary = ref.watch(playlistSummary(playlist.id));
     return TrackRow(
       title: playlist.title,
-      subtitle: entries == null ? '' : playlistCountLabel(entries),
+      subtitle: summary == null ? '' : playlistSummaryLabel(summary),
       cover: SizedBox.square(
         dimension: 48,
         child: PlaylistCoverImage(playlist: playlist, borderRadius: const BorderRadius.all(Radius.circular(4))),

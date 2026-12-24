@@ -35,6 +35,24 @@ void main() {
       expect(r.requiresUserReview, isTrue);
     });
 
+    test('does not take a zero-padded track number followed by " - " for the artist', () {
+      final r = sanitizer.sanitizeFilename('01 - Give Life Back to Music.mp3');
+      expect(r.artist, 'Unknown');
+      expect(r.title, 'Give Life Back to Music');
+      expect(r.requiresUserReview, isTrue);
+    });
+
+    test('splits the artist and title that follow a zero-padded track number', () {
+      final r = sanitizer.sanitizeFilename('07 - Daft Punk - Get Lucky.mp3');
+      expect(r.artist, 'Daft Punk');
+      expect(r.title, 'Get Lucky');
+      expect(r.requiresUserReview, isFalse);
+    });
+
+    test('keeps a number without leading zero as the artist (112, 311)', () {
+      expect(sanitizer.sanitizeFilename('112 - Peaches and Cream.mp3').artist, '112');
+    });
+
     test('does not strip a decimal number glued to text as a track prefix', () {
       // "104.5" est une fréquence radio, pas un numéro de piste.
       final r = sanitizer.sanitizeFilename('104.5SkyFM-skychaser(edit).m4a');

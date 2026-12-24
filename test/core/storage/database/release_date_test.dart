@@ -46,6 +46,8 @@ void main() {
     expect(parseReleaseDate('1975-10-31T12:00:00Z'), '1975-10-31');
     expect(parseReleaseDate('1975-10'), '1975-10');
     expect(parseReleaseDate('1975'), '1975');
+    expect(parseReleaseDate('19751031'), '1975');
+    expect(parseReleaseDate('1975/10/31'), '1975');
     expect(parseReleaseDate('197'), isNull);
     expect(parseReleaseDate('31/10/1975'), isNull);
     expect(parseReleaseDate(''), isNull);

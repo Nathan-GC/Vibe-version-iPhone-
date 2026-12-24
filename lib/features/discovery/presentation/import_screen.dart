@@ -55,7 +55,7 @@ class _ImportScreenState extends ConsumerState<ImportScreen> {
           title: const Text('Import / Export'),
           bottom: const TabBar(tabs: [Tab(text: 'Playlists'), Tab(text: 'Titres')]),
         ),
-        body: TabBarView(children: [_playlists(context), const ImportedTracksTab()]),
+        body: TabBarView(children: [_playlists(context), const _VisibleTab(index: 1, child: ImportedTracksTab())]),
         bottomNavigationBar: const MiniPlayer(),
       ),
     );
@@ -125,6 +125,25 @@ class _ImportScreenState extends ConsumerState<ImportScreen> {
           ),
         ],
       ),
+    );
+  }
+}
+
+/// Onglet gardé en mémoire : caché, ses flux sont mis en pause (Riverpod suit [TickerMode]).
+class _VisibleTab extends StatelessWidget {
+  const _VisibleTab({required this.index, required this.child});
+
+  final int index;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final Animation<double> position = DefaultTabController.of(context).animation!;
+    return AnimatedBuilder(
+      animation: position,
+      // Visible dès que le glissement commence.
+      builder: (_, child) => TickerMode(enabled: (position.value - index).abs() < 1, child: child!),
+      child: child,
     );
   }
 }

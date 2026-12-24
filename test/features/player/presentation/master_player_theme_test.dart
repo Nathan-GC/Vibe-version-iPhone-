@@ -63,7 +63,7 @@ void main() {
         playerControllerProvider.overrideWith(_PlayingPlayerController.new),
         playlistByIdProvider.overrideWith((ref, id) => Stream.value(playlist)),
         allPlaylistsProvider.overrideWith((ref) => Stream.value([playlist])),
-        queueTracksProvider.overrideWith((ref) async => const <Track>[]),
+        queueTracksProvider.overrideWith((ref) => const <Track>[]),
       ],
       child: MaterialApp(theme: identity, home: const MasterPlayerScreen()),
     ));
@@ -96,7 +96,7 @@ void main() {
         playerControllerProvider.overrideWith(_PlayingPlayerController.new),
         playlistByIdProvider.overrideWith((ref, id) => const Stream<Playlist?>.empty()),
         allPlaylistsProvider.overrideWith((ref) => Stream.value([playlist])),
-        queueTracksProvider.overrideWith((ref) async => const <Track>[]),
+        queueTracksProvider.overrideWith((ref) => const <Track>[]),
       ],
       child: const MaterialApp(home: MasterPlayerScreen()),
     ));

@@ -207,4 +207,45 @@ void main() {
 
     await h.teardown(tester);
   });
+
+  /// La base refuse d'écrire la playlist « Boom ».
+  Future<void> refuseBoom(WidgetTester tester) => tester.runAsync(() => h.db.customStatement(
+      "CREATE TRIGGER boom BEFORE INSERT ON playlists WHEN NEW.title = 'Boom' BEGIN SELECT RAISE(ABORT, 'x'); END"));
+
+  testWidgets('several playlists: a failing one does not stop the others, and the message counts it', (tester) async {
+    await refuseBoom(tester);
+    await h.pumpImport(tester);
+
+    await h.importFile(tester, 'all.spotdl', spotdl([('Boom', 'A', 'One'), ('Road', 'B', 'Two')]));
+    await h.tap(tester, find.widgetWithText(FilledButton, 'Importer'));
+
+    expect((await h.playlists(tester)).map((p) => p.title), ['Road']);
+    expect(find.text('1 playlist ajoutée — 0 titre, 1 grisé. 1 non importée.'), findsOneWidget);
+
+    await h.teardown(tester);
+  });
+
+  testWidgets('a single playlist that cannot be written says so', (tester) async {
+    await refuseBoom(tester);
+    await h.pumpImport(tester);
+
+    await h.importFile(tester, 'Boom.spotdl', spotdl([('Boom', 'A', 'One')]));
+    await h.tap(tester, find.textContaining('Importer ·'));
+
+    expect(find.text('Import impossible, réessaie.'), findsOneWidget);
+    expect(await h.playlists(tester), isEmpty);
+
+    await h.teardown(tester);
+  });
+
+  testWidgets('a system picker that fails says so', (tester) async {
+    await h.pumpImport(tester);
+    h.picker.pickFails = true;
+
+    await h.tap(tester, find.text('Choisir un fichier'));
+
+    expect(find.text('Impossible de lire ce fichier.'), findsOneWidget);
+
+    await h.teardown(tester);
+  });
 }

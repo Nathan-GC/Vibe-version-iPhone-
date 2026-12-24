@@ -120,7 +120,9 @@ void main() {
     addTearDown(db.close);
     final List<Playlist> carousel = await CarouselRepository(db).watchPlaylists(kMyPlaylistsCarouselId).first;
     expect(carousel.map((p) => p.id), expectedOrder);
-    expect({for (final Playlist p in carousel) p.id: p.vibeStyle}, {
+    expect({
+      for (final Playlist p in carousel) p.id: p.vibeStyle
+    }, {
       'liked-tracks': VibePreset.retro,
       'all-imported-tracks': VibePreset.newOled,
       'local-2': VibePreset.retro,
@@ -170,9 +172,11 @@ void main() {
     expect(vibeDefault(upgraded), "TEXT notnull=1 default='minimal' pk=0");
     expect(vibeDefault(created), "TEXT notnull=1 default='newOled' pk=0");
     expect(upgraded, created);
-    expect(created.keys,
-        containsAll(['table carousels', 'table carousel_items', 'index idx_playlist_tracks_track_id']));
+    expect(
+        created.keys, containsAll(['table carousels', 'table carousel_items', 'index idx_playlist_tracks_track_id']));
     expect(created['index idx_playlist_tracks_track_id'], ['playlist_tracks', 'track_id']);
+    // Les titres attendus d'une playlist se comptent sans parcourir toute la table.
+    expect(created['index idx_playlist_missing_tracks_playlist_id'], ['playlist_missing_tracks', 'playlist_id']);
 
     expect(readRows(fresh, 'SELECT * FROM carousels'), [
       {'id': 'my-playlists', 'kind': 'playlists', 'title': 'Mes playlists', 'position': 0},
@@ -190,6 +194,33 @@ void main() {
     expect((await db.select(db.playlists).getSingle()).vibeStyle, VibePreset.newOled);
   });
 
+  test('the decade written in place of a missing genre is removed, a genre chosen by hand never is', () async {
+    createV22Database(dbFile, fill: (raw) {
+      for (final (String id, String tags, String status) in const [
+        ('decade', '["Années 1990"]', 'enrichedAutoMusicBrainz'),
+        ('decade-first', '["Années 2000","Rock","Énergique"]', 'enrichedAutoItunes'),
+        ('genre', '["Rock","Années 2000"]', 'enrichedAutoItunes'),
+        ('file-genre', '["Années 80"]', 'pending'),
+        ('by-hand', '["Années 1990"]', 'enrichedManualEdit'),
+      ]) {
+        insertTrack(raw, id);
+        raw.execute('UPDATE tracks SET tags = ?, enrichment_status = ? WHERE id = ?', [tags, status, id]);
+      }
+    });
+
+    await upgrade(dbFile);
+
+    expect({
+      for (final Map<String, Object?> row in readRows(dbFile, 'SELECT id, tags FROM tracks')) row['id']: row['tags']
+    }, {
+      'decade': '[]',
+      'decade-first': '["Rock","Énergique"]',
+      'genre': '["Rock","Années 2000"]',
+      'file-genre': '["Années 80"]',
+      'by-hand': '["Années 1990"]',
+    });
+  });
+
   test('reopening keeps the user\'s carousel title and order', () async {
     createV22Database(dbFile, fill: fillV22Library);
     await upgrade(dbFile);
@@ -205,8 +236,7 @@ void main() {
     expect(carouselItems(dbFile).map((item) => item.$1), expectedOrder);
   });
 
-  test('an upgrade that fails half-way leaves the database untouched at v22, and succeeds on the next open',
-      () async {
+  test('an upgrade that fails half-way leaves the database untouched at v22, and succeeds on the next open', () async {
     createV22Database(dbFile, fill: fillV22Library);
     final Database raw = sqlite3.open(dbFile.path);
     raw.execute("CREATE TRIGGER boom BEFORE UPDATE ON playlists BEGIN SELECT RAISE(ABORT, 'boom'); END");
@@ -215,8 +245,8 @@ void main() {
     final Map<String, List<Map<String, Object?>>> rows = dump(dbFile);
 
     final AppDatabase failing = openDatabase(dbFile);
-    await expectLater(failing.select(failing.playlists).get(),
-        throwsA(predicate<Object>((error) => '$error'.contains('boom'))));
+    await expectLater(
+        failing.select(failing.playlists).get(), throwsA(predicate<Object>((error) => '$error'.contains('boom'))));
     await failing.close();
 
     expect(readUserVersion(dbFile), 22);
@@ -238,8 +268,8 @@ void main() {
     // lisent « version 22 » puis attendent toutes les deux pour migrer.
     final Database holder = sqlite3.open(dbFile.path);
     holder.execute('BEGIN IMMEDIATE');
-    AppDatabase connect() => AppDatabase.forTesting(
-        NativeDatabase.createInBackground(dbFile, setup: AppDatabase.configureConnection));
+    AppDatabase connect() =>
+        AppDatabase.forTesting(NativeDatabase.createInBackground(dbFile, setup: AppDatabase.configureConnection));
     final AppDatabase app = connect();
     final AppDatabase background = connect();
     addTearDown(() async {
@@ -310,6 +340,10 @@ void main() {
       trackSnapshot: v22Snapshot.replaceFirst('"title":"Caché",', ''),
     );
 
-    expect(() => BlacklistRepository.trackKeyOf(broken), throwsA(isA<TypeError>()));
+    // La clé reste lisible, les autres imports continuent ; la restauration, elle, le signale.
+    expect(BlacklistRepository.trackKeyOf(broken), 'hidden');
+    final AppDatabase db = openDatabase(dbFile);
+    addTearDown(db.close);
+    await expectLater(BlacklistRepository(db).restore(broken), throwsA(isA<TypeError>()));
   });
 }

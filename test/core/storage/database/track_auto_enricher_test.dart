@@ -295,7 +295,8 @@ void main() {
     expect(track!.title, 'Beyoncé');
     expect(track.artists, ['Halo']);
     expect(track.album, isEmpty);
-    expect(track.enrichmentAttempts, 1, reason: 'recherche aboutie sans correspondance exploitable : tentative comptée');
+    expect(track.enrichmentAttempts, 1,
+        reason: 'recherche aboutie sans correspondance exploitable : tentative comptée');
   });
 
   test('E4: no inversion when the local title carries a version keyword the candidate lacks', () async {
@@ -344,14 +345,28 @@ void main() {
     expect(track.artists, ['Daft Punk']);
   });
 
-  test('sends the repaired text in the query but leaves the stored title/artist untouched', () async {
+  test('a legitimate « Ç » is searched as typed, never repaired when it is found', () async {
+    await insertTrack(id: 't1', title: 'Ça plane pour moi', artists: ['Plastic Bertrand']);
+    final client = _CatalogMetadataApiClient(byCountry: {
+      'FR': const [OnlineTrackResult(trackId: 1, artist: 'Plastic Bertrand', title: 'Ça plane pour moi')],
+    });
+
+    final bool ok = await TrackAutoEnricher(metadataApiClient: client, trackRepository: repository)
+        .enrichTrack(trackId: 't1', title: 'Ça plane pour moi', artists: ['Plastic Bertrand']);
+
+    expect(ok, isTrue);
+    expect(client.calls.map((c) => c.query).toSet(), {'Plastic Bertrand Ça plane pour moi'});
+  });
+
+  test('nothing found as typed: the repaired text is searched next, the stored title/artist stay', () async {
     await insertTrack(id: 't1', title: 'crÇature', artists: ['BeyoncÇ']);
     final client = _RecordingMetadataApiClient();
     final enricher = TrackAutoEnricher(metadataApiClient: client, trackRepository: repository);
 
-    await enricher.enrichTrack(trackId: 't1', title: 'crÇature', artists: ['BeyoncÇ'], singleAttempt: true);
+    await enricher.enrichTrack(trackId: 't1', title: 'crÇature', artists: ['BeyoncÇ']);
 
-    expect(client.queries.toSet(), {'Beyoncé créature'}); // même requête sur les deux catalogues.
+    // Le texte d'origine puis le texte réparé, chacun sur les deux catalogues.
+    expect(client.queries, ['BeyoncÇ crÇature', 'BeyoncÇ crÇature', 'Beyoncé créature', 'Beyoncé créature']);
     final track = await repository.findById('t1');
     expect(track!.title, 'crÇature');
     expect(track.artists, ['BeyoncÇ']);
@@ -362,14 +377,9 @@ void main() {
     final client = _RecordingMetadataApiClient();
     final enricher = TrackAutoEnricher(metadataApiClient: client, trackRepository: repository);
 
-    await enricher.enrichTrack(
-      trackId: 't1',
-      title: "áa n'en vaut pas la peine",
-      artists: ['BeyoncÇ'],
-      singleAttempt: true,
-    );
+    await enricher.enrichTrack(trackId: 't1', title: "áa n'en vaut pas la peine", artists: ['BeyoncÇ']);
 
-    expect(client.queries.toSet(), {"Beyoncé ça n'en vaut pas la peine"});
+    expect(client.queries.last, "Beyoncé ça n'en vaut pas la peine");
   });
 
   group('enrichment circuit breaker', () {
@@ -435,67 +445,6 @@ void main() {
     });
   });
 
-  group('singleAttempt (scan initial, une seule passe sans boucle)', () {
-    test('makes exactly one search per catalog (no retry, no extra swapped-order call) when nothing is found',
-        () async {
-      await insertTrack(id: 't1', title: 'Feel Good', artists: ['Charlotte Cardin']);
-      final client = _FakeMetadataApiClient(const []);
-      final enricher = TrackAutoEnricher(metadataApiClient: client, trackRepository: repository);
-
-      final bool ok = await enricher.enrichTrack(
-        trackId: 't1',
-        title: 'Feel Good',
-        artists: ['Charlotte Cardin'],
-        singleAttempt: true,
-      );
-
-      expect(ok, isFalse);
-      expect(client.callCount, 2); // une par catalogue (US, FR), jamais de requête d'ordre inversé.
-      final track = await repository.findById('t1');
-      expect(track!.enrichmentStatus, EnrichmentStatus.pending); // "À enrichir", immédiatement.
-      expect(track.enrichmentAttempts, 1);
-    });
-
-    test('marks the track pending ("À enrichir") on a network failure instead of leaving it unrecorded', () async {
-      await insertTrack(id: 't1', title: 'One More Time', artists: ['Daft Punk']);
-      final enricher = TrackAutoEnricher(metadataApiClient: _ThrowingMetadataApiClient(), trackRepository: repository);
-
-      final bool ok = await enricher.enrichTrack(
-        trackId: 't1',
-        title: 'One More Time',
-        artists: ['Daft Punk'],
-        singleAttempt: true,
-      );
-
-      expect(ok, isFalse);
-      final track = await repository.findById('t1');
-      expect(track!.enrichmentStatus, EnrichmentStatus.pending);
-      expect(track.enrichmentAttempts, 1);
-    });
-
-    test('still enriches normally when the single attempt succeeds', () async {
-      await insertTrack(id: 't1', title: 'One More Time', artists: ['Daft Punk']);
-      final enricher = TrackAutoEnricher(
-        metadataApiClient: _FakeMetadataApiClient([
-          const OnlineTrackResult(artist: 'Daft Punk', title: 'One More Time', album: 'Discovery'),
-        ]),
-        trackRepository: repository,
-      );
-
-      final bool ok = await enricher.enrichTrack(
-        trackId: 't1',
-        title: 'One More Time',
-        artists: ['Daft Punk'],
-        singleAttempt: true,
-      );
-
-      expect(ok, isTrue);
-      final track = await repository.findById('t1');
-      expect(track!.enrichmentStatus, EnrichmentStatus.enrichedAutoItunes);
-      expect(track.album, 'Discovery');
-    });
-  });
-
   group('double catalogue US + FR', () {
     const OnlineTrackResult usHit = OnlineTrackResult(
       trackId: 1,
@@ -510,11 +459,10 @@ void main() {
       album: 'Discovery (FR)',
     );
 
-    Future<bool> enrich(TrackAutoEnricher enricher, {bool singleAttempt = false}) => enricher.enrichTrack(
+    Future<bool> enrich(TrackAutoEnricher enricher) => enricher.enrichTrack(
           trackId: 't1',
           title: 'One More Time',
           artists: ['Daft Punk'],
-          singleAttempt: singleAttempt,
         );
 
     test('requests both catalogs once each, same query, limit 15, concurrently', () async {
@@ -610,25 +558,6 @@ void main() {
       expect(track.album, 'I Am... Sasha Fierce');
     });
 
-    test('the local inversion also applies in singleAttempt mode', () async {
-      await insertTrack(id: 't1', title: 'Beyoncé', artists: ['Halo']);
-      final client = _CatalogMetadataApiClient(byCountry: {
-        'FR': const [OnlineTrackResult(trackId: 5, artist: 'Beyoncé', title: 'Halo', album: 'I Am... Sasha Fierce')],
-      });
-      final enricher = TrackAutoEnricher(metadataApiClient: client, trackRepository: repository);
-
-      final bool ok = await enricher.enrichTrack(
-        trackId: 't1',
-        title: 'Beyoncé',
-        artists: ['Halo'],
-        singleAttempt: true,
-      );
-
-      expect(ok, isTrue);
-      expect(client.calls, hasLength(2));
-      expect((await repository.findById('t1'))!.title, 'Halo');
-    });
-
     test('one catalog failing still enriches from the other', () async {
       await insertTrack(id: 't1', title: 'One More Time', artists: ['Daft Punk']);
       final client = _CatalogMetadataApiClient(byCountry: {
@@ -655,16 +584,6 @@ void main() {
       final track = await repository.findById('t1');
       expect(track!.enrichmentStatus, EnrichmentStatus.pending);
       expect(track.enrichmentAttempts, 0);
-    });
-
-    test('both catalogs failing in singleAttempt mode consumes the attempt', () async {
-      await insertTrack(id: 't1', title: 'One More Time', artists: ['Daft Punk']);
-      final client = _CatalogMetadataApiClient(failingCountries: {'US', 'FR'});
-      final enricher = TrackAutoEnricher(metadataApiClient: client, trackRepository: repository);
-
-      expect(await enrich(enricher, singleAttempt: true), isFalse);
-
-      expect((await repository.findById('t1'))!.enrichmentAttempts, 1);
     });
 
     test('AN-19: permanent failures on both catalogs consume an attempt like a missing match, even in normal mode',
@@ -694,21 +613,30 @@ void main() {
       expect(track.enrichmentAttempts, 0);
     });
 
-    test('singleAttempt sends retryOnFailure: false on both requests, normal mode keeps retries', () async {
+    test('enrichTrack keeps the retries, enrichTrackNow does not and says when no catalog answered', () async {
       await insertTrack(id: 't1', title: 'One More Time', artists: ['Daft Punk']);
-      final single = _CatalogMetadataApiClient(byCountry: {
-        'US': [usHit]
-      });
-      await enrich(TrackAutoEnricher(metadataApiClient: single, trackRepository: repository), singleAttempt: true);
-      expect(single.calls, hasLength(2));
-      expect(single.calls.map((c) => c.retryOnFailure), everyElement(isFalse));
+      final offline = _CatalogMetadataApiClient(failingCountries: {'US', 'FR'});
+      final enricher = TrackAutoEnricher(metadataApiClient: offline, trackRepository: repository);
 
-      final normal = _CatalogMetadataApiClient(byCountry: {
-        'US': [usHit]
-      });
-      await enrich(TrackAutoEnricher(metadataApiClient: normal, trackRepository: repository));
-      expect(normal.calls, hasLength(2));
-      expect(normal.calls.map((c) => c.retryOnFailure), everyElement(isTrue));
+      final bool? found = await enricher.enrichTrackNow(trackId: 't1', title: 'One More Time', artists: ['Daft Punk']);
+
+      expect(found, isNull);
+      expect(offline.calls.map((c) => c.retryOnFailure), [false, false]);
+      expect((await repository.findById('t1'))!.enrichmentAttempts, 0);
+
+      offline.calls.clear();
+      await enrich(enricher);
+      expect(offline.calls.map((c) => c.retryOnFailure), [true, true]);
+    });
+
+    test('enrichTrackNow answers true or false once a catalog has answered', () async {
+      await insertTrack(id: 't1', title: 'One More Time', artists: ['Daft Punk']);
+      Future<bool?> now(List<OnlineTrackResult> results) =>
+          TrackAutoEnricher(metadataApiClient: _FakeMetadataApiClient(results), trackRepository: repository)
+              .enrichTrackNow(trackId: 't1', title: 'One More Time', artists: ['Daft Punk']);
+
+      expect(await now(const []), isFalse);
+      expect(await now(const [usHit]), isTrue);
     });
   });
 
@@ -982,7 +910,7 @@ void main() {
       await insertTrack(id: 't1', title: title, artists: [artist]);
       final client = _RecordingMetadataApiClient();
       await TrackAutoEnricher(metadataApiClient: client, trackRepository: repository)
-          .enrichTrack(trackId: 't1', title: title, artists: [artist], singleAttempt: true);
+          .enrichTrack(trackId: 't1', title: title, artists: [artist]);
       return client.queries.toSet();
     }
 

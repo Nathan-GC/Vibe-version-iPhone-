@@ -13,6 +13,11 @@ import 'app_database.dart';
 /// ou même titre normalisé ET l'un des artistes du morceau égal à l'artiste
 /// du titre grisé (voir `buildTrackMatchKey`). Un titre identique chez un
 /// autre artiste reste grisé : c'est au matching manuel de trancher.
+///
+/// Cette clé ignore les parenthèses : une playlist qui attend « Titre » et
+/// « Titre (Remix) » a deux lignes de même clé. Un fichier n'en remplit qu'UNE,
+/// celle dont le titre est écrit pareil si elle existe ; les autres restent
+/// grisées, sauf un vrai doublon (même titre écrit deux fois).
 class MissingPlaylistTrackReconciler {
   MissingPlaylistTrackReconciler(this._db);
 
@@ -29,27 +34,40 @@ class MissingPlaylistTrackReconciler {
           ..orderBy([(m) => OrderingTerm.asc(m.id)]))
         .get();
 
-    int restored = 0;
+    final Map<String, List<PlaylistMissingTrack>> byPlaylist = {};
     for (final PlaylistMissingTrack missing in matches) {
+      (byPlaylist[missing.playlistId] ??= []).add(missing);
+    }
+
+    int restored = 0;
+    for (final MapEntry<String, List<PlaylistMissingTrack>> entry in byPlaylist.entries) {
+      bool sameSpelling(PlaylistMissingTrack m) =>
+          m.sanitizedKey == trackId || foldDiacritics(m.title.trim()) == foldDiacritics(title.trim());
+      // Ligne remplie par ce morceau ; déjà présent (réimport, doublon du
+      // fichier d'origine), il n'en remplit aucune : la clé primaire (playlist,
+      // morceau) interdit une 2e ligne.
       final bool alreadyInPlaylist = await (_db.select(_db.playlistTracks)
-            ..where((t) => t.playlistId.equals(missing.playlistId) & t.trackId.equals(trackId)))
+            ..where((t) => t.playlistId.equals(entry.key) & t.trackId.equals(trackId)))
           .getSingleOrNull()
           .then((row) => row != null);
-      // Même morceau déjà présent (doublon dans le JSON d'origine) : la clé
-      // primaire (playlist, morceau) interdit une 2e ligne — le titre grisé
-      // en double est simplement retiré plutôt que de rester grisé à vie.
-      if (!alreadyInPlaylist) {
+      final PlaylistMissingTrack? filled =
+          alreadyInPlaylist ? null : entry.value.where(sameSpelling).firstOrNull ?? entry.value.first;
+      if (filled != null) {
         await _db.into(_db.playlistTracks).insert(
               PlaylistTracksCompanion.insert(
-                playlistId: missing.playlistId,
+                playlistId: entry.key,
                 trackId: trackId,
-                position: missing.position,
+                position: filled.position,
                 isPendingPlacement: const Value(false),
               ),
             );
         restored++;
       }
-      await (_db.delete(_db.playlistMissingTracks)..where((m) => m.id.equals(missing.id))).go();
+      final List<int> done = [
+        for (final PlaylistMissingTrack m in entry.value)
+          if (m.id == filled?.id || sameSpelling(m)) m.id,
+      ];
+      await (_db.delete(_db.playlistMissingTracks)..where((m) => m.id.isIn(done))).go();
     }
     return restored;
   }

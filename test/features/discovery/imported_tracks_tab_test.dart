@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:drift/native.dart';
@@ -12,6 +13,7 @@ import 'package:playlist_app/core/storage/database/database_provider.dart';
 import 'package:playlist_app/core/storage/database/track_repository.dart';
 import 'package:playlist_app/core/storage/scanner/library_scan_service.dart';
 import 'package:playlist_app/core/storage/scanner/scanned_track.dart';
+import 'package:playlist_app/features/discovery/presentation/import_screen.dart';
 import 'package:playlist_app/features/discovery/presentation/imported_tracks_tab.dart';
 import 'package:playlist_app/features/library/data/library_providers.dart';
 
@@ -233,4 +235,76 @@ void main() {
     await tester.pumpWidget(const SizedBox());
     await tester.pump(Duration.zero);
   });
+
+  testWidgets('a refused hide or restore: message, the tab stays usable', (tester) async {
+    await tester.pumpWidget(ProviderScope(
+      overrides: [
+        appDatabaseProvider.overrideWithValue(db),
+        playerControllerProvider.overrideWith(_RecordingPlayerController.new),
+        blacklistRepositoryProvider.overrideWithValue(_RefusingBlacklist(db)),
+      ],
+      child: const MaterialApp(home: Scaffold(body: ImportedTracksTab())),
+    ));
+    await settle(tester);
+
+    await tester.tap(find.text('Song a'));
+    await tester.pump();
+    await tester.tap(find.text('Masquer'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.descendant(of: find.byType(AlertDialog), matching: find.text('Masquer')));
+    await settle(tester);
+
+    expect(tester.takeException(), isNull);
+    expect(find.textContaining('Masquage impossible'), findsOneWidget);
+    expect(tester.widget<Checkbox>(find.byType(Checkbox).first).onChanged, isNotNull);
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump(Duration.zero);
+  });
+
+  testWidgets('the checked tracks and the search survive "Playlists", and the hidden tab reads nothing',
+      (tester) async {
+    int pauses = 0;
+    int resumes = 0;
+    List<Track> all = const [];
+    await tester.runAsync(() async => all = await db.select(db.tracks).get());
+    final StreamController<List<Track>> source = StreamController<List<Track>>(
+      onPause: () => pauses++,
+      onResume: () => resumes++,
+    );
+    source.add([for (int i = 0; i < 12; i++) all.first.copyWith(id: 'n$i', title: 'Song n$i')]);
+    await tester.pumpWidget(ProviderScope(
+      overrides: [
+        appDatabaseProvider.overrideWithValue(db),
+        playerControllerProvider.overrideWith(_RecordingPlayerController.new),
+        libraryTracksProvider.overrideWith((ref) => source.stream),
+      ],
+      child: const MaterialApp(home: ImportScreen()),
+    ));
+    await settle(tester);
+    await tester.tap(find.text('Titres'));
+    await settle(tester);
+    await search(tester, 'song n3');
+    await tester.tap(find.byType(Checkbox));
+    await tester.pump();
+
+    await tester.tap(find.text('Playlists'));
+    await settle(tester);
+    expect(pauses, greaterThan(resumes), reason: 'onglet caché : son flux est en pause');
+    await tester.tap(find.text('Titres'));
+    await settle(tester);
+
+    expect(resumes, pauses);
+    expect(find.text('1 titre sélectionné'), findsOneWidget);
+    expect(find.widgetWithText(TextField, 'song n3'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump(Duration.zero);
+    unawaited(source.close());
+  });
+}
+
+class _RefusingBlacklist extends BlacklistRepository {
+  _RefusingBlacklist(super.db);
+
+  @override
+  Future<void> blacklist(List<Track> tracks, {required BlacklistReason reason}) async => throw StateError('disque');
 }

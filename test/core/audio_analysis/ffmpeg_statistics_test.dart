@@ -41,4 +41,14 @@ void main() {
     mock((call) async => throw MissingPluginException());
     await expectLater(ensureFfmpegStatisticsDisabled(), completes);
   });
+
+  test('also cuts the logs sent to Dart, even if cutting the statistics failed', () async {
+    mock((call) async => call.method == 'disableStatistics' ? throw PlatformException(code: 'boom') : null);
+
+    await ensureFfmpegStatisticsDisabled();
+    await ensureFfmpegStatisticsDisabled();
+
+    expect(calls.where((m) => m == 'disableLogs'), hasLength(1));
+    expect(calls, isNot(contains('disableRedirection')));
+  });
 }

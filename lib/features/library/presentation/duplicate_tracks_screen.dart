@@ -150,7 +150,7 @@ class _DuplicateTrackRow extends ConsumerWidget {
             TextButton.icon(
               icon: Icon(isPreviewingThis ? Icons.stop_circle_outlined : Icons.play_circle_outline, size: 18),
               label: Text(isPreviewingThis ? 'Arrêter l\'écoute' : 'Écouter le titre téléchargé'),
-              onPressed: () => toggleLocalTrackPreview(ref, track),
+              onPressed: () => toggleLocalTrackPreview(context, ref, track),
             ),
             TextButton.icon(
               icon: const Icon(Icons.delete_outline, size: 18),

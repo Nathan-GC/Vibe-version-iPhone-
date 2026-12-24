@@ -32,6 +32,14 @@ const Set<EnrichmentStatus> kEnrichedStatuses = {
   EnrichmentStatus.enrichedManualMusicBrainz,
 };
 
+/// Statuts posés par l'utilisateur : ni l'enrichissement automatique ni un
+/// nouveau scan ne les défont.
+const Set<EnrichmentStatus> kManualStatuses = {
+  EnrichmentStatus.enrichedManualEdit,
+  EnrichmentStatus.enrichedManualItunes,
+  EnrichmentStatus.enrichedManualMusicBrainz,
+};
+
 LibraryCategory libraryCategoryOf(Track track) {
   if (track.requiresUserReview || track.enrichmentStatus == EnrichmentStatus.requiresReview) {
     return LibraryCategory.toRename;

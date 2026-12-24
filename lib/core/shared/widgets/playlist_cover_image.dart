@@ -5,7 +5,6 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../features/playlists/data/playlist_providers.dart';
-import '../../../features/playlists/domain/playlist_editor_entry.dart';
 import '../../storage/database/app_database.dart';
 import '../../theme/design_system/vibe_design_system.dart';
 import '../../theme/vibe_engine/playlist_vibe_resolver.dart';
@@ -66,20 +65,8 @@ class _CompositeFallback extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final AsyncValue<List<PlaylistEditorEntry>> entries = ref.watch(playlistEditorEntriesProvider(playlist.id));
-    // Une seule pochette par album : chaque titre a son propre fichier, même
-    // quand l'image est la même. On filtre AVANT de limiter : des titres sans
-    // pochette en tête ne doivent pas empêcher la mosaïque. Seules les pochettes
-    // locales comptent (une URL http n'est jamais chargée).
-    final Map<String, String> coverOfAlbum = {};
-    for (final PlaylistEditorEntry(:track, :hidden) in entries.value ?? const []) {
-      final String path = track?.coverArtPath ?? '';
-      if (hidden || path.isEmpty || isRemoteCoverPath(path) || coverOfAlbum.containsValue(path)) continue;
-      final String album = track!.album.trim().toLowerCase();
-      coverOfAlbum.putIfAbsent(album.isEmpty ? path : album, () => path);
-      if (coverOfAlbum.length == 4) break;
-    }
-    final List<String> covers = coverOfAlbum.values.toList();
+    // Composition (une par album, locales seulement) : voir `watchSummaries`.
+    final List<String> covers = ref.watch(playlistSummary(playlist.id))?.covers ?? const [];
 
     final Widget child;
     if (covers.isEmpty) {
@@ -105,15 +92,17 @@ class _CompositeGrid extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return GridView.count(
-      crossAxisCount: 2,
-      // Sinon la grille reprend les marges système (barre d'état) dans la pochette.
-      padding: EdgeInsets.zero,
-      physics: const NeverScrollableScrollPhysics(),
-      children: [
-        for (final String path in coverPaths) _CoverTile(path: path, decodeWidth: PlaylistCoverImage._tileDecodeWidth)
-      ],
-    );
+    // Deux rangées plutôt qu'une grille défilante : rien ne défile ici.
+    Widget row(int first) => Expanded(
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              for (final String path in coverPaths.sublist(first, first + 2))
+                Expanded(child: _CoverTile(path: path, decodeWidth: PlaylistCoverImage._tileDecodeWidth)),
+            ],
+          ),
+        );
+    return Column(children: [row(0), row(2)]);
   }
 }
 

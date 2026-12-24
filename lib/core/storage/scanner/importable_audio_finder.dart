@@ -1,7 +1,7 @@
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
-import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path/path.dart' as p;
 
@@ -38,13 +38,6 @@ class ImportableAudioFile {
   final int size;
 }
 
-/// SHA-256 d'un fichier, hors du thread UI (fonction top-level pour [compute],
-/// comme dans FullDeviceScanService).
-Future<String> _hashFile(String path) async {
-  final Digest digest = await sha256.bind(File(path).openRead()).first;
-  return digest.toString();
-}
-
 /// Recense les fichiers audio du téléphone que la bibliothèque ne contient pas
 /// encore (écran « Importer des MP3 »).
 ///
@@ -64,8 +57,11 @@ class ImportableAudioFinder {
   final Future<Directory?> Function() _resolveRoot;
   final FileScanner _fileScanner;
 
-  /// Fichiers hachés en parallèle (isolates) — évite de saturer l'appareil.
-  static const int _maxConcurrentHashing = 4;
+  /// Fichiers comparés en parallèle — évite de saturer l'appareil.
+  static const int _maxConcurrentReads = 4;
+
+  /// Taille des trois extraits comparés (début, milieu, fin).
+  static const int _sampleBytes = 64 * 1024;
 
   /// Fichiers `stat`és en parallèle.
   static const int _statBatchSize = 32;
@@ -78,10 +74,11 @@ class ImportableAudioFinder {
   /// - même chemin qu'un `tracks.file_path` (titre indexé sur place) ;
   /// - chemin en liste noire ;
   /// - même contenu qu'un fichier de la bibliothèque. Un import manuel COPIE
-  ///   le fichier dans le dossier de l'app sous « Artiste-Titre.mp3 » : le nom
+  ///   le fichier dans le dossier de l'app sous « Artiste-Titre » : le nom
   ///   d'origine est perdu, seul le contenu relie l'original à sa copie. La
-  ///   taille départage d'abord (un `stat` sans lecture) ; le SHA-256 n'est
-  ///   calculé que pour deux fichiers de taille égale.
+  ///   taille départage d'abord (un `stat` sans lecture) ; à taille égale, trois
+  ///   extraits sont comparés (voir [_sampleOrNull]), jamais les fichiers
+  ///   entiers : la page s'ouvre souvent.
   Future<List<ImportableAudioFile>> find() async {
     final Directory? root = await _resolveRoot();
     if (root == null || !await root.exists()) return const [];
@@ -90,8 +87,7 @@ class ImportableAudioFinder {
 
     // Chemins connus lus en bloc : une requête pour toute la bibliothèque,
     // pas une par fichier du téléphone.
-    final List<({String filePath, String? fileHash, int lastModifiedEpochMs})> libraryRefs =
-        await _trackRepository.fetchFileRefs();
+    final List<({String filePath, int lastModifiedEpochMs})> libraryRefs = await _trackRepository.fetchFileRefs();
     final Set<String> hiddenPaths = {
       for (final ref in libraryRefs) ref.filePath,
       ...await _trackRepository.blacklistedFilePaths(),
@@ -149,7 +145,7 @@ class ImportableAudioFinder {
   /// bibliothèque (copies renommées par l'import manuel).
   Future<List<_Candidate>> _dropContentDuplicates(
     List<_Candidate> candidates,
-    List<({String filePath, String? fileHash, int lastModifiedEpochMs})> libraryRefs,
+    List<({String filePath, int lastModifiedEpochMs})> libraryRefs,
   ) async {
     if (candidates.isEmpty || libraryRefs.isEmpty) return candidates;
 
@@ -172,10 +168,11 @@ class ImportableAudioFinder {
         if (librarySizes.containsKey(candidate.stat.size)) candidate,
     ];
     final Set<_Candidate> duplicates = {};
-    for (int i = 0; i < sameSize.length; i += _maxConcurrentHashing) {
-      final List<_Candidate> batch = sameSize.skip(i).take(_maxConcurrentHashing).toList();
+    for (int i = 0; i < sameSize.length; i += _maxConcurrentReads) {
+      final List<_Candidate> batch = sameSize.skip(i).take(_maxConcurrentReads).toList();
       final List<bool> isDuplicate = await Future.wait([
-        for (final _Candidate candidate in batch) _hasSameContentInLibrary(candidate, librarySizes[candidate.stat.size]!),
+        for (final _Candidate candidate in batch)
+          _hasSameContentInLibrary(candidate, librarySizes[candidate.stat.size]!),
       ]);
       for (int j = 0; j < batch.length; j++) {
         if (isDuplicate[j]) duplicates.add(batch[j]);
@@ -187,38 +184,47 @@ class ImportableAudioFinder {
     ];
   }
 
-  Future<_LibraryFile?> _libraryFileOrNull(({String filePath, String? fileHash, int lastModifiedEpochMs}) ref) async {
+  Future<_LibraryFile?> _libraryFileOrNull(({String filePath, int lastModifiedEpochMs}) ref) async {
     try {
       final FileStat stat = await File(ref.filePath).stat();
       if (stat.type != FileSystemEntityType.file) return null;
-      // L'empreinte mémorisée ne vaut que si le fichier n'a pas bougé depuis
-      // (même mtime) ; souvent nulle, elle ne sert qu'à éviter une relecture.
-      final bool storedHashIsFresh =
-          ref.fileHash != null && ref.lastModifiedEpochMs == stat.modified.millisecondsSinceEpoch;
-      return _LibraryFile(ref.filePath, stat.size, storedHashIsFresh ? ref.fileHash : null);
+      return _LibraryFile(ref.filePath, stat.size);
     } on FileSystemException {
       return null;
     }
   }
 
-  /// Vrai si [candidate] a le même SHA-256 que l'un des fichiers de
+  /// Vrai si [candidate] a les mêmes extraits que l'un des fichiers de
   /// bibliothèque de même taille [sameSize]. Candidat illisible → faux : il est
   /// gardé, mieux vaut proposer un fichier en trop que d'en cacher un nouveau.
   Future<bool> _hasSameContentInLibrary(_Candidate candidate, List<_LibraryFile> sameSize) async {
-    final String? candidateHash = await _hashOrNull(candidate.file.path);
-    if (candidateHash == null) return false;
+    final String? candidateSample = await _sampleOrNull(candidate.file.path);
+    if (candidateSample == null) return false;
     for (final _LibraryFile libraryFile in sameSize) {
-      if (await libraryFile.hash(_hashOrNull) == candidateHash) return true;
+      if (await libraryFile.sample(_sampleOrNull) == candidateSample) return true;
     }
     return false;
   }
 
-  Future<String?> _hashOrNull(String path) async {
+  /// Empreinte de [_sampleBytes] au début, au milieu et à la fin du fichier
+  /// (tout le fichier s'il est plus petit).
+  Future<String?> _sampleOrNull(String path) async {
+    RandomAccessFile? file;
     try {
-      return await compute(_hashFile, path);
-    } on Object {
+      file = await File(path).open();
+      final int length = await file.length();
+      final int last = length > _sampleBytes ? length - _sampleBytes : 0;
+      final BytesBuilder bytes = BytesBuilder(copy: false);
+      for (final int offset in {0, last ~/ 2, last}) {
+        await file.setPosition(offset);
+        bytes.add(await file.read(_sampleBytes));
+      }
+      return sha256.convert(bytes.takeBytes()).toString();
+    } on FileSystemException {
       // Fichier disparu ou illisible entre le recensement et la lecture.
       return null;
+    } finally {
+      await file?.close();
     }
   }
 
@@ -236,14 +242,14 @@ class _Candidate {
   final FileStat stat;
 }
 
-/// Fichier de la bibliothèque dont l'empreinte est calculée une seule fois,
-/// même demandée par plusieurs candidats de même taille.
+/// Fichier de la bibliothèque dont les extraits sont lus une seule fois, même
+/// demandés par plusieurs candidats de même taille.
 class _LibraryFile {
-  _LibraryFile(this.path, this.size, String? knownHash) : _hash = knownHash == null ? null : Future.value(knownHash);
+  _LibraryFile(this.path, this.size);
 
   final String path;
   final int size;
-  Future<String?>? _hash;
+  Future<String?>? _sample;
 
-  Future<String?> hash(Future<String?> Function(String path) hasher) => _hash ??= hasher(path);
+  Future<String?> sample(Future<String?> Function(String path) read) => _sample ??= read(path);
 }

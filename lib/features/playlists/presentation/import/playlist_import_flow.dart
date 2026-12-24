@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../../../core/diagnostics/error_journal.dart';
 import '../../../../core/playlist_manifest/playlist_file_reader.dart';
 import '../../../../core/playlist_manifest/playlist_manifest.dart';
 import '../../../../core/storage/database/app_database.dart';
@@ -16,6 +17,7 @@ import '../../data/playlist_manifest_service.dart';
 import '../../data/playlist_providers.dart';
 import '../../data/playlist_repository.dart';
 import '../../domain/import_match_plan.dart';
+import '../editor/playlist_editor_screen.dart';
 import 'import_matching_screen.dart';
 
 /// Au-delà, c'est sans doute une vidéo choisie par erreur : la lire saturerait la mémoire.
@@ -24,10 +26,13 @@ const int _maxFileBytes = 20 * 1024 * 1024;
 /// Ce qu'est devenue une playlist importée ; [linked] et [missing] ne comptent que pour [_Kind.added].
 typedef _Outcome = ({_Kind kind, Playlist? playlist, int linked, int missing});
 
-enum _Kind { added, updated, upToDate, skipped, abandoned }
+enum _Kind { added, updated, upToDate, skipped, abandoned, failed }
 
 const _Outcome _skipped = (kind: _Kind.skipped, playlist: null, linked: 0, missing: 0);
 const _Outcome _abandoned = (kind: _Kind.abandoned, playlist: null, linked: 0, missing: 0);
+const _Outcome _failed = (kind: _Kind.failed, playlist: null, linked: 0, missing: 0);
+
+const String _importImpossible = 'Import impossible, réessaie.';
 
 String _count(int n, String noun) => '$n $noun${n > 1 ? 's' : ''}';
 
@@ -51,7 +56,14 @@ class PlaylistImportFlow {
   static Future<void> pickAndImport(BuildContext context, WidgetRef ref) async {
     final PlaylistImportFlow flow = PlaylistImportFlow._(context, ref);
     // Android ne sait pas filtrer « .spotdl ».
-    final PlatformFile? picked = await FilePicker.pickFile(type: FileType.any);
+    final PlatformFile? picked;
+    try {
+      picked = await FilePicker.pickFile(type: FileType.any);
+    } catch (error, stack) {
+      recordError('Import', error, stack);
+      flow._show('Impossible de lire ce fichier.');
+      return;
+    }
     if (picked == null) return;
 
     final List<PlaylistManifest> manifests;
@@ -65,7 +77,8 @@ class PlaylistImportFlow {
     } on FormatException catch (error) {
       flow._show(error.message);
       return;
-    } catch (_) {
+    } catch (error, stack) {
+      recordError('Import', error, stack);
       flow._show('Impossible de lire ce fichier.');
       return;
     } finally {
@@ -85,7 +98,8 @@ class PlaylistImportFlow {
           content: Text(message),
           action: open == null
               ? null
-              : SnackBarAction(label: 'Ouvrir', onPressed: () => _router.push('/space/playlist/${open.id}/edit')),
+              : SnackBarAction(
+                  label: 'Ouvrir', onPressed: () => _router.push(PlaylistEditorScreen.locationFor(open.id))),
           // Un SnackBar à action reste sinon affiché indéfiniment et recouvrait la légende du mode Focus.
           persist: false,
           duration: Duration(seconds: open == null ? 4 : 6),
@@ -93,9 +107,16 @@ class PlaylistImportFlow {
       );
 
   Future<void> _importOne(BuildContext context, PlaylistManifest manifest) async {
-    final ImportTrackMatcher matcher = await _service.loadMatcher();
-    if (!context.mounted) return;
-    final _Outcome outcome = await _import(context, manifest, matcher, review: true);
+    final _Outcome outcome;
+    try {
+      final ImportTrackMatcher matcher = await _service.loadMatcher();
+      if (!context.mounted) return;
+      outcome = await _import(context, manifest, matcher, review: true);
+    } catch (error, stack) {
+      recordError('Import', error, stack);
+      _show(_importImpossible);
+      return;
+    }
     final Playlist? playlist = outcome.playlist;
     switch (outcome.kind) {
       case _Kind.added:
@@ -110,7 +131,7 @@ class PlaylistImportFlow {
         _show('« ${playlist!.title} » est déjà à jour.', open: playlist);
       case _Kind.abandoned:
         _show('Import annulé.');
-      case _Kind.skipped:
+      case _Kind.skipped || _Kind.failed:
         break;
     }
   }
@@ -125,12 +146,26 @@ class PlaylistImportFlow {
     // Depuis Mon espace, rien d'autre ne montre que l'import a commencé.
     _show('Import en cours…');
 
-    final ImportTrackMatcher matcher = await _service.loadMatcher();
+    final ImportTrackMatcher matcher;
+    try {
+      matcher = await _service.loadMatcher();
+    } catch (error, stack) {
+      recordError('Import', error, stack);
+      _messenger.hideCurrentSnackBar();
+      _show(_importImpossible);
+      return;
+    }
     final List<_Outcome> outcomes = [];
     for (final PlaylistManifest manifest in selection) {
-      // Page quittée entre-temps : les créations continuent, et `_import` vérifie `mounted` avant de demander.
-      // ignore: use_build_context_synchronously
-      outcomes.add(await _import(context, manifest, matcher, review: false));
+      try {
+        // Page quittée entre-temps : les créations continuent, et `_import` vérifie `mounted` avant de demander.
+        // ignore: use_build_context_synchronously
+        outcomes.add(await _import(context, manifest, matcher, review: false));
+      } catch (error, stack) {
+        // Les autres continuent ; le bilan la compte.
+        recordError('Import', error, stack);
+        outcomes.add(_failed);
+      }
     }
 
     Iterable<_Outcome> of(_Kind kind) => outcomes.where((o) => o.kind == kind);
@@ -147,6 +182,7 @@ class PlaylistImportFlow {
     sentence(_Kind.added, 'ajoutée — $titles', 'ajoutées — $titles');
     sentence(_Kind.updated, 'mise à jour', 'mises à jour');
     sentence(_Kind.upToDate, 'déjà à jour', 'déjà à jour');
+    sentence(_Kind.failed, 'non importée', 'non importées');
     _messenger.hideCurrentSnackBar();
     _show(parts.isEmpty ? 'Aucune playlist ajoutée.' : parts.join(' '));
   }

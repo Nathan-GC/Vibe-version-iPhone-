@@ -1,5 +1,6 @@
 import 'package:dio/dio.dart';
 
+import '../../diagnostics/error_journal.dart';
 import '../../shared/constants/app_constants.dart';
 import '../../storage/database/release_date.dart';
 import '../app_dio.dart';
@@ -29,10 +30,15 @@ class MusicBrainzClient {
 
   /// Enregistrements correspondant à [artist]/[title] (Lucene, champs
   /// `recording:`/`artist:` — https://musicbrainz.org/doc/MusicBrainz_API/Search),
-  /// pochette vérifiée sur le Cover Art Archive. Relance toute erreur réseau
+  /// pochette vérifiée sur le Cover Art Archive ([verifyCovers] `false` : laissée
+  /// telle quelle, à vérifier par [verifyCover]). Relance toute erreur réseau
   /// (503 de limitation compris) : c'est à l'appelant de distinguer "erreur"
   /// et "aucun résultat", comme pour MetadataApiClient.
-  Future<List<OnlineTrackResult>> searchRecordings({required String artist, required String title}) async {
+  Future<List<OnlineTrackResult>> searchRecordings({
+    required String artist,
+    required String title,
+    bool verifyCovers = true,
+  }) async {
     final String query = [
       if (title.trim().isNotEmpty) 'recording:"${_escape(title)}"',
       if (artist.trim().isNotEmpty && artist != 'Unknown') 'artist:"${_escape(artist)}"',
@@ -50,7 +56,7 @@ class MusicBrainzClient {
     // Pochettes vérifiées en parallèle : le Cover Art Archive n'est pas
     // limité en débit, et une URL non vérifiée (404) laisserait une pochette
     // vide marquée comme "enrichie".
-    return Future.wait(results.map(_withVerifiedCover));
+    return verifyCovers ? Future.wait(results.map(verifyCover)) : results;
   }
 
   /// Champs exploités d'un enregistrement de la réponse de recherche ; la
@@ -83,7 +89,7 @@ class MusicBrainzClient {
   /// HEAD sur l'URL de pochette (https://musicbrainz.org/doc/Cover_Art_Archive/API) :
   /// 307 = image choisie, 404 = aucune — dans ce dernier cas, résultat
   /// conservé sans pochette.
-  Future<OnlineTrackResult> _withVerifiedCover(OnlineTrackResult result) async {
+  Future<OnlineTrackResult> verifyCover(OnlineTrackResult result) async {
     final String? url = result.coverArtUrl;
     if (url == null) return result;
     try {
@@ -93,8 +99,9 @@ class MusicBrainzClient {
       );
       final int status = head.statusCode ?? 404;
       if (status == 200 || (status >= 300 && status < 400)) return result;
-    } on DioException {
+    } on DioException catch (error, stack) {
       // Archive injoignable : pas de pochette plutôt qu'un lien cassé.
+      recordError('Catalogue', error, stack);
     }
     return OnlineTrackResult(
       title: result.title,
@@ -108,7 +115,8 @@ class MusicBrainzClient {
 
   Future<void> _throttle() async {
     final Duration wait = minInterval - DateTime.now().difference(_lastRequest);
-    if (wait > Duration.zero) await Future<void>.delayed(wait);
+    // Un intervalle au plus : l'heure du téléphone a pu reculer entre-temps.
+    if (wait > Duration.zero) await Future<void>.delayed(wait > minInterval ? minInterval : wait);
     _lastRequest = DateTime.now();
   }
 

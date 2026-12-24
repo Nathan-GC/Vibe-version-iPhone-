@@ -1,8 +1,10 @@
 import 'dart:io';
 
+import '../diagnostics/error_journal.dart';
 import '../storage/database/app_database.dart';
 import '../storage/database/blacklist_repository.dart';
 import '../storage/database/track_repository.dart';
+import '../storage/storage_manager/storage_manager_service.dart';
 
 /// Bilan d'une suppression : morceaux effacés de l'appareil, et ceux dont le
 /// système a refusé la suppression du fichier — mis en liste noire à la
@@ -30,11 +32,13 @@ class PurgeResult {
 /// exception après avoir effacé les fichiers précédents, dont les lignes
 /// restaient en base.
 class OrphanPurgeService {
-  OrphanPurgeService(this._db, {Future<bool> Function(String path)? deleteFile})
-      : _deleteFile = deleteFile ?? _deleteIfPresent;
+  OrphanPurgeService(this._db, {Future<bool> Function(String path)? deleteFile, StorageManagerService? storage})
+      : _deleteFile = deleteFile ?? _deleteIfPresent,
+        _storage = storage;
 
   final AppDatabase _db;
   final Future<bool> Function(String path) _deleteFile;
+  final StorageManagerService? _storage;
 
   Future<PurgeResult> deleteTracks(List<Track> tracks) async {
     final List<Track> deleted = [];
@@ -43,7 +47,8 @@ class OrphanPurgeService {
       bool gone;
       try {
         gone = await _deleteFile(track.filePath);
-      } catch (_) {
+      } catch (error, stack) {
+        recordError('Nettoyage', error, stack);
         gone = false;
       }
       (gone ? deleted : protected).add(track);
@@ -51,6 +56,8 @@ class OrphanPurgeService {
 
     await TrackRepository(_db).removeFromLibrary([for (final Track t in deleted) t.id]);
     await BlacklistRepository(_db).blacklist(protected, reason: BlacklistReason.deletionFailed);
+    // Pas celles de la liste noire : ces titres peuvent revenir.
+    await _storage?.deleteTrackCovers({for (final Track t in deleted) t.id: t.coverArtPath});
     return PurgeResult(deleted: deleted, blacklisted: protected);
   }
 

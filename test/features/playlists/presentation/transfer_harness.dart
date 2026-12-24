@@ -45,6 +45,7 @@ final class FakePickedFile extends PlatformFile {
 /// Sélecteur et fenêtres d'enregistrement du système.
 class FakeFilePicker extends FilePickerPlatform {
   PlatformFile? next;
+  bool pickFails = false;
   FileType? askedType;
   int cacheClears = 0;
 
@@ -72,6 +73,7 @@ class FakeFilePicker extends FilePickerPlatform {
     WebOptions webOptions = const WebOptions(),
   }) async {
     askedType = type;
+    if (pickFails) throw PlatformException(code: 'no_picker');
     return next;
   }
 
@@ -143,7 +145,7 @@ class TransferHarness extends EditorHarness {
       overrides: [
         appDatabaseProvider.overrideWithValue(db),
         playerControllerProvider.overrideWith(FakePlayer.new),
-        previewPlayerControllerProvider.overrideWithValue(null),
+        previewPlayerControllerProvider.overrideWithBuild((_, __) => null),
       ],
       child: MaterialApp.router(routerConfig: router, theme: theme, debugShowCheckedModeBanner: false),
     ));

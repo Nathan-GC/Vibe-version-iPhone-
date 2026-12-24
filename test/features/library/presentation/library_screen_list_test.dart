@@ -13,6 +13,7 @@ import 'package:playlist_app/core/storage/database/track_auto_enricher.dart';
 import 'package:playlist_app/core/storage/database/track_repository.dart';
 import 'package:playlist_app/core/storage/scanner/scanned_track.dart';
 import 'package:playlist_app/features/library/data/library_providers.dart';
+import 'package:playlist_app/features/library/data/library_rescan_providers.dart';
 import 'package:playlist_app/features/library/presentation/library_screen.dart';
 import 'package:playlist_app/features/library/presentation/metadata_editor_modal.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -22,12 +23,32 @@ import '../../../core/shared/widgets/track_fixture.dart';
 /// Enrichissement qui ne finit jamais : la barre de progression reste affichée.
 class _StuckEnricher implements TrackAutoEnricher {
   @override
-  Future<bool> enrichTrack(
-          {required String trackId,
-          required String title,
-          required List<String> artists,
-          bool singleAttempt = false}) =>
+  Future<bool> enrichTrack({required String trackId, required String title, required List<String> artists}) =>
       Completer<bool>().future;
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+/// Enrichissement qui avance d'un titre à la demande du test.
+class _StepEnricher implements TrackAutoEnricher {
+  final List<Completer<bool>> calls = [];
+
+  @override
+  Future<bool> enrichTrack({required String trackId, required String title, required List<String> artists}) {
+    calls.add(Completer<bool>());
+    return calls.last.future;
+  }
+
+  /// Ce que répond le bouton ✨ d'un titre.
+  bool? answer;
+  int nowCalls = 0;
+
+  @override
+  Future<bool?> enrichTrackNow({required String trackId, required String title, required List<String> artists}) async {
+    nowCalls++;
+    return answer;
+  }
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
@@ -53,11 +74,19 @@ void main() {
       overrides: [
         appDatabaseProvider.overrideWithValue(db),
         libraryTracksProvider.overrideWith((ref) => Stream.value(tracks)),
-        duplicateTrackGroupsProvider.overrideWith((ref) => Stream.value(const [])),
+        duplicateTrackGroupsProvider.overrideWithValue(const AsyncData([])),
       ],
       child: const MaterialApp(home: LibraryScreen()),
     ));
     await tester.pumpAndSettle();
+  }
+
+  Future<void> show(WidgetTester tester, ProviderContainer container) async {
+    await tester
+        .pumpWidget(UncontrolledProviderScope(container: container, child: const MaterialApp(home: LibraryScreen())));
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 80)));
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
   }
 
   Future<void> unmount(WidgetTester tester) async {
@@ -226,6 +255,207 @@ void main() {
     expect(find.text('Importer des MP3'), findsNothing, reason: 'les boutons défilent avec la liste');
     expect(find.byType(LinearProgressIndicator).hitTestable(), findsOneWidget);
     await unmount(tester);
+  });
+
+  testWidgets('the progress of an enrichment redraws its line, not the list', (tester) async {
+    final _StepEnricher enricher = _StepEnricher();
+    Future<void> settle() async {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 80)));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+    }
+
+    await tester.runAsync(() async {
+      for (int i = 0; i < 3; i++) {
+        await TrackRepository(db).upsertTrack(ScannedTrack(
+          id: 'd$i',
+          title: 'Morceau $i',
+          album: '',
+          primaryArtist: 'Artiste',
+          artists: const ['Artiste'],
+          filePath: '/music/d$i.mp3',
+          durationMs: 180000,
+          requiresUserReview: false,
+          trimStartMs: 0,
+          trimEndMs: 0,
+        ));
+      }
+    });
+    await tester.pumpWidget(ProviderScope(
+      overrides: [
+        appDatabaseProvider.overrideWithValue(db),
+        trackAutoEnricherProvider.overrideWithValue(enricher),
+      ],
+      child: const MaterialApp(home: LibraryScreen()),
+    ));
+    await settle();
+    await tester.tap(find.byTooltip('Enrichir les titres « À enrichir »'));
+    await settle();
+    await tester.tap(find.text('API iTunes / Apple Music'));
+    await settle();
+    expect(find.text('Enrichissement (passe 1/3) 1 / 3...'), findsOneWidget);
+    final Widget list = tester.widget(find.byType(CustomScrollView));
+
+    enricher.calls.single.complete(false);
+    await settle();
+
+    expect(find.text('Enrichissement (passe 1/3) 2 / 3...'), findsOneWidget);
+    expect(identical(tester.widget(find.byType(CustomScrollView)), list), isTrue);
+    await unmount(tester);
+  });
+
+  group('enrichment session', () {
+    Future<void> settle(WidgetTester tester) async {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 80)));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+    }
+
+    Future<ProviderContainer> open(WidgetTester tester, _StepEnricher enricher, {int tracks = 3}) async {
+      await tester.runAsync(() async {
+        for (int i = 0; i < tracks; i++) {
+          await TrackRepository(db).upsertTrack(ScannedTrack(
+            id: 'd$i',
+            title: 'Morceau $i',
+            album: '',
+            primaryArtist: 'Artiste',
+            artists: const ['Artiste'],
+            filePath: '/music/d$i.mp3',
+            durationMs: 180000,
+            requiresUserReview: false,
+            trimStartMs: 0,
+            trimEndMs: 0,
+          ));
+        }
+      });
+      final ProviderContainer container = ProviderContainer(overrides: [
+        appDatabaseProvider.overrideWithValue(db),
+        trackAutoEnricherProvider.overrideWithValue(enricher),
+      ]);
+      addTearDown(container.dispose);
+      await show(tester, container);
+      return container;
+    }
+
+    Future<void> startAll(WidgetTester tester) async {
+      await tester.tap(find.byTooltip('Enrichir les titres « À enrichir »'));
+      await settle(tester);
+      await tester.tap(find.text('API iTunes / Apple Music'));
+      await settle(tester);
+    }
+
+    testWidgets('the progress is still there on coming back, and only one pass can be started', (tester) async {
+      final _StepEnricher enricher = _StepEnricher();
+      final ProviderContainer container = await open(tester, enricher);
+      await startAll(tester);
+
+      await unmount(tester);
+      await show(tester, container);
+
+      expect(find.text('Enrichissement (passe 1/3) 1 / 3...'), findsOneWidget);
+      expect(find.byType(LinearProgressIndicator), findsOneWidget);
+      final Finder sparkle =
+          find.byWidgetPredicate((w) => w is IconButton && w.tooltip == 'Enrichir les titres « À enrichir »');
+      expect(tester.widget<IconButton>(sparkle).onPressed, isNull);
+      expect(enricher.calls, hasLength(1));
+      await unmount(tester);
+    });
+
+    testWidgets('« Arrêter » ends the pass after the current title', (tester) async {
+      final _StepEnricher enricher = _StepEnricher();
+      await open(tester, enricher);
+      await startAll(tester);
+      // Écran étroit et grand texte une fois la question de la source passée.
+      phone(tester, textScale: 2);
+      await tester.pump(const Duration(seconds: 1));
+      expect(tester.takeException(), isNull);
+
+      await tester.tap(find.widgetWithText(TextButton, 'Arrêter'));
+      await tester.pump();
+      expect(find.text('Arrêt après ce titre...'), findsOneWidget);
+      enricher.calls.single.complete(false);
+      await settle(tester);
+
+      expect(enricher.calls, hasLength(1));
+      expect(find.byType(LinearProgressIndicator), findsNothing);
+      expect(tester.takeException(), isNull);
+      await unmount(tester);
+    });
+
+    testWidgets('no network: the pass stops and says so', (tester) async {
+      final _StepEnricher enricher = _StepEnricher();
+      await open(tester, enricher);
+      await startAll(tester);
+
+      // Rien consigné en base : la recherche n'a pas abouti.
+      for (int i = 0; i < 3; i++) {
+        enricher.calls[i].complete(false);
+        await settle(tester);
+      }
+
+      expect(find.text('Enrichissement arrêté : pas de connexion.'), findsOneWidget);
+      expect(find.byType(LinearProgressIndicator), findsNothing);
+      expect(find.byType(AlertDialog), findsNothing, reason: 'pas de fusion proposée après une panne');
+      await unmount(tester);
+    });
+
+    testWidgets('« Réenrichir » asked during a pass runs right after it', (tester) async {
+      final _StepEnricher enricher = _StepEnricher();
+      final ProviderContainer container = await open(tester, enricher, tracks: 1);
+      await startAll(tester);
+
+      container.read(enrichAllRequestProvider.notifier).request();
+      await settle(tester);
+      expect(container.read(enrichAllRequestProvider), isFalse);
+      await tester.tap(find.text('API iTunes / Apple Music'));
+      await settle(tester);
+      expect(enricher.calls, hasLength(1), reason: 'à la suite, pas en même temps');
+
+      // Passe en cours sans réponse (rien consigné) : ses reprises, puis la suivante.
+      for (int i = 0; i < 4; i++) {
+        enricher.calls[i].complete(false);
+        await settle(tester);
+      }
+      expect(enricher.calls.length, greaterThan(3));
+      await unmount(tester);
+    });
+
+    testWidgets('one progress bar at a time, the enrichment one before the rescan banner', (tester) async {
+      final _StepEnricher enricher = _StepEnricher();
+      final ProviderContainer container = await open(tester, enricher);
+      container.read(libraryRescanProgressProvider.notifier).set((done: 1, total: 5));
+      await tester.pump();
+      expect(find.byType(LinearProgressIndicator), findsOneWidget);
+
+      await startAll(tester);
+
+      expect(find.byType(LinearProgressIndicator), findsOneWidget);
+      expect(find.widgetWithText(TextButton, 'Arrêter'), findsOneWidget);
+      expect(find.textContaining('Mise à jour des métadonnées'), findsNothing);
+      await unmount(tester);
+    });
+
+    testWidgets('✨ on one title tries once, and offers « Réessayer » without an answer', (tester) async {
+      final _StepEnricher enricher = _StepEnricher();
+      await open(tester, enricher, tracks: 1);
+
+      await tester.tap(find.byTooltip('Enrichir (pochette HD + genres)'));
+      await settle(tester);
+
+      expect(find.text('Pas de réponse du catalogue en ligne.'), findsOneWidget);
+      expect(enricher.nowCalls, 1);
+      expect(enricher.calls, isEmpty);
+
+      enricher.answer = false;
+      await tester.tap(find.text('Réessayer'));
+      await settle(tester);
+      await tester.pump(const Duration(seconds: 5));
+      await settle(tester);
+
+      expect(enricher.nowCalls, 2);
+      expect(find.text('Aucune correspondance trouvée'), findsOneWidget);
+      await unmount(tester);
+    });
   });
 
   testWidgets('360 x 640, text at 200 % and keyboard open: no overflow', (tester) async {

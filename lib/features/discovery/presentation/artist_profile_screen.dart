@@ -21,6 +21,7 @@ import '../domain/artist_filter.dart';
 import '../domain/artist_metadata.dart';
 import '../domain/artist_sort.dart';
 import 'album_tracks_sheet.dart';
+import 'catalog_error.dart';
 import 'owned_track_row.dart';
 
 /// Tab 1 : profil d'un artiste — agrège tous les morceaux où il est crédité
@@ -87,6 +88,12 @@ class _ArtistProfileViewState extends ConsumerState<ArtistProfileView> {
     await player.playPlaylist(playlist.id, queue, startIndex: index);
   }
 
+  void _retryCatalog() {
+    ref.invalidate(artistTopTracksProvider(widget.artistName));
+    ref.invalidate(artistDiscographyProvider(widget.artistName));
+    ref.invalidate(artistMetadataProvider(widget.artistName));
+  }
+
   Widget _row(Track track, {List<Track>? order}) =>
       OwnedTrackRow(track: track, onTap: () => _play(track, order: order));
 
@@ -103,7 +110,10 @@ class _ArtistProfileViewState extends ConsumerState<ArtistProfileView> {
       for (final AlbumGroup group in groups) ...[
         Padding(
           padding: _inset,
-          child: Text('${group.album} (${group.releaseYear})', style: Theme.of(context).textTheme.titleMedium),
+          child: Text(
+            group.releaseYear > 0 ? '${group.album} (${group.releaseYear})' : group.album,
+            style: Theme.of(context).textTheme.titleMedium,
+          ),
         ),
         for (final Track track in group.tracks) _row(track, order: shown),
         const SizedBox(height: 16),
@@ -114,6 +124,10 @@ class _ArtistProfileViewState extends ConsumerState<ArtistProfileView> {
   @override
   Widget build(BuildContext context) {
     final AsyncValue<ArtistMetadata?> metadata = ref.watch(artistMetadataProvider(widget.artistName));
+    final AsyncValue<List<OnlineTrackResult>> topTracks = ref.watch(artistTopTracksProvider(widget.artistName));
+    final AsyncValue<List<AlbumGroup>> albums = ref.watch(artistDiscographyProvider(widget.artistName));
+    // Hors ligne : une phrase, plutôt que trois rubriques qui disparaissent.
+    final bool noAnswer = [topTracks, albums].every((section) => section.hasError && !section.isLoading);
     final AsyncValue<List<Track>> tracks = ref.watch(
       artistTracksProvider((artistName: widget.artistName, filter: _filter, sort: _sort)),
     );
@@ -129,12 +143,16 @@ class _ArtistProfileViewState extends ConsumerState<ArtistProfileView> {
         controller: _scrollController,
         padding: const EdgeInsets.symmetric(vertical: 16),
         children: [
-          Padding(padding: _inset, child: _ArtistHeader(metadata: metadata)),
-          const SizedBox(height: 20),
-          _TopTracksSection(artistName: widget.artistName, owned: owned.value ?? const [], ownedRow: _row),
-          const SizedBox(height: 20),
-          Padding(padding: _inset, child: _DiscographySection(artistName: widget.artistName)),
-          const SizedBox(height: 20),
+          if (noAnswer)
+            CatalogError(onRetry: _retryCatalog)
+          else ...[
+            Padding(padding: _inset, child: _ArtistHeader(metadata: metadata)),
+            const SizedBox(height: 20),
+            _TopTracksSection(topTracks: topTracks, owned: owned.value ?? const [], ownedRow: _row),
+            const SizedBox(height: 20),
+            Padding(padding: _inset, child: _DiscographySection(albums: albums)),
+            const SizedBox(height: 20),
+          ],
           Padding(
             padding: _inset,
             child: Text('Dans ta bibliothèque', style: Theme.of(context).textTheme.titleMedium),
@@ -203,10 +221,10 @@ class _ArtistHeader extends StatelessWidget {
 
 /// « Titres les plus connus » : les premiers titres iTunes de l'artiste, dans
 /// cet ordre. Un titre possédé se lit en entier ; les autres, en extrait.
-class _TopTracksSection extends ConsumerWidget {
-  const _TopTracksSection({required this.artistName, required this.owned, required this.ownedRow});
+class _TopTracksSection extends StatelessWidget {
+  const _TopTracksSection({required this.topTracks, required this.owned, required this.ownedRow});
 
-  final String artistName;
+  final AsyncValue<List<OnlineTrackResult>> topTracks;
   final List<Track> owned;
   final Widget Function(Track track) ownedRow;
 
@@ -223,11 +241,11 @@ class _TopTracksSection extends ConsumerWidget {
   }
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final AsyncValue<List<OnlineTrackResult>> topTracks = ref.watch(artistTopTracksProvider(artistName));
+  Widget build(BuildContext context) {
     final Color accent = Theme.of(context).colorScheme.primary;
 
     return topTracks.when(
+      skipLoadingOnRefresh: !topTracks.hasError,
       data: (data) {
         if (data.isEmpty) return const SizedBox.shrink();
         return Column(
@@ -262,17 +280,17 @@ class _TopTracksSection extends ConsumerWidget {
 
 /// "Discographie & Albums" — carrousel horizontal des albums officiels de
 /// l'artiste (iTunes), au tap ouvre [AlbumTracksSheet].
-class _DiscographySection extends ConsumerWidget {
-  const _DiscographySection({required this.artistName});
+class _DiscographySection extends StatelessWidget {
+  const _DiscographySection({required this.albums});
 
-  final String artistName;
+  final AsyncValue<List<AlbumGroup>> albums;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final AsyncValue<List<AlbumGroup>> albums = ref.watch(artistDiscographyProvider(artistName));
+  Widget build(BuildContext context) {
     final Color accent = Theme.of(context).colorScheme.primary;
 
     return albums.when(
+      skipLoadingOnRefresh: !albums.hasError,
       data: (data) {
         if (data.isEmpty) return const SizedBox.shrink();
         return Column(

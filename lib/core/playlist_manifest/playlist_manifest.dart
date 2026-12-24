@@ -18,8 +18,6 @@ class PlaylistManifest {
     required this.tags,
     required this.vibeStyle,
     required this.tracks,
-    this.creatorHandle,
-    this.originalCreator,
   });
 
   final String id;
@@ -30,25 +28,18 @@ class PlaylistManifest {
   final String vibeStyle;
   final List<ManifestTrackRef> tracks;
 
-  /// Auteur de CE manifeste, saisi au moment de l'export (fenêtre "Nom de
-  /// l'auteur de la playlist") — sérialisé sous la clé `author` (et
-  /// `creatorHandle`, nom historique relu par les versions précédentes).
-  /// Lu, mais l'app ne le garde ni ne l'affiche plus.
-  final String? creatorHandle;
-
-  /// Renseigné si ce manifeste est déjà lui-même issu d'un fork.
-  final String? originalCreator;
-
+  // Clés d'auteur gardées à null : le format ne change pas pour les anciennes
+  // versions, qui les lisent encore. Les fichiers lus avec ces clés les ignorent.
   Map<String, dynamic> toJson() => {
         'id': id,
         'title': title,
-        'author': creatorHandle,
+        'author': null,
         'description': description,
         'version': version,
         'tags': tags,
         'vibeStyle': vibeStyle,
-        'creatorHandle': creatorHandle,
-        'originalCreator': originalCreator,
+        'creatorHandle': null,
+        'originalCreator': null,
         'tracks': tracks.map((t) => t.toJson()).toList(),
       };
 
@@ -58,7 +49,6 @@ class PlaylistManifest {
   factory PlaylistManifest.fromJson(Map<String, dynamic> json) {
     final String title = (json['title'] as String?)?.trim() ?? '';
     if (title.isEmpty) throw const FormatException('Titre de playlist manquant');
-    final String? author = _nonEmpty(json['author']) ?? _nonEmpty(json['creatorHandle']);
 
     return PlaylistManifest(
       id: _nonEmpty(json['id']) ?? _derivedId(title),
@@ -67,8 +57,6 @@ class PlaylistManifest {
       version: json['version'] as int? ?? 1,
       tags: (json['tags'] as List<dynamic>? ?? const []).whereType<String>().toList(),
       vibeStyle: json['vibeStyle'] as String? ?? 'newOled',
-      creatorHandle: author,
-      originalCreator: _nonEmpty(json['originalCreator']),
       tracks: (json['tracks'] as List<dynamic>? ?? const [])
           .whereType<Map<String, dynamic>>()
           .map(ManifestTrackRef.fromJson)

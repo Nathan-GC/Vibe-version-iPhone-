@@ -74,8 +74,6 @@ class TempoSyncController extends ChangeNotifier {
 
   double get bpm => _bpm;
 
-  bool get isRunning => _ticker.isActive;
-
   void updateBpm(double bpm) => _bpm = bpm;
 
   /// Appelé à chaque build de l'écran avec la même enveloppe : ne fait rien si

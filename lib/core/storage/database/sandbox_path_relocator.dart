@@ -79,13 +79,17 @@ class SandboxPathRelocator {
       }
 
       // Liste noire : sans réalignement, un fichier masqué changerait de
-      // chemin à la mise à jour et le dossier Fichiers le réimporterait.
+      // chemin à la mise à jour et le dossier Fichiers le réimporterait. Son
+      // instantané JSON suit aussi : il garde le chemin de sa pochette.
       for (final BlacklistedTrack entry in await _db.select(_db.blacklistedTracks).get()) {
         final String? filePath = relocate(entry.filePath, currentRoot);
         if (filePath == null) continue;
         try {
           await (_db.update(_db.blacklistedTracks)..where((b) => b.filePath.equals(entry.filePath)))
-              .write(BlacklistedTracksCompanion(filePath: Value(filePath)));
+              .write(BlacklistedTracksCompanion(
+            filePath: Value(filePath),
+            trackSnapshot: Value(entry.trackSnapshot.replaceAll(containerRootOf(entry.filePath)!, currentRoot)),
+          ));
           updated++;
         } on Exception {
           // Clé primaire : une entrée existe déjà pour ce chemin courant.
@@ -96,12 +100,14 @@ class SandboxPathRelocator {
         final String? cover = relocate(playlist.coverImagePath, currentRoot);
         final String? image = relocate(playlist.customBackgroundImagePath, currentRoot);
         final String? video = relocate(playlist.customBackgroundVideoPath, currentRoot);
-        if (cover == null && image == null && video == null) continue;
+        final String? window = relocate(playlist.windowBackgroundImagePath, currentRoot);
+        if (cover == null && image == null && video == null && window == null) continue;
         await (_db.update(_db.playlists)..where((t) => t.id.equals(playlist.id))).write(
           PlaylistsCompanion(
             coverImagePath: cover == null ? const Value.absent() : Value(cover),
             customBackgroundImagePath: image == null ? const Value.absent() : Value(image),
             customBackgroundVideoPath: video == null ? const Value.absent() : Value(video),
+            windowBackgroundImagePath: window == null ? const Value.absent() : Value(window),
           ),
         );
         updated++;

@@ -8,6 +8,9 @@ class RawTrackMetadata {
     this.durationMs,
     this.embeddedCoverCodec,
     this.bpm,
+    this.releaseDate,
+    this.trackNumber,
+    this.discNumber,
   });
 
   final String? title;
@@ -22,6 +25,10 @@ class RawTrackMetadata {
   // Lu depuis le tag ID3 TBPM quand présent (rip déjà analysé par un autre
   // outil) — aucune détection de tempo par analyse audio n'est effectuée ici.
   final int? bpm;
+  // De quoi ranger un titre dans la discographie de l'artiste sans connexion.
+  final String? releaseDate;
+  final int? trackNumber;
+  final int? discNumber;
 
   bool get hasTitleAndArtist => (title?.trim().isNotEmpty ?? false) && artists.isNotEmpty;
 }

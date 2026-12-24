@@ -2,6 +2,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/audio_engine/player_controller.dart';
+import '../../../core/diagnostics/error_journal.dart';
+import '../../../core/purge/orphan_detector_service.dart';
 import '../../../core/purge/orphan_purge_service.dart';
 import '../../../core/purge/orphan_track.dart';
 import '../../../core/purge/purge_providers.dart';
@@ -15,11 +17,18 @@ import 'orphan_cleanup_providers.dart';
 /// Assistant de purge mensuelle (Étape 7.2) : morceaux orphelins (0 playlist),
 /// sélection multiple, taille sur disque, dernière écoute, suppression
 /// définitive (fichier + ligne `tracks`).
-class OrphanCleanupScreen extends ConsumerWidget {
+class OrphanCleanupScreen extends ConsumerStatefulWidget {
   const OrphanCleanupScreen({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<OrphanCleanupScreen> createState() => _OrphanCleanupScreenState();
+}
+
+class _OrphanCleanupScreenState extends ConsumerState<OrphanCleanupScreen> {
+  bool _busy = false;
+
+  @override
+  Widget build(BuildContext context) {
     final AsyncValue<List<OrphanTrack>> orphans = ref.watch(orphanTracksProvider);
     final Set<String> selected = ref.watch(selectedOrphanIdsProvider);
 
@@ -74,23 +83,23 @@ class OrphanCleanupScreen extends ConsumerWidget {
                   style: FilledButton.styleFrom(backgroundColor: Colors.red),
                   icon: const Icon(Icons.delete_outline),
                   label: Text('Supprimer ${selected.length} morceau(x)'),
-                  onPressed: () => _confirmAndDelete(context, ref, orphans.value ?? const [], selected),
+                  onPressed: _busy ? null : () => _confirmAndDelete(orphans.value ?? const [], selected),
                 ),
               ),
             ),
     );
   }
 
-  Future<void> _confirmAndDelete(
-    BuildContext context,
-    WidgetRef ref,
-    List<OrphanTrack> allOrphans,
-    Set<String> selectedIds,
-  ) async {
+  Future<void> _confirmAndDelete(List<OrphanTrack> allOrphans, Set<String> selectedIds) async {
+    if (_busy) return;
+    // Tout est lu avant le premier `await` : la page peut être quittée entre-temps.
     final List<OrphanTrack> toDelete = allOrphans.where((o) => selectedIds.contains(o.track.id)).toList();
     final double totalMb = toDelete.fold(0.0, (sum, o) => sum + o.fileSizeMb);
     final PlayerController player = ref.read(playerControllerProvider.notifier);
     final ScaffoldMessengerState messenger = ScaffoldMessenger.of(context);
+    final OrphanDetectorService detector = ref.read(orphanDetectorServiceProvider);
+    final OrphanPurgeService purge = ref.read(orphanPurgeServiceProvider);
+    setState(() => _busy = true);
 
     final bool? confirmed = await showDialog<bool>(
       context: context,
@@ -110,22 +119,45 @@ class OrphanCleanupScreen extends ConsumerWidget {
         ],
       ),
     );
-    if (confirmed != true) return;
+    try {
+      if (confirmed != true) return;
+      // Relue juste avant d'effacer : un titre rangé dans une playlist depuis reste.
+      final Set<String> wanted = {for (final OrphanTrack o in toDelete) o.track.id};
+      final List<Track> still = [
+        for (final Track t in await detector.findOrphanTracks())
+          if (wanted.contains(t.id)) t,
+      ];
+      final PurgeResult result = await purge.deleteTracks(still);
+      await player.removeTracks(result.removedIds);
 
-    final PurgeResult result =
-        await ref.read(orphanPurgeServiceProvider).deleteTracks(toDelete.map((o) => o.track).toList());
-    await player.removeTracks(result.removedIds);
-    ref.read(selectedOrphanIdsProvider.notifier).set({});
-    ref.invalidate(orphanTracksProvider);
-    // Fichiers protégés par le système : retirés quand même, en liste noire.
-    final int protected = result.blacklisted.length;
-    if (protected > 0) {
-      messenger.showSnackBar(SnackBar(
-        content: Text(protected == 1
-            ? kProtectedFileBlacklistedMessage
-            : '$protected fichiers physiques protégés par le système : les titres ont été retirés et ajoutés '
-                'à la liste noire de Vibe.'),
-      ));
+      final int kept = wanted.length - still.length;
+      if (kept > 0) {
+        messenger.showSnackBar(
+          SnackBar(content: Text('$kept titre(s) gardé(s) : ils sont maintenant dans une playlist.')),
+        );
+      }
+      // Fichiers protégés par le système : retirés quand même, en liste noire.
+      final int protected = result.blacklisted.length;
+      if (protected > 0) {
+        messenger.showSnackBar(SnackBar(
+          content: Text(protected == 1
+              ? kProtectedFileBlacklistedMessage
+              : '$protected fichiers physiques protégés par le système : les titres ont été retirés et ajoutés '
+                  'à la liste noire de Vibe.'),
+        ));
+      }
+    } catch (error, stack) {
+      recordError('Nettoyage', error, stack);
+      messenger.showSnackBar(const SnackBar(content: Text('Suppression impossible. La liste a été relue.')));
+    } finally {
+      // Page quittée : ses fournisseurs sont déjà libérés.
+      if (mounted) {
+        if (confirmed == true) {
+          ref.read(selectedOrphanIdsProvider.notifier).set({});
+          ref.invalidate(orphanTracksProvider);
+        }
+        setState(() => _busy = false);
+      }
     }
   }
 }

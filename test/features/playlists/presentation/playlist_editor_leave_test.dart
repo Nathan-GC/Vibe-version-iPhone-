@@ -91,7 +91,7 @@ void main() {
       playerControllerProvider.overrideWith(FakePlayer.new),
     ]);
     addTearDown(container.dispose);
-    final ProviderSubscription<Object?> sub = container.listen(playlistEditorEntriesProvider('p'), (_, __) {});
+    final ProviderSubscription<Object?> sub = container.listen(playlistSummariesProvider, (_, __) {});
     await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 80)));
     await tester.runAsync(() => db.into(db.tracks).insert(TracksCompanion.insert(
         id: 't3', title: 'Track 3', album: '', artists: const ['A'], durationSeconds: 180, filePath: '/m/t3.mp3')));

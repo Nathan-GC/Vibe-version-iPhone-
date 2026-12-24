@@ -25,6 +25,7 @@ void main() {
       await legacy.customStatement('ALTER TABLE playlists DROP COLUMN $column');
     }
     await legacy.customStatement('DROP INDEX idx_playlist_tracks_track_id');
+    await legacy.customStatement('DROP INDEX idx_playlist_missing_tracks_playlist_id');
     await legacy.customStatement('ALTER TABLE playlist_tracks DROP COLUMN hidden');
     await legacy.customStatement('ALTER TABLE tracks DROP COLUMN release_date');
     await legacy.customStatement('ALTER TABLE playlists ADD COLUMN carousel_position INTEGER');

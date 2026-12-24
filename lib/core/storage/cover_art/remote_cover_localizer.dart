@@ -7,6 +7,7 @@ import 'package:path/path.dart' as p;
 import '../../../features/library/data/library_providers.dart' show storageManagerServiceProvider;
 import '../../../features/library/data/library_rescan_service.dart';
 import '../../../features/settings/data/auto_enrich_preference.dart';
+import '../../diagnostics/error_journal.dart';
 import '../../networking/app_dio.dart';
 import '../../shared/onboarding_storage.dart';
 import '../database/app_database.dart';
@@ -59,15 +60,30 @@ class RemoteCoverLocalizer {
       await AutoEnrichPreference.isEnabled() &&
       !await LibraryRescanService.isPending();
 
+  /// Échecs réseau de suite au-delà desquels une passe s'arrête.
+  static const int _maxNetworkFailures = 3;
+
   /// Rapatrie la pochette de [trackId] si c'est une URL http(s). `true` si le
   /// titre pointe désormais vers un fichier local ; toute erreur donne
-  /// `false`, sans fichier partiel et sans exception.
+  /// `false`, sans fichier partiel et sans exception. Une adresse qui n'existe
+  /// plus (404, 410) est oubliée.
   Future<bool> localizeTrack(String trackId) async {
+    final String? path = (await _download(trackId)).path;
+    if (path == null) return false;
+    await _storage.deleteOtherOwnedFiles(_coverFolder, {trackId: path});
+    return true;
+  }
+
+  /// [localizeTrack] sans le nettoyage des anciens fichiers du titre.
+  /// [networkFailed] : pas de réponse utilisable, réessayer plus tard a un sens.
+  Future<({String? path, bool networkFailed})> _download(String trackId) async {
+    const ({String? path, bool networkFailed}) nothing = (path: null, networkFailed: false);
     String? targetPath;
+    String url = '';
     try {
       final Track? track = await _repository.findById(trackId);
-      final String url = track?.coverArtPath ?? '';
-      if (!_isRemote(url)) return false;
+      url = track?.coverArtPath ?? '';
+      if (!_isRemote(url)) return nothing;
 
       final Response<List<int>> response = await _dio.get<List<int>>(
         _requestUrl(url),
@@ -77,7 +93,7 @@ class RemoteCoverLocalizer {
       final String? contentType = response.headers.value(Headers.contentTypeHeader);
       // Une page d'erreur HTML servie en 200 ne doit pas devenir une « pochette ».
       if (bytes == null || bytes.isEmpty || (contentType != null && !contentType.startsWith('image/'))) {
-        return false;
+        return nothing;
       }
 
       await _storage.checkAvailableStorage(bytes.length);
@@ -88,15 +104,29 @@ class RemoteCoverLocalizer {
       // le fichier téléchargé est alors jeté, jamais écrit par-dessus.
       if (!await _repository.replaceRemoteCoverWithLocal(trackId, url, targetPath)) {
         await _deleteQuietly(targetPath);
-        return false;
+        return nothing;
       }
-      await _storage.deleteOtherOwnedFiles(_coverFolder, trackId, keepPath: targetPath);
-      return true;
-    } catch (_) {
-      // Réseau, disque plein, base fermée... : la pochette reste telle quelle
-      // et sera retentée à la prochaine passe.
+      return (path: targetPath, networkFailed: false);
+    } on DioException catch (error, stack) {
+      final int? status = error.response?.statusCode;
+      if (status != 404 && status != 410) {
+        recordError('Pochette', error, stack);
+        return (path: null, networkFailed: status == null || status >= 500);
+      }
+      try {
+        // Seulement si l'adresse est toujours celle-là.
+        await _repository.replaceRemoteCoverWithLocal(trackId, url, '');
+      } catch (error, stack) {
+        // Base fermée : oubliée à la prochaine passe.
+        recordError('Pochette', error, stack);
+      }
+      return nothing;
+    } catch (error, stack) {
+      // Disque plein, base fermée... : la pochette reste telle quelle et sera
+      // retentée à la prochaine passe.
+      recordError('Pochette', error, stack);
       if (targetPath != null) await _deleteQuietly(targetPath);
-      return false;
+      return nothing;
     }
   }
 
@@ -113,20 +143,40 @@ class RemoteCoverLocalizer {
   }
 
   Future<int> _runPasses() async {
-    int localized = 0;
-    do {
-      _again = false;
-      try {
+    final Map<String, String> written = {};
+    int networkFailures = 0;
+    try {
+      do {
+        _again = false;
         for (final String id in await _repository.trackIdsWithRemoteCover()) {
-          if (!await _automaticGate()) return localized;
-          if (await localizeTrack(id)) localized++;
+          if (!await _automaticGate()) return written.length;
+          final (:String? path, :bool networkFailed) = await _download(id);
+          if (path != null) written[id] = path;
+          networkFailures = networkFailed ? networkFailures + 1 : 0;
+          if (networkFailures >= _maxNetworkFailures) return written.length;
         }
-      } catch (_) {
-        // Base fermée en cours de route : on s'arrête, la prochaine passe reprendra.
-        return localized;
-      }
-    } while (_again);
-    return localized;
+      } while (_again);
+    } catch (error, stack) {
+      // Base fermée en cours de route : on s'arrête, la prochaine passe reprendra.
+      recordError('Pochette', error, stack);
+    } finally {
+      await _deleteReplaced(written);
+    }
+    return written.length;
+  }
+
+  /// Un seul parcours du dossier pour toute la passe. Seulement pour les titres
+  /// qui désignent toujours le fichier écrit ici : une pochette choisie entre-temps
+  /// ne doit pas être effacée.
+  Future<void> _deleteReplaced(Map<String, String> written) async {
+    try {
+      await _storage.deleteOtherOwnedFiles(_coverFolder, {
+        for (final MapEntry(key: id, value: path) in written.entries)
+          if ((await _repository.findById(id))?.coverArtPath == path) id: path,
+      });
+    } catch (_) {
+      // Base fermée : les anciens fichiers attendront.
+    }
   }
 
   static bool _isRemote(String path) => path.startsWith('http://') || path.startsWith('https://');

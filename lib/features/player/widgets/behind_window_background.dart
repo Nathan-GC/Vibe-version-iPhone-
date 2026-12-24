@@ -4,6 +4,7 @@ import 'dart:ui' as ui;
 import 'package:material_ui/material_ui.dart';
 
 import '../../../core/animation/tempo_sync/tempo_sync_controller.dart';
+import '../../../core/diagnostics/error_journal.dart';
 import '../../../core/theme/vibe_engine/neon/neon_analysis.dart';
 import '../../../core/theme/vibe_engine/neon/neon_signal.dart';
 import '../../../core/theme/vibe_engine/vibe_engine.dart';
@@ -88,8 +89,9 @@ class _BehindWindowBackgroundState extends State<BehindWindowBackground> {
         _shader = program.fragmentShader();
         _blank = blank;
       });
-    } catch (_) {
+    } catch (error, stack) {
       // Dégradation silencieuse : l'image reste affichée sans effet.
+      recordError('Vibe', error, stack);
     }
   }
 

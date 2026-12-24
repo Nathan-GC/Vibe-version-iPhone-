@@ -60,6 +60,9 @@ class DiffModal extends StatelessWidget {
   }
 }
 
+/// Au-delà, le dialogue construisait des milliers de lignes d'un coup.
+const int _kShownPerColumn = 50;
+
 class _DiffColumn extends StatelessWidget {
   const _DiffColumn({required this.title, required this.color, required this.tracks});
 
@@ -69,24 +72,26 @@ class _DiffColumn extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final int more = tracks.length - _kShownPerColumn;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text(title, style: TextStyle(color: color, fontWeight: FontWeight.bold)),
         const SizedBox(height: 4),
         if (tracks.isEmpty) const Text('—'),
-        ...tracks.map(
-          (t) => Padding(
-            padding: const EdgeInsets.only(bottom: 4),
-            // Deux lignes : dans une demi-fenêtre, une seule cachait l'artiste.
-            child: Text(
-              '${t.title} — ${t.artist}',
-              style: TextStyle(color: color),
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
+        ...tracks.take(_kShownPerColumn).map(
+              (t) => Padding(
+                padding: const EdgeInsets.only(bottom: 4),
+                // Deux lignes : dans une demi-fenêtre, une seule cachait l'artiste.
+                child: Text(
+                  '${t.title} — ${t.artist}',
+                  style: TextStyle(color: color),
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
             ),
-          ),
-        ),
+        if (more > 0) Text('et $more autre${more > 1 ? 's' : ''}', style: TextStyle(color: color)),
       ],
     );
   }

@@ -10,6 +10,10 @@ import 'dart:async';
 /// une playlist ouverte par carte de Mon espace, chaque mise à jour de
 /// `tracks` relançait N rechargements complets en file (Lot 1.1, crash au-delà
 /// de ~5 playlists).
+///
+/// Écoute en pause (Riverpod met en pause les flux des onglets cachés, voir
+/// `TickerMode`) : rien n'est relu ni mis en file ; les modifications sont
+/// notées et un seul rechargement a lieu au retour à l'écran.
 Stream<T> watchCoalesced<T>(Stream<Object?> changes, Future<T> Function() load) {
   late final StreamController<T> controller;
   StreamSubscription<Object?>? subscription;
@@ -18,20 +22,23 @@ Stream<T> watchCoalesced<T>(Stream<Object?> changes, Future<T> Function() load) 
   bool dirty = false;
 
   Future<void> reload() async {
-    if (loading) {
-      dirty = true;
-      return;
-    }
+    dirty = true;
+    if (loading) return;
     loading = true;
-    do {
+    while (dirty && active && !controller.isPaused) {
       dirty = false;
       try {
         final T value = await load();
-        if (active) controller.add(value);
+        if (!active) break;
+        if (controller.isPaused) {
+          dirty = true;
+        } else {
+          controller.add(value);
+        }
       } catch (error, stackTrace) {
         if (active) controller.addError(error, stackTrace);
       }
-    } while (dirty && active);
+    }
     loading = false;
   }
 
@@ -41,6 +48,9 @@ Stream<T> watchCoalesced<T>(Stream<Object?> changes, Future<T> Function() load) 
       // pendant celui-ci relance un chargement au lieu d'être perdue.
       subscription = changes.listen((_) => reload());
       reload();
+    },
+    onResume: () {
+      if (dirty) reload();
     },
     onCancel: () {
       active = false;

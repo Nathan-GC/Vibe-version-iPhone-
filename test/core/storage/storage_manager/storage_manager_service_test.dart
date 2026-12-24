@@ -1,8 +1,10 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:disk_space_plus/disk_space_plus.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
+import 'package:playlist_app/core/storage/storage_manager/imported_audio_file.dart';
 import 'package:playlist_app/core/storage/storage_manager/storage_manager_service.dart';
 
 class _FakeDisk extends DiskSpacePlus {
@@ -38,55 +40,141 @@ void main() {
 
   test('deleteOtherOwnedFiles removes legacy and stamped files of the id only', () async {
     final File legacy = seed('track_covers', 'a_b_c.jpg');
-    final File oldStamped = seed('track_covers', 'a_b_c_123.png');
-    final File keep = seed('track_covers', 'a_b_c_456.jpg');
-    final File otherId = seed('track_covers', 'a_b_c_d_789.jpg');
+    final File oldStamped = seed('track_covers', 'a_b_c_1700000000123.png');
+    final File keep = seed('track_covers', 'a_b_c_1700000000456.jpg');
+    final File otherId = seed('track_covers', 'a_b_c_d_1700000000789.jpg');
+    final File numberedId = seed('track_covers', 'a_b_c_2.jpg');
     final File prefixOnly = seed('track_covers', 'a_b.jpg');
     final File alpha = seed('track_covers', 'a_b_c_x.jpg');
 
-    await service.deleteOtherOwnedFiles('track_covers', 'a_b_c', keepPath: keep.path);
+    await service.deleteOtherOwnedFiles('track_covers', {'a_b_c': keep.path});
 
     expect(legacy.existsSync(), isFalse);
     expect(oldStamped.existsSync(), isFalse);
-    expect(keep.existsSync(), isTrue);
-    expect(otherId.existsSync(), isTrue);
-    expect(prefixOnly.existsSync(), isTrue);
-    expect(alpha.existsSync(), isTrue);
+    for (final File kept in [keep, otherId, numberedId, prefixOnly, alpha]) {
+      expect(kept.existsSync(), isTrue, reason: kept.path);
+    }
+  });
+
+  test('deleteOtherOwnedFiles handles many ids at once, each with its own file to keep', () async {
+    final File oldA = seed('track_covers', 'a_1700000000001.jpg');
+    final File keepA = seed('track_covers', 'a_1700000000002.jpg');
+    final File oldB = seed('track_covers', 'b_1700000000001.jpg');
+    final File other = seed('track_covers', 'c_1700000000001.jpg');
+
+    await service.deleteOtherOwnedFiles('track_covers', {'a': keepA.path, 'b': ''});
+
+    expect([oldA, keepA, oldB, other].map((f) => f.existsSync()), [false, true, false, true]);
+  });
+
+  test('a very long id gives a name the system accepts, still recognised as its own', () async {
+    final String id = 'ずっと真夜中でいいのに' * 12;
+    final File source = File(p.join(root.path, 'c.jpg'))..writeAsStringSync('x');
+    final List<String> saved = [];
+    Future<void> save(String path) async => saved.add(path);
+
+    await service.importTrackCoverImage(source, id, save: save);
+    await service.importTrackCoverImage(source, id, save: save);
+
+    expect(utf8.encode(p.basename(saved.last)).length, lessThanOrEqualTo(255));
+    expect(saved.map((path) => File(path).existsSync()), [false, true]);
+    expect(p.basename(await service.newOwnedFilePath('track_covers', '$id bis', '.jpg')),
+        isNot(startsWith(p.basenameWithoutExtension(saved.last).split('_').first)));
+  });
+
+  test('an audio file with a very long name is imported too', () async {
+    final File source = File(p.join(root.path, 'src', '${'夜' * 60} - ${'朝' * 20}.mp3'))
+      ..createSync(recursive: true)
+      ..writeAsStringSync('x');
+
+    final ImportedAudioFile imported = await service.importAudioFile(source);
+
+    expect(utf8.encode(p.basename(imported.file.path)).length, lessThanOrEqualTo(255));
+    expect(imported.file.readAsStringSync(), 'x');
+    expect(imported.sanitizedFromOriginalName.title, '朝' * 20);
+  });
+
+  test('the copy keeps the format of the original', () async {
+    for (final (String name, String expected) in [
+      ('Daft Punk - Contact.M4A', 'Daft Punk-Contact.m4a'),
+      ('Daft Punk - Contact.flac', 'Daft Punk-Contact.flac'),
+      ('Daft Punk - Contact', 'Daft Punk-Contact.mp3'),
+    ]) {
+      final File source = seed('src', name)..writeAsStringSync('x');
+
+      expect(p.basename((await service.importAudioFile(source)).file.path), expected);
+    }
   });
 
   test('importing a video replaces the old video but keeps the image of the playlist', () async {
     final File oldVideo = seed('vibe_backgrounds', 'pl.mp4');
-    final File image = seed('vibe_backgrounds', 'pl_111.jpg');
+    final File image = seed('vibe_backgrounds', 'pl_1700000000111.jpg');
     final File source = File(p.join(root.path, 'src.mp4'))..writeAsStringSync('v');
 
-    final File imported = await service.importVibeBackgroundVideo(source, 'pl');
+    late String imported;
+    await service.importVibeBackgroundVideo(source, 'pl', save: (path) async => imported = path);
 
-    expect(imported.existsSync(), isTrue);
-    expect(imported.path, isNot(oldVideo.path));
+    expect(File(imported).existsSync(), isTrue);
+    expect(imported, isNot(oldVideo.path));
     expect(oldVideo.existsSync(), isFalse);
     expect(image.existsSync(), isTrue);
   });
 
   test('window image goes to window_backgrounds and never touches the custom Vibe image of the playlist', () async {
-    final File custom = seed('vibe_backgrounds', 'pl_111.jpg');
-    final File old = seed('window_backgrounds', 'pl_222.jpg');
+    final File custom = seed('vibe_backgrounds', 'pl_1700000000111.jpg');
+    final File old = seed('window_backgrounds', 'pl_1700000000222.jpg');
     final File source = File(p.join(root.path, 'w.jpg'))..writeAsStringSync('w');
 
-    final File imported = await service.importWindowBackgroundImage(source, 'pl');
+    late String imported;
+    await service.importWindowBackgroundImage(source, 'pl', save: (path) async => imported = path);
 
-    expect(p.basename(p.dirname(imported.path)), 'window_backgrounds');
-    expect(imported.existsSync(), isTrue);
+    expect(p.basename(p.dirname(imported)), 'window_backgrounds');
+    expect(File(imported).existsSync(), isTrue);
     expect(old.existsSync(), isFalse);
     expect(custom.existsSync(), isTrue);
   });
 
-  test('two successive imports leave a single file with a new path', () async {
+  test('the old file goes only once the new path is saved', () async {
+    final File old = seed('playlist_covers', 'pl_1700000000001.png');
     final File source = File(p.join(root.path, 'c.png'))..writeAsStringSync('x');
-    final File first = await service.importPlaylistCoverImage(source, 'pl');
-    final File second = await service.importPlaylistCoverImage(source, 'pl');
+    late bool oldThereWhileSaving;
+    late String imported;
 
-    expect(second.path, isNot(first.path));
-    expect(first.existsSync(), isFalse);
-    expect(second.existsSync(), isTrue);
+    await service.importPlaylistCoverImage(source, 'pl', save: (path) async {
+      oldThereWhileSaving = old.existsSync() && File(path).existsSync();
+      imported = path;
+    });
+
+    expect(oldThereWhileSaving, isTrue);
+    expect(old.existsSync(), isFalse);
+    expect(File(imported).existsSync(), isTrue);
+    expect(source.existsSync(), isTrue, reason: "never a file outside the app's cache");
+  });
+
+  test('an import that cannot be saved changes nothing', () async {
+    final File old = seed('playlist_covers', 'pl_1700000000001.png');
+    final File source = File(p.join(root.path, 'c.png'))..writeAsStringSync('x');
+
+    await expectLater(
+      service.importPlaylistCoverImage(source, 'pl', save: (_) async => throw StateError('base verrouillée')),
+      throwsStateError,
+    );
+
+    expect(old.parent.listSync().map((f) => p.basename(f.path)), [p.basename(old.path)]);
+  });
+
+  test('deleting a playlist removes its cover and both backgrounds, not those of the others', () async {
+    final List<File> mine = [
+      seed('playlist_covers', 'pl_1700000000001.png'),
+      seed('vibe_backgrounds', 'pl_1700000000002.jpg'),
+      seed('vibe_backgrounds', 'pl_1700000000003.mp4'),
+      seed('window_backgrounds', 'pl.jpg'),
+    ];
+    final File other = seed('vibe_backgrounds', 'pl2_1700000000004.jpg');
+
+    await service.deletePlaylistFiles('pl');
+
+    expect(mine.where((f) => f.existsSync()), isEmpty);
+    expect(other.existsSync(), isTrue);
   });
 }

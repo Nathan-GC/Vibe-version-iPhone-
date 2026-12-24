@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../features/playlists/data/playlist_providers.dart';
+import '../../../features/playlists/domain/playlist_summary.dart';
 import '../../identity/track_search.dart';
 import '../../storage/database/app_database.dart';
 import '../../theme/design_system/app_spacing.dart';
@@ -49,11 +50,8 @@ class _PlaylistListSheetState extends State<PlaylistListSheet> {
   Widget build(BuildContext context) {
     final List<Playlist> all = widget.playlists ?? const [];
     final bool searchable = all.length >= kSearchFieldMinTracks;
-    final List<Playlist> shown = !searchable
-        ? all
-        : all
-            .where((p) => trackMatchesSearch(title: p.title, artists: const [], album: '', query: _search.text))
-            .toList();
+    final matches = trackSearchMatcher(_search.text);
+    final List<Playlist> shown = !searchable ? all : all.where((p) => matches(p.title, const [])).toList();
     final Widget? header = widget.header;
     final int before = header == null ? 0 : 1;
     // Avec un en-tête, une liste vide se comprend sans message.
@@ -134,7 +132,7 @@ class PlaylistRow extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final entries = ref.watch(playlistEditorEntriesProvider(playlist.id)).value;
+    final PlaylistSummary? summary = ref.watch(playlistSummary(playlist.id));
     const EdgeInsets padding = EdgeInsets.only(left: AppSpacing.m, right: FastScrollbar.gutter);
     final Widget cover = ExcludeSemantics(
       child: SizedBox.square(
@@ -144,7 +142,7 @@ class PlaylistRow extends ConsumerWidget {
     );
     final Widget title = Text(playlist.title, maxLines: 1, overflow: TextOverflow.ellipsis);
     final Widget subtitle = Text(
-      [if (entries != null) playlistCountLabel(entries), if (note != null) note!].join(' · '),
+      [if (summary != null) playlistSummaryLabel(summary), if (note != null) note!].join(' · '),
       maxLines: 2,
       overflow: TextOverflow.ellipsis,
     );

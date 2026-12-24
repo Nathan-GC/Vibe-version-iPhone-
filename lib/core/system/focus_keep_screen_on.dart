@@ -57,9 +57,6 @@ class FocusKeepScreenOnController {
   StreamSubscription<bool>? _powerSaveSubscription;
   bool _disposed = false;
 
-  /// Dernier état effectivement appliqué à la plateforme.
-  bool get isKeepingScreenOn => _keepingScreenOn;
-
   Future<void> setFocusActive(bool active) async {
     if (_disposed) return;
     _focusActive = active;

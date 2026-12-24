@@ -42,17 +42,14 @@ void main() {
     final SemanticsHandle semantics = tester.ensureSemantics();
     await tester.pumpWidget(ProviderScope(
       overrides: [
-        previewPlayerControllerProvider.overrideWithValue(null),
-        duplicateTrackGroupsProvider.overrideWith((ref) => Stream.value([
-              DuplicateTrackGroup(
-                title: 'Nightcall',
-                artist: 'Kavinsky',
-                tracks: [
-                  track('n', '/music/Nightcall (Drive OST).mp3', 257),
-                  track('n~2', '/music/Nightcall.mp3', 179)
-                ],
-              ),
-            ])),
+        previewPlayerControllerProvider.overrideWithBuild((_, __) => null),
+        duplicateTrackGroupsProvider.overrideWithValue(AsyncData([
+          DuplicateTrackGroup(
+            title: 'Nightcall',
+            artist: 'Kavinsky',
+            tracks: [track('n', '/music/Nightcall (Drive OST).mp3', 257), track('n~2', '/music/Nightcall.mp3', 179)],
+          ),
+        ])),
       ],
       child: const MaterialApp(home: DuplicateTracksScreen()),
     ));
@@ -67,8 +64,8 @@ void main() {
   Future<void> pumpGroups(WidgetTester tester, List<DuplicateTrackGroup> groups, {String? previewing}) async {
     await tester.pumpWidget(ProviderScope(
       overrides: [
-        previewPlayerControllerProvider.overrideWithValue(previewing),
-        duplicateTrackGroupsProvider.overrideWith((ref) => Stream.value(groups)),
+        previewPlayerControllerProvider.overrideWithBuild((_, __) => previewing),
+        duplicateTrackGroupsProvider.overrideWithValue(AsyncData(groups)),
       ],
       child: const MaterialApp(home: DuplicateTracksScreen()),
     ));

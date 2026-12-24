@@ -37,7 +37,7 @@ class QueueScreen extends ConsumerStatefulWidget {
 }
 
 class _QueueScreenState extends ConsumerState<QueueScreen> {
-  // Ici et non dans la liste : elle est démontée à chaque relecture de la file.
+  // Ici et non dans la liste : chaque recherche en monte une neuve.
   final TextEditingController _search = TextEditingController();
 
   @override
@@ -49,9 +49,8 @@ class _QueueScreenState extends ConsumerState<QueueScreen> {
   @override
   Widget build(BuildContext context) {
     final Color color = widget.color;
-    final AsyncValue<List<Track>> tracks = ref.watch(queueTracksProvider);
-    // `value` garde l'ancienne file pendant une relecture : le champ reste là.
-    final bool searchable = (tracks.value?.length ?? 0) >= kSearchFieldMinTracks;
+    final List<Track> tracks = ref.watch(queueTracksProvider);
+    final bool searchable = tracks.length >= kSearchFieldMinTracks;
     // Champ caché (file raccourcie) : son texte ne doit plus filtrer.
     final String query = searchable ? _search.text.trim() : '';
 
@@ -86,16 +85,11 @@ class _QueueScreenState extends ConsumerState<QueueScreen> {
                     ),
                   ),
                 Expanded(
-                  child: tracks.when(
-                    data: (data) {
-                      if (data.isEmpty) return const Center(child: Text("File d'attente vide."));
+                  child: tracks.isEmpty
+                      ? const Center(child: Text("File d'attente vide."))
                       // Une liste neuve par recherche : elle démarre en haut, et
                       // revient sur le titre en cours, sans animation, une fois vidée.
-                      return _QueueList(key: ValueKey(query), tracks: data, query: query, color: color);
-                    },
-                    loading: () => Center(child: CircularProgressIndicator(color: color)),
-                    error: (error, _) => Center(child: Text('Erreur : $error')),
-                  ),
+                      : _QueueList(key: ValueKey(query), tracks: tracks, query: query, color: color),
                 ),
               ],
             ),
@@ -126,9 +120,9 @@ class _KeyboardSpace extends StatelessWidget {
   }
 }
 
-/// Liste des titres. Montée seulement une fois la file résolue : son
-/// contrôleur démarre ainsi directement au bon décalage (titre en cours en 2e
-/// ligne), sans flash en haut de liste ni animation.
+/// Liste des titres. Montée seulement avec des titres : son contrôleur démarre
+/// ainsi directement au bon décalage (titre en cours en 2e ligne), sans flash en
+/// haut de liste ni animation.
 class _QueueList extends ConsumerStatefulWidget {
   const _QueueList({super.key, required this.tracks, required this.query, required this.color});
 
@@ -213,10 +207,11 @@ class _QueueListState extends ConsumerState<_QueueList> {
     );
     final List<Track> data = widget.tracks;
     final String query = widget.query;
+    final matches = trackSearchMatcher(query);
     // Places dans la file COMPLÈTE : c'est d'elle que part la lecture.
     final List<int> shown = [
       for (int i = 0; i < data.length; i++)
-        if (trackMatchesSearch(title: data[i].title, artists: data[i].artists, album: data[i].album, query: query)) i,
+        if (matches(data[i].title, data[i].artists, data[i].album)) i,
     ];
     // En haut de la zone : au milieu, le clavier le cacherait.
     if (shown.isEmpty) {
@@ -259,7 +254,7 @@ class _QueueListState extends ConsumerState<_QueueList> {
                   isCurrent: isCurrent,
                   // En pause, rien à animer : la pochette reste dégagée.
                   coverOverlay: isCurrent && status == PlaybackStatus.playing
-                      ? const WaveformIndicator(isPlaying: true, color: Colors.white)
+                      ? const WaveformIndicator(color: Colors.white)
                       : null,
                   onTap: () {
                     leaveTextField();

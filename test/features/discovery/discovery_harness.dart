@@ -2,7 +2,6 @@ import 'package:drift/drift.dart' show Value;
 import 'package:flutter_riverpod/misc.dart' show Override;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:playlist_app/core/networking/metadata_api_client/metadata_api_client.dart';
 import 'package:playlist_app/core/storage/database/app_database.dart';
 import 'package:playlist_app/features/discovery/data/artist_providers.dart';
 import 'package:playlist_app/features/discovery/data/autocomplete_providers.dart';
@@ -31,9 +30,9 @@ class DiscoveryHarness extends SpaceHarness {
         screen: const DiscoveryScreen(),
         overrides: [
           artistMetadataApiProvider.overrideWithValue(itunes.api()),
-          searchRepositoryProvider.overrideWith((ref) => SearchRepository(db, MetadataApiClient(dio: itunes.dio))),
+          searchRepositoryProvider.overrideWith((ref) => SearchRepository(db, itunes.client())),
           autocompleteRepositoryProvider.overrideWith(
-            (ref) => AutocompleteRepository(ref.watch(searchRepositoryProvider), MetadataApiClient(dio: itunes.dio)),
+            (ref) => AutocompleteRepository(ref.watch(searchRepositoryProvider), itunes.client()),
           ),
           ...overrides,
         ],

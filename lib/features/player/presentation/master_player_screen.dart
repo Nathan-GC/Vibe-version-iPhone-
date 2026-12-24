@@ -72,10 +72,26 @@ class _MasterPlayerScreenState extends ConsumerState<MasterPlayerScreen> with Si
   // contrôleur de tempo quand seul l'état lecture/pause change.
   Duration _lastPosition = Duration.zero;
 
-  @override
-  void initState() {
-    super.initState();
-    _tempoController.start();
+  // Dernier thème de Vibe calculé, avec la base et l'accent dont il vient.
+  (ThemeData, Color, ThemeData)? _vibeTheme;
+
+  /// `ColorScheme.fromSeed` coûte cher, et cet écran se reconstruit à chaque
+  /// lecture ou pause : recalculé seulement si la base ou l'accent changent.
+  ThemeData _themeFor(ThemeData base, VibeVisual vibe) {
+    final (ThemeData, Color, ThemeData)? cached = _vibeTheme;
+    // Égalité et non identité : `Theme.of` peut rendre une nouvelle copie du même thème.
+    if (cached != null && cached.$1 == base && cached.$2 == vibe.accentColor) return cached.$3;
+    final ThemeData theme = applyVibe(base, vibe);
+    _vibeTheme = (base, vibe.accentColor, theme);
+    return theme;
+  }
+
+  /// Le tempo ne tourne que sous un fond qui le suit : une horloge de trop fait
+  /// redessiner tout l'écran à chaque image. Il reprend sans saut.
+  void _runTempo(BuildContext context, VibeVisual vibe) {
+    final bool followed = vibe.customBackgroundVideoPath == null &&
+        (vibe.preset == VibePreset.neon ? !MediaQuery.disableAnimationsOf(context) : !isStillBackground(vibe));
+    followed ? _tempoController.start() : _tempoController.stop();
   }
 
   @override
@@ -98,22 +114,19 @@ class _MasterPlayerScreenState extends ConsumerState<MasterPlayerScreen> with Si
     final PlayerSnapshot player = ref.watch(playerControllerProvider);
     final PageController pages = ref.watch(playerPageControllerProvider);
 
+    // Onglet du Lecteur affiché, sans page par-dessus.
+    final bool onScreen = TickerMode.valuesOf(context).enabled;
+
     // Retour haptique synesthésique (Vibe Engine) sur changement de piste —
     // ici plutôt que dans PlayerController : le style dépend de la Vibe
     // active, une préoccupation d'UI, pas du moteur de lecture lui-même.
     ref.listen<PlayerSnapshot>(playerControllerProvider, (previous, next) {
       final String? previousId = previous?.currentTrack?.id;
       final String? nextId = next.currentTrack?.id;
-      if (nextId != null && nextId != previousId) {
+      // Un `listen` entend aussi sous un autre onglet et écran éteint, où la
+      // vibration n'aurait aucun sens.
+      if (nextId != null && nextId != previousId && onScreen && _appInForeground()) {
         VibeHapticService.trigger(context, VibeInteraction.trackChange);
-      }
-      // Lot 1.1 : changement de playlist — vide le cache des images décodées
-      // qui ne sont plus affichées (pochettes de la playlist précédente). Les
-      // images encore à l'écran, dont les onglets gardés en mémoire par
-      // l'IndexedStack, ne sont pas concernées.
-      final String? previousPlaylistId = previous?.currentPlaylistId;
-      if (previousPlaylistId != null && next.currentPlaylistId != previousPlaylistId) {
-        PaintingBinding.instance.imageCache.clear();
       }
       // Pause/reprise sans nouvel événement de position : le niveau des basses
       // doit retomber (ou repartir) tout de suite.
@@ -163,8 +176,8 @@ class _MasterPlayerScreenState extends ConsumerState<MasterPlayerScreen> with Si
 
     final Track? track = player.currentTrack;
 
-    // Continuité des Vibes : le ticker tourne en permanence (démarré dans
-    // initState), lecture en pause comprise — seul le BPM suit la piste.
+    // Continuité des Vibes : sous un fond animé, le ticker tourne aussi lecture
+    // en pause (voir _runTempo) — seul le BPM suit la piste.
     //
     // "Behind the window" : l'analyse hors ligne du morceau (enveloppe des basses
     // + BPM estimé) n'est observée que sous cette Vibe, pour qu'aucune autre ne
@@ -205,6 +218,7 @@ class _MasterPlayerScreenState extends ConsumerState<MasterPlayerScreen> with Si
         body: AnimatedVibeTheme(
           vibe: vibe,
           builder: (context, animatedVibe, child) {
+            _runTempo(context, animatedVibe);
             // Section 4.1 : le fond (FluidBackground ou vidéo) englobe désormais
             // tout le PageView (Player + Queue) plutôt que la seule page 1 — la
             // Vibe reste donc visible et animée pendant le swipe vers la Queue
@@ -216,7 +230,7 @@ class _MasterPlayerScreenState extends ConsumerState<MasterPlayerScreen> with Si
             // leurs widgets Material (curseur, boutons, pistes sélectionnées...)
             // y soient assortis sans déborder sur le reste de l'app.
             final Widget pageView = Theme(
-              data: applyVibe(Theme.of(context), animatedVibe),
+              data: _themeFor(Theme.of(context), animatedVibe),
               child: PageView(
                 key: _pageViewKey,
                 controller: pages,
@@ -273,6 +287,13 @@ class _MasterPlayerScreenState extends ConsumerState<MasterPlayerScreen> with Si
       ),
     );
   }
+}
+
+/// `inactive` compte comme au premier plan : l'app reste affichée (voir
+/// `_PlayerPageState.didChangeAppLifecycleState`).
+bool _appInForeground() {
+  final AppLifecycleState? state = WidgetsBinding.instance.lifecycleState;
+  return state == null || state == AppLifecycleState.resumed || state == AppLifecycleState.inactive;
 }
 
 /// Partie "barre d'état" de [SystemUiOverlayStyle.light] / `.dark`
@@ -433,7 +454,7 @@ class _PlayerPageState extends ConsumerState<_PlayerPage> with SingleTickerProvi
   late final AnimationController _floatController = AnimationController(
     vsync: this,
     duration: const Duration(milliseconds: 3200),
-  )..repeat(reverse: true);
+  );
   late final Animation<double> _floatAnimation = CurvedAnimation(parent: _floatController, curve: Curves.easeInOut);
 
   @override
@@ -516,6 +537,17 @@ class _PlayerPageState extends ConsumerState<_PlayerPage> with SingleTickerProvi
     }
   }
 
+  /// Le flottement ne se voit qu'en Focus : ailleurs, il ferait redessiner tout
+  /// l'écran pour rien. Il part de mi-course, où la pochette est à sa place.
+  void _syncFloat(bool immersive) {
+    if (!immersive) {
+      _floatController.stop();
+    } else if (!_floatController.isAnimating) {
+      _floatController.value = 0.5;
+      _floatController.repeat(reverse: true);
+    }
+  }
+
   bool get _canAutoFocus => _playerVisible && _appInForeground && widget.player.currentTrack != null;
 
   @override
@@ -582,6 +614,7 @@ class _PlayerPageState extends ConsumerState<_PlayerPage> with SingleTickerProvi
   @override
   Widget build(BuildContext context) {
     final bool immersive = ref.watch(playerImmersiveModeProvider);
+    _syncFloat(immersive);
     // Relance le minuteur d'inactivité dès que le mode immersif se termine,
     // qu'il ait été quitté depuis l'intérieur (tap, voir _exitImmersive) ou
     // depuis l'extérieur (bouton Retour Android, voir _TabShell dans

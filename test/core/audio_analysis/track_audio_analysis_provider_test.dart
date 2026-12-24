@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:drift/native.dart';
@@ -14,10 +15,14 @@ class _FakeBassAnalysisService extends BassAnalysisService {
   final ({Uint8List envelope, int? estimatedBpm})? result;
   final List<String> analyzed = [];
 
+  /// Retient la réponse jusqu'à ce que le test la libère.
+  Completer<void>? gate;
+
   @override
-  Future<({Uint8List envelope, int? estimatedBpm})?> analyze(String filePath) async {
+  Future<({Uint8List envelope, int? estimatedBpm})?> analyze(String filePath, {bool Function()? isAbandoned}) async {
     analyzed.add(filePath);
-    return result;
+    await gate?.future;
+    return (isAbandoned?.call() ?? false) ? null : result;
   }
 }
 
@@ -81,6 +86,29 @@ void main() {
     container.invalidate(trackAudioAnalysisProvider('broken'));
     expect(await container.read(trackAudioAnalysisProvider('broken').future), isNull);
     expect(service.analyzed, ['/m/broken.mp3']);
+  });
+
+  test('an abandoned analysis is not a failure: the track is analyzed when it comes back', () async {
+    await insertTrack('left', filePath: '/m/left.mp3');
+    final service = _FakeBassAnalysisService((envelope: Uint8List.fromList([7]), estimatedBpm: null))
+      ..gate = Completer<void>();
+    final container = containerWith(service);
+
+    // Quitté avant la réponse : plus personne n'observe ce morceau.
+    final subscription = container.listen(trackAudioAnalysisProvider('left'), (previous, next) {});
+    while (service.analyzed.isEmpty) {
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+    }
+    subscription.close();
+    await container.pump();
+    service.gate!.complete();
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+
+    service.gate = null;
+    final analysis = await container.read(trackAudioAnalysisProvider('left').future);
+
+    expect(analysis!.envelope, [7]);
+    expect(service.analyzed, hasLength(2));
   });
 
   test('returns null for a track without a local file, without running the service', () async {

@@ -5,16 +5,26 @@ import 'package:material_ui/material_ui.dart';
 import 'package:palette_generator/palette_generator.dart';
 
 import '../../../core/animation/tempo_sync/tempo_sync_controller.dart';
+import '../../../core/diagnostics/error_journal.dart';
 import '../../../core/shared/widgets/local_cover_image.dart';
 import '../../../core/theme/vibe_engine/vibe_engine.dart';
 import 'behind_window_background.dart';
 
-/// Fond animé du Player (Étape 3) : la palette dominante de la pochette en
-/// cours (`palette_generator`) remplace les couleurs de la Vibe active dès
+/// Rien ne bouge sous ces Vibes (OLED, « Aucune couleur ») : le fond est peint
+/// une fois, sans horloge. Une seule qui tourne ferait redessiner tout l'écran
+/// à chaque image.
+bool isStillBackground(VibeVisual vibe) => vibe.hasNoBackgroundColor || vibe.preset == VibePreset.newOled;
+
+/// Space (et le repli sans playlist) se colorent d'après la pochette, voir
+/// [VibeCoverPaletteUsage].
+bool _usesCoverPalette(VibeVisual vibe) => !(vibe.preset?.ignoresCoverPalette ?? false);
+
+/// Fond animé du Player (Étape 3) : sous Space, la palette dominante de la
+/// pochette en cours (`palette_generator`) remplace les couleurs de la Vibe dès
 /// qu'elle est disponible — repli sur `vibe.gradientColors` sans pochette ou
 /// si l'extraction échoue (réseau HS, image illisible...). Les halos dérivent
 /// en continu et pulsent au rythme du BPM (TempoSyncController, déjà utilisé
-/// par l'ancien fond pulsé).
+/// par l'ancien fond pulsé), sauf fond immobile (voir [isStillBackground]).
 ///
 /// Superpose en plus, quand le preset de la Vibe a un style dédié (voir
 /// `VibeParticleStyle`), une couche de particules audio-réactives rendue via
@@ -64,7 +74,7 @@ class _FluidBackgroundState extends State<FluidBackground> with SingleTickerProv
   late final AnimationController _driftController = AnimationController(
     vsync: this,
     duration: const Duration(seconds: 18),
-  )..repeat();
+  );
 
   List<Color>? _paletteColors;
   String? _paletteSourcePath;
@@ -85,8 +95,9 @@ class _FluidBackgroundState extends State<FluidBackground> with SingleTickerProv
   @override
   void initState() {
     super.initState();
-    _maybeExtractPalette();
-    _loadShader();
+    _syncDrift();
+    if (_usesCoverPalette(widget.vibe)) _maybeExtractPalette();
+    if (_hasParticles) _loadShader();
     if (widget.vibe.preset == VibePreset.oled) _loadNebulaShader();
     if (_isCustomFluid) _loadTurbulenceShader();
   }
@@ -94,10 +105,32 @@ class _FluidBackgroundState extends State<FluidBackground> with SingleTickerProv
   @override
   void didUpdateWidget(covariant FluidBackground oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.coverArtPath != widget.coverArtPath) _maybeExtractPalette();
+    _syncDrift();
+    final bool used = _usesCoverPalette(widget.vibe);
+    final bool coverChanged = oldWidget.coverArtPath != widget.coverArtPath;
+    if (used && (coverChanged || !_usesCoverPalette(oldWidget.vibe))) {
+      _maybeExtractPalette();
+    } else if (coverChanged) {
+      // Celle de l'ancienne pochette ne doit pas resurgir en revenant sur Space.
+      _paletteColors = null;
+      _paletteSourcePath = null;
+    }
+    if (_hasParticles && _shader == null) _loadShader();
     if (widget.vibe.preset == VibePreset.oled && _nebulaShader == null) _loadNebulaShader();
     if (_isCustomFluid && _turbulenceShader == null) _loadTurbulenceShader();
   }
+
+  // La dérive ne sert qu'aux fonds peints ici et qui bougent. `repeat` reprend
+  // là où `stop` s'est arrêtée : pas de saut.
+  void _syncDrift() {
+    if (widget.vibe.preset == VibePreset.neon || isStillBackground(widget.vibe)) {
+      _driftController.stop();
+    } else if (!_driftController.isAnimating) {
+      _driftController.repeat();
+    }
+  }
+
+  bool get _hasParticles => widget.vibe.preset?.particleStyleIndex != null;
 
   bool get _isCustomFluid => widget.vibe.preset == VibePreset.custom && widget.vibe.effect == VibeCustomEffect.fluid;
 
@@ -107,8 +140,9 @@ class _FluidBackgroundState extends State<FluidBackground> with SingleTickerProv
       final ui.FragmentProgram program = await _turbulenceProgramFuture!;
       if (!mounted || _turbulenceShader != null) return;
       setState(() => _turbulenceShader = program.fragmentShader());
-    } catch (_) {
+    } catch (error, stack) {
       // Dégradation silencieuse : halos historiques (voir _paintFluidBlobs).
+      recordError('Vibe', error, stack);
     }
   }
 
@@ -118,8 +152,9 @@ class _FluidBackgroundState extends State<FluidBackground> with SingleTickerProv
       final ui.FragmentProgram program = await _nebulaProgramFuture!;
       if (!mounted || _nebulaShader != null) return;
       setState(() => _nebulaShader = program.fragmentShader());
-    } catch (_) {
+    } catch (error, stack) {
       // Dégradation silencieuse : halo radial Canvas (voir _paintNebula).
+      recordError('Vibe', error, stack);
     }
   }
 
@@ -140,10 +175,11 @@ class _FluidBackgroundState extends State<FluidBackground> with SingleTickerProv
     try {
       _shaderProgramFuture ??= ui.FragmentProgram.fromAsset('assets/shaders/vibe_particles.frag');
       final ui.FragmentProgram program = await _shaderProgramFuture!;
-      if (!mounted) return;
+      if (!mounted || _shader != null) return;
       setState(() => _shader = program.fragmentShader());
-    } catch (_) {
+    } catch (error, stack) {
       // Dégradation silencieuse — voir doc de classe.
+      recordError('Vibe', error, stack);
     }
   }
 
@@ -179,7 +215,8 @@ class _FluidBackgroundState extends State<FluidBackground> with SingleTickerProv
           if (palette.mutedColor != null) palette.mutedColor!.color,
         ];
         colors = extracted.length >= 2 ? extracted : null;
-      } catch (_) {
+      } catch (error, stack) {
+        recordError('Vibe', error, stack);
         colors = null;
       }
     }
@@ -217,7 +254,9 @@ class _FluidBackgroundState extends State<FluidBackground> with SingleTickerProv
                   rain: vibe.windowRain,
                 )
               : AnimatedBuilder(
-                  animation: Listenable.merge([widget.tempoController, _driftController]),
+                  animation: isStillBackground(vibe)
+                      ? const AlwaysStoppedAnimation<double>(0)
+                      : Listenable.merge([widget.tempoController, _driftController]),
                   builder: _buildPaint,
                 ),
         ),
@@ -357,7 +396,9 @@ class _FluidPainter extends CustomPainter {
     // "Aucune couleur" (Vibe Creator) : rien à peindre, le fond par défaut de
     // l'app (Scaffold) ou l'image de fond personnalisée doit rester visible.
     final bool noColor = colors.isNotEmpty && colors.every((color) => color.a == 0);
-    if (!noColor) {
+    // Rétro : son shader est opaque sur tout l'écran, rien dessous ne se voit.
+    final bool covered = shader != null && shaderStyle == VibePreset.retro.particleStyleIndex;
+    if (!noColor && !covered) {
       if (isSpaceNebula) {
         _paintNebula(canvas, size);
       } else {

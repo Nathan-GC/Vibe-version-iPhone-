@@ -4,14 +4,17 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
 
+import '../../../../core/diagnostics/error_journal.dart';
 import '../../../../core/platform/gallery_image_picker.dart';
 import '../../../../core/storage/database/app_database.dart';
+import '../../../../core/storage/storage_manager/storage_manager_service.dart';
 import '../../../../core/theme/vibe_engine/playlist_vibe_resolver.dart';
 import '../../../../core/theme/vibe_engine/vibe_engine.dart';
 import '../../../../core/theme/vibe_engine/vibe_haptic_service.dart';
 import '../../../library/data/library_providers.dart';
 import '../../data/custom_color_history.dart';
 import '../../data/playlist_providers.dart';
+import '../../data/playlist_repository.dart';
 
 /// Vibe Engine (Étape 5) : sélection du preset visuel (Layer B) d'une
 /// playlist — dégradé de fond du Player et couleur des contrôles (Tab 2).
@@ -149,12 +152,16 @@ class _WindowImageControls extends ConsumerWidget {
     // Sélecteur annulé : rien ne change.
     if (picked == null) return;
     try {
-      final File imported =
-          await ref.read(storageManagerServiceProvider).importWindowBackgroundImage(File(picked), playlistId);
-      await ref.read(playlistRepositoryProvider).updateWindowBackgroundImagePath(playlistId, imported.path);
-    } on Object {
+      final PlaylistRepository repository = ref.read(playlistRepositoryProvider);
+      await ref.read(storageManagerServiceProvider).importWindowBackgroundImage(
+            File(picked),
+            playlistId,
+            save: (path) => repository.updateWindowBackgroundImagePath(playlistId, path),
+          );
+    } on Object catch (error, stack) {
       // Copie impossible (disque plein, fichier disparu…) : la base garde
       // l'ancienne image.
+      recordError('Vibe', error, stack);
       messenger.showSnackBar(const SnackBar(content: Text("Impossible d'importer l'image")));
     }
   }
@@ -257,7 +264,6 @@ class _CustomVibeEditorState extends ConsumerState<_CustomVibeEditor> {
   late List<Color> _selectedColors;
   late Color _selectedAccentColor;
   late VibeCustomEffect _selectedEffect;
-  late bool _showCoverImage;
   String? _pendingImagePath;
   bool _clearImage = false;
   String? _pendingVideoPath;
@@ -270,15 +276,18 @@ class _CustomVibeEditorState extends ConsumerState<_CustomVibeEditor> {
   @override
   void initState() {
     super.initState();
-    final VibeVisual current = widget.playlist.resolvedVibe;
+    // La Vibe personnalisée reste en base quand un autre preset est actif : repartir d'elle, sinon « Appliquer »
+    // l'écrasait.
+    final Playlist playlist = widget.playlist;
+    final bool hasCustom = playlist.vibeStyle == VibePreset.custom || playlist.bgColors.isNotEmpty;
+    final VibeVisual current = (hasCustom ? playlist.copyWith(vibeStyle: VibePreset.custom) : playlist).resolvedVibe;
     // "Aucune couleur" : liste vide dans l'éditeur (stockée sous forme de
     // sentinelle transparente, voir `kNoVibeColor`).
-    _selectedColors = widget.playlist.vibeStyle != VibePreset.custom
+    _selectedColors = !hasCustom
         ? [kVibeSwatches[0], kVibeSwatches[_defaultGradientCyan]]
         : (current.hasNoBackgroundColor ? <Color>[] : List.of(current.gradientColors));
     _selectedAccentColor = current.accentColor;
     _selectedEffect = current.effect;
-    _showCoverImage = widget.playlist.showCoverImage;
   }
 
   @override
@@ -375,42 +384,42 @@ class _CustomVibeEditorState extends ConsumerState<_CustomVibeEditor> {
 
   Future<void> _save() async {
     VibeHapticService.triggerForPreset(VibePreset.custom, VibeInteraction.vibeSelect);
+    final ScaffoldMessengerState messenger = ScaffoldMessenger.of(context);
+    final StorageManagerService storage = ref.read(storageManagerServiceProvider);
+    final PlaylistRepository repository = ref.read(playlistRepositoryProvider);
+    // Relu après l'écriture, `widget.playlist` porte déjà les nouveaux chemins.
+    final Playlist before = widget.playlist;
+    final String id = widget.playlistId;
+
+    Future<void> write(String videoPath, String imagePath) => repository.updateCustomVibe(
+          id,
+          colors: _selectedColors.isEmpty ? const [kNoVibeColor] : _selectedColors,
+          accentColor: _selectedAccentColor,
+          backgroundImagePath: imagePath,
+          effect: _selectedEffect,
+          backgroundVideoPath: videoPath,
+        );
+    Future<void> withImage(String videoPath) => _pendingImagePath == null
+        ? write(videoPath, _clearImage ? '' : before.customBackgroundImagePath)
+        : storage.importVibeBackgroundImage(File(_pendingImagePath!), id, save: (path) => write(videoPath, path));
+
     setState(() => _isSaving = true);
     try {
-      String backgroundVideoPath = widget.playlist.customBackgroundVideoPath;
-      if (_clearVideo) {
-        backgroundVideoPath = '';
-      } else if (_pendingVideoPath != null) {
-        final File imported = await ref
-            .read(storageManagerServiceProvider)
-            .importVibeBackgroundVideo(File(_pendingVideoPath!), widget.playlistId);
-        backgroundVideoPath = imported.path;
+      if (_pendingVideoPath == null) {
+        await withImage(_clearVideo ? '' : before.customBackgroundVideoPath);
+      } else {
+        await storage.importVibeBackgroundVideo(File(_pendingVideoPath!), id, save: withImage);
       }
-
-      String backgroundImagePath = widget.playlist.customBackgroundImagePath;
-      if (_clearImage) {
-        backgroundImagePath = '';
-      } else if (_pendingImagePath != null) {
-        final File imported = await ref
-            .read(storageManagerServiceProvider)
-            .importVibeBackgroundImage(File(_pendingImagePath!), widget.playlistId);
-        backgroundImagePath = imported.path;
-      }
-
-      await ref.read(playlistRepositoryProvider).updateCustomVibe(
-            widget.playlistId,
-            colors: _selectedColors.isEmpty ? const [kNoVibeColor] : _selectedColors,
-            accentColor: _selectedAccentColor,
-            backgroundImagePath: backgroundImagePath,
-            effect: _selectedEffect,
-            backgroundVideoPath: backgroundVideoPath,
-          );
       // Fond retiré : la base ne le référence plus, on libère le fichier.
-      if (_clearVideo) await _deleteOwnedBackground(widget.playlist.customBackgroundVideoPath);
-      if (_clearImage) await _deleteOwnedBackground(widget.playlist.customBackgroundImagePath);
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Vibe personnalisée appliquée')));
-      }
+      if (_clearVideo) await _deleteOwnedBackground(before.customBackgroundVideoPath);
+      if (_clearImage) await _deleteOwnedBackground(before.customBackgroundImagePath);
+      // Déjà fait : « Appliquer » de nouveau recopiait la même vidéo.
+      _pendingVideoPath = _pendingImagePath = null;
+      _clearVideo = _clearImage = false;
+      messenger.showSnackBar(const SnackBar(content: Text('Vibe personnalisée appliquée')));
+    } on Object catch (error, stack) {
+      recordError('Vibe', error, stack);
+      messenger.showSnackBar(const SnackBar(content: Text('Enregistrement impossible : la Vibe n\'a pas changé.')));
     } finally {
       if (mounted) setState(() => _isSaving = false);
     }
@@ -593,11 +602,8 @@ class _CustomVibeEditorState extends ConsumerState<_CustomVibeEditor> {
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
               title: const Text('Afficher la pochette'),
-              value: _showCoverImage,
-              onChanged: (value) {
-                setState(() => _showCoverImage = value);
-                ref.read(playlistRepositoryProvider).updateShowCoverImage(widget.playlistId, value);
-              },
+              value: widget.playlist.showCoverImage,
+              onChanged: (value) => ref.read(playlistRepositoryProvider).updateShowCoverImage(widget.playlistId, value),
             ),
             const SizedBox(height: 16),
             Row(

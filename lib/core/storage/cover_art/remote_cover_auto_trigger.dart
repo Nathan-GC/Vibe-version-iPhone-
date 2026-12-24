@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../features/settings/data/auto_enrich_preference.dart';
+import '../../diagnostics/error_journal.dart';
 import '../database/track_repository.dart';
 import 'remote_cover_localizer.dart';
 
@@ -43,7 +44,7 @@ class RemoteCoverAutoTrigger {
       final int? previous = _lastCount;
       _lastCount = count;
       if (previous != null && count > previous) schedulePass();
-    }, onError: (Object _) {});
+    }, onError: (Object error, StackTrace stack) => recordError('Pochette', error, stack));
   }
 
   void schedulePass() {

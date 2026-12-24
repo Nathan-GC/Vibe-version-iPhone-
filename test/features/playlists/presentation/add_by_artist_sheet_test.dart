@@ -51,7 +51,9 @@ void main() {
       await add('m$n', 'Presque');
     }
     for (final String id in ['g1', 'c1', 'c2', 'c3', 'm1', 'm2']) {
-      await db.into(db.playlistTracks).insert(PlaylistTracksCompanion.insert(playlistId: 'p', trackId: id, position: 0));
+      await db
+          .into(db.playlistTracks)
+          .insert(PlaylistTracksCompanion.insert(playlistId: 'p', trackId: id, position: 0));
     }
   });
 
@@ -88,7 +90,11 @@ void main() {
   testWidgets('adds the artist in release order, search ignoring accents and punctuation', (tester) async {
     await tester.runAsync(() async {
       final TrackRepository repo = TrackRepository(db);
-      const List<(String, String)> releases = [('mars', '1975-03-01'), ('janvier', '1975-01-01'), ('mai', '1975-05-01')];
+      const List<(String, String)> releases = [
+        ('mars', '1975-03-01'),
+        ('janvier', '1975-01-01'),
+        ('mai', '1975-05-01')
+      ];
       for (final (String id, String date) in releases) {
         await repo.upsertTrack(ScannedTrack(
           id: id,
@@ -196,6 +202,71 @@ void main() {
     await tester.enterText(find.byType(TextField), 'artiste');
     await tester.pumpAndSettle();
     expect(find.text('Artiste 0'), findsOneWidget);
+    await teardownTree(tester);
+  });
+
+  /// La feuille ouverte par-dessus une page poussée, comme depuis l'éditeur.
+  Future<void> openOverPage(WidgetTester tester) async {
+    tester.view.physicalSize = const Size(412, 1600);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(ProviderScope(
+      overrides: [appDatabaseProvider.overrideWithValue(db)],
+      child: const MaterialApp(home: Scaffold(body: Text('accueil'))),
+    ));
+    tester.state<NavigatorState>(find.byType(Navigator)).push(MaterialPageRoute<void>(
+          builder: (_) => Scaffold(
+            body: Builder(
+              builder: (context) =>
+                  TextButton(onPressed: () => AddByArtistSheet.show(context, 'p'), child: const Text('open')),
+            ),
+          ),
+        ));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('open'));
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 80)));
+    await tester.pumpAndSettle();
+  }
+
+  Future<void> settleWrite(WidgetTester tester) async {
+    for (int i = 0; i < 4; i++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 40)));
+      await tester.pumpAndSettle();
+    }
+  }
+
+  testWidgets('a double tap closes the sheet once, never the page underneath', (tester) async {
+    await openOverPage(tester);
+
+    await tester.tap(find.text('Gros'));
+    await tester.tap(find.text('Gros'), warnIfMissed: false);
+    await settleWrite(tester);
+
+    expect(find.text('open'), findsOneWidget);
+    expect(find.byType(BottomSheet), findsNothing);
+    expect(find.text('3 morceau(x) de Gros ajouté(s).'), findsOneWidget);
+
+    await teardownTree(tester);
+  });
+
+  testWidgets('a refused addition says so, and the rows work again', (tester) async {
+    await tester.runAsync(() =>
+        db.customStatement("CREATE TRIGGER boom BEFORE INSERT ON playlist_tracks BEGIN SELECT RAISE(ABORT, 'x'); END"));
+    await openOverPage(tester);
+
+    await tester.tap(find.text('Gros'));
+    await settleWrite(tester);
+    expect(find.text('Ajout impossible, réessaie.'), findsOneWidget);
+    expect(find.text('open'), findsOneWidget);
+
+    await tester.runAsync(() => db.customStatement('DROP TRIGGER boom'));
+    ScaffoldMessenger.of(tester.element(find.text('open'))).removeCurrentSnackBar();
+    await tester.tap(find.text('open'));
+    await settleWrite(tester);
+    await tester.tap(find.text('Gros'));
+    await settleWrite(tester);
+    expect(find.text('3 morceau(x) de Gros ajouté(s).'), findsOneWidget);
+
     await teardownTree(tester);
   });
 }

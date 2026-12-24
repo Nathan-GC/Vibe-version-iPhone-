@@ -31,7 +31,9 @@ class FilenameSanitizer {
   // (ex. "104.5SkyFM-..." une fréquence radio) ; "_"/"-" n'ont pas cette
   // restriction car appliqué en boucle (voir plus bas), ce qui permet de
   // dépiler un préfixe disque-piste répété (ex. "01-01- Title.mp3").
-  static final RegExp _trackNumberPrefix = RegExp(r'^\s*\d{1,3}(?:\.(?!\d)|[_-])\s*');
+  // Seule exception à la ponctuation collée : "01 - Titre", le zéro de tête
+  // n'étant jamais un nom d'artiste (contrairement à "112 - ...").
+  static final RegExp _trackNumberPrefix = RegExp(r'^\s*(?:\d{1,3}(?:\.(?!\d)|[_-])|0\d{1,2}\s+[-–—])\s*');
   // Bruit technique laissé par certains convertisseurs : hash (MD5/SHA-like),
   // GUID, ou fragment de requête type "yt_v=<id>" — jamais du contenu de
   // titre. Un hash hexadécimal est distingué d'un vrai numéro ("Blink 182",

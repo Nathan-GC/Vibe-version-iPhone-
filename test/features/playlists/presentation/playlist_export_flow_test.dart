@@ -1,8 +1,6 @@
 import 'dart:convert';
-import 'dart:io';
 
 import 'package:drift/drift.dart' show Value;
-import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:playlist_app/core/shared/widgets/playlist_list_sheet.dart';
@@ -222,25 +220,35 @@ void main() {
     await h.teardown(tester);
   });
 
-  testWidgets('without a system picker the files go to the app folder', (tester) async {
-    final Directory temp = Directory.systemTemp.createTempSync('t17_export');
-    addTearDown(() => temp.deleteSync(recursive: true));
-    const MethodChannel paths = MethodChannel('plugins.flutter.io/path_provider');
-    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(paths, (_) async => temp.path);
-    addTearDown(() => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(paths, null));
+  testWidgets('a refused save says so instead of writing into a folder nobody can reach', (tester) async {
     await tester.runAsync(() => h.ordinary(1));
     await h.pumpImport(tester);
     h.picker.unavailable = true;
 
     await openExport(tester, 'Ma playlist');
     await h.tap(tester, find.text('Tune My Music (.csv)'));
-    // De vraies écritures sur le disque, plus lentes sur une machine chargée.
-    for (int i = 0; i < 20 && find.byType(SnackBar).evaluate().isEmpty; i++) {
-      await h.settle(tester);
-    }
 
-    expect(File('${temp.path}/exports/Ma playlist.csv').existsSync(), isTrue);
-    expect(find.textContaining('Exportée : '), findsOneWidget);
+    expect(find.text('Export impossible'), findsOneWidget);
+    expect(find.textContaining('Exportée : '), findsNothing);
+    expect(find.text('« Ma playlist » est exportée'), findsNothing);
+
+    await h.teardown(tester);
+  });
+
+  testWidgets('a second tap does not open a second sheet, and the export still works afterwards', (tester) async {
+    await tester.runAsync(() => h.ordinary(1));
+    await h.pump(tester);
+
+    final Finder export = find.widgetWithText(OutlinedButton, 'Exporter');
+    await tester.tap(export);
+    await tester.tap(export);
+    await h.settle(tester);
+    expect(find.text('Exporter « Ma playlist »'), findsOneWidget);
+    await h.tap(tester, find.text('Fichier Vibe (.json)'));
+    expect(h.picker.saved, hasLength(1));
+    expect(find.text('Exporter « Ma playlist »'), findsNothing);
+    await h.tap(tester, export);
+    expect(find.text('Exporter « Ma playlist »'), findsOneWidget);
 
     await h.teardown(tester);
   });

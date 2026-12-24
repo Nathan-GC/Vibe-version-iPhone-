@@ -4,6 +4,7 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
 
+import '../../../core/diagnostics/error_journal.dart';
 import '../../../core/theme/vibe_engine/neon/neon_analysis.dart';
 
 /// Plus grand côté décodé de l'image "Behind the window". Au-delà, on paie la
@@ -24,11 +25,11 @@ const int kWindowBlurWidth = 48;
 /// directement à cette taille divise la mémoire par 4 à 10. Jamais
 /// d'agrandissement : décoder plus grand que la source n'ajoute aucun détail.
 /// Écran vide (premier layout, tests) : seule la borne s'applique.
-(int, int) windowDecodeSize(int imageWidth, int imageHeight, ui.Size screenPixels, {int maxSide = kWindowMaxDecodeSide}) {
+(int, int) windowDecodeSize(int imageWidth, int imageHeight, ui.Size screenPixels,
+    {int maxSide = kWindowMaxDecodeSide}) {
   if (imageWidth <= 0 || imageHeight <= 0) return (1, 1);
-  double scale = screenPixels.isEmpty
-      ? 1
-      : math.max(screenPixels.width / imageWidth, screenPixels.height / imageHeight);
+  double scale =
+      screenPixels.isEmpty ? 1 : math.max(screenPixels.width / imageWidth, screenPixels.height / imageHeight);
   scale = math.min(scale, 1);
   scale = math.min(scale, maxSide / math.max(imageWidth, imageHeight));
   return (math.max(1, (imageWidth * scale).round()), math.max(1, (imageHeight * scale).round()));
@@ -113,7 +114,8 @@ Future<WindowBackdrop?> loadWindowBackdrop(String path, ui.Size screenPixels) as
       sourceHeight: sourceHeight,
       images: images,
     );
-  } catch (_) {
+  } catch (error, stack) {
+    recordError('Vibe', error, stack);
     for (final ui.Image image in images) {
       image.dispose();
     }
@@ -166,7 +168,8 @@ Future<NeonAnalysis> _analyze(ui.ImageDescriptor descriptor) async {
     }
     if (data == null) return NeonAnalysis.dark;
     return await compute(_analyzeSample, (data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes), height));
-  } catch (_) {
+  } catch (error, stack) {
+    recordError('Vibe', error, stack);
     return NeonAnalysis.dark;
   }
 }

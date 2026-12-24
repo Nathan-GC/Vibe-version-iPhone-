@@ -5,35 +5,57 @@ import 'package:shared_preferences/shared_preferences.dart';
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
+  final PlayerStateStorage storage = PlayerStateStorage();
+
   setUp(() => SharedPreferences.setMockInitialValues({}));
 
-  test('save then load round-trips the queue, index and playlist id (bug critique QA — redémarrage à froid)', () async {
-    final storage = PlayerStateStorage();
+  test('save then load gives the whole session back', () async {
+    await storage.save(
+      queueTrackIds: ['t3', 't1', 't2'],
+      orderedTrackIds: ['t1', 't2', 't3'],
+      currentTrackId: 't2',
+      currentPlaylistId: 'playlist-42',
+      repeatMode: 'shuffle',
+    );
 
-    await storage.save(queueTrackIds: ['t1', 't2', 't3'], currentIndex: 1, currentPlaylistId: 'playlist-42');
+    final PersistedPlayerState restored = (await storage.load())!;
 
-    final PersistedPlayerState? restored = await storage.load();
-
-    expect(restored, isNotNull);
-    expect(restored!.queueTrackIds, ['t1', 't2', 't3']);
-    expect(restored.currentIndex, 1);
+    expect(restored.queueTrackIds, ['t3', 't1', 't2']);
+    expect(restored.orderedTrackIds, ['t1', 't2', 't3']);
+    expect(restored.currentTrackId, 't2');
     expect(restored.currentPlaylistId, 'playlist-42');
+    expect(restored.repeatMode, 'shuffle');
   });
 
-  test('save without a playlist id clears any previously persisted one', () async {
-    final storage = PlayerStateStorage();
+  test('a new title keeps the saved queue, and clears a playlist that is gone', () async {
+    await storage.save(
+        queueTrackIds: ['t1', 't2'], currentTrackId: 't1', currentPlaylistId: 'playlist-42', repeatMode: 'repeatOne');
+    await storage.save(currentTrackId: 't2', currentPlaylistId: null, repeatMode: 'repeatOne');
 
-    await storage.save(queueTrackIds: ['t1'], currentIndex: 0, currentPlaylistId: 'playlist-42');
-    await storage.save(queueTrackIds: ['t1'], currentIndex: 0);
+    final PersistedPlayerState restored = (await storage.load())!;
 
-    final PersistedPlayerState? restored = await storage.load();
-
-    expect(restored!.currentPlaylistId, isNull);
+    expect(restored.queueTrackIds, ['t1', 't2']);
+    expect(restored.currentTrackId, 't2');
+    expect(restored.currentPlaylistId, isNull);
   });
 
-  test('load returns null when nothing has been persisted yet', () async {
-    final storage = PlayerStateStorage();
+  test('the session of version 1.6.1, saved by rank, is still found', () async {
+    SharedPreferences.setMockInitialValues({
+      'player.queue_track_ids': ['t1', 't2', 't3'],
+      'player.current_index': 1,
+      'player.current_playlist_id': 'playlist-42',
+    });
 
+    final PersistedPlayerState restored = (await storage.load())!;
+
+    expect(restored.currentTrackId, 't2');
+    expect(restored.currentPlaylistId, 'playlist-42');
+    expect(restored.orderedTrackIds, isEmpty);
+  });
+
+  test('nothing saved, or an emptied queue: no session', () async {
+    expect(await storage.load(), isNull);
+    await storage.save(queueTrackIds: [], currentTrackId: null, currentPlaylistId: null, repeatMode: 'playlistOrder');
     expect(await storage.load(), isNull);
   });
 }

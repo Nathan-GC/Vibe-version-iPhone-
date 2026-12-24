@@ -4,9 +4,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 /// Persiste les préférences de thème global choisies dans Réglages (mode
 /// clair/sombre/système, couleur principale) — même pattern que
 /// `OnboardingStorage`/`PlayerStateStorage` : un simple wrapper
-/// `SharedPreferences`, restauré de façon asynchrone après le premier frame
-/// (voir `GlobalThemeMode.build`/`UserAccentColor.build`) plutôt que de
-/// bloquer le lancement de l'app sur cette lecture.
+/// `SharedPreferences`, lu avant la première image (voir
+/// `restoreThemePreferences`).
 class ThemePreferencesStorage {
   static const String _keyThemeMode = 'theme.mode';
   static const String _keyAccentColor = 'theme.accent_color_argb';

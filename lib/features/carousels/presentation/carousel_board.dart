@@ -8,6 +8,7 @@ import '../../../core/shared/widgets/playlist_card.dart';
 import '../../../core/storage/database/app_database.dart';
 import '../../../core/theme/design_system/app_spacing.dart';
 import '../../../core/theme/design_system/vibe_design_system.dart';
+import '../../playlists/presentation/editor/playlist_editor_screen.dart';
 import '../data/carousel_providers.dart';
 import '../data/carousel_repository.dart';
 
@@ -56,7 +57,6 @@ class CarouselBoard extends ConsumerStatefulWidget {
     required this.onAdd,
     required this.createHint,
     this.emptyState,
-    this.header,
   });
 
   final CarouselKind kind;
@@ -74,9 +74,6 @@ class CarouselBoard extends ConsumerStatefulWidget {
   /// Affiché quand aucun carrousel de cette nature n'existe. Il porte alors son
   /// propre bouton de création : celui du bas disparaît.
   final Widget? emptyState;
-
-  /// Au-dessus du premier carrousel.
-  final Widget? header;
 
   @override
   ConsumerState<CarouselBoard> createState() => _CarouselBoardState();
@@ -116,37 +113,37 @@ class _CarouselBoardState extends ConsumerState<CarouselBoard> {
       onPopInvokedWithResult: (didPop, _) {
         if (!didPop) ref.read(editingCarouselProvider(widget.kind).notifier).edit(null);
       },
-      child: SingleChildScrollView(
+      // Seuls les carrousels proches de l'écran sont construits. En
+      // modification ils le sont tous : un carrousel créé ou déplacé doit être
+      // atteint même loin de l'écran.
+      child: ListView(
         padding: const EdgeInsets.only(top: AppSpacing.s, bottom: AppSpacing.l),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            if (widget.header != null) widget.header!,
-            if (list.isEmpty && widget.emptyState != null) widget.emptyState!,
-            for (int i = 0; i < list.length; i++)
-              KeyedSubtree(
-                key: _keys.putIfAbsent(list[i].id, GlobalKey.new),
-                child: _CarouselSection(
-                  key: ValueKey('carousel-${list[i].id}'),
-                  board: widget,
-                  carousel: list[i],
-                  editing: list[i].id == editing,
-                  index: i,
-                  isLast: i == list.length - 1,
-                ),
+        scrollCacheExtent: editing == null ? null : const ScrollCacheExtent.pixels(1e6),
+        children: [
+          if (list.isEmpty && widget.emptyState != null) widget.emptyState!,
+          for (int i = 0; i < list.length; i++)
+            KeyedSubtree(
+              key: _keys.putIfAbsent(list[i].id, GlobalKey.new),
+              child: _CarouselSection(
+                key: ValueKey('carousel-${list[i].id}'),
+                board: widget,
+                carousel: list[i],
+                editing: list[i].id == editing,
+                index: i,
+                isLast: i == list.length - 1,
               ),
-            if (list.isNotEmpty || widget.emptyState == null) ...[
-              const SizedBox(height: AppSpacing.m),
-              Center(
-                child: OutlinedButton.icon(
-                  onPressed: () => createCarousel(context, ref, widget.kind, hint: widget.createHint),
-                  icon: const Icon(Icons.add),
-                  label: const Text('Créer un carrousel'),
-                ),
+            ),
+          if (list.isNotEmpty || widget.emptyState == null) ...[
+            const SizedBox(height: AppSpacing.m),
+            Center(
+              child: OutlinedButton.icon(
+                onPressed: () => createCarousel(context, ref, widget.kind, hint: widget.createHint),
+                icon: const Icon(Icons.add),
+                label: const Text('Créer un carrousel'),
               ),
-            ],
+            ),
           ],
-        ),
+        ],
       ),
     );
   }
@@ -334,7 +331,7 @@ class _CarouselSectionState extends ConsumerState<_CarouselSection> {
       playlist: playlist,
       subtitle: entry.subtitle,
       onTap: widget.editing ? null : () => playPlaylistAndNavigate(context, ref, playlist),
-      onLongPress: widget.editing ? null : () => context.push('/space/playlist/${playlist.id}/edit'),
+      onLongPress: widget.editing ? null : () => context.push(PlaylistEditorScreen.locationFor(playlist.id)),
     );
   }
 

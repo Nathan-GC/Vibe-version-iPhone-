@@ -6,24 +6,30 @@ import 'package:playlist_app/core/storage/scanner/documents_library_sync.dart';
 import 'package:playlist_app/core/storage/scanner/full_device_scan_service.dart';
 import 'package:playlist_app/core/storage/scanner/scanned_track.dart';
 
-/// Scan scripté : renvoie [results] comme le ferait un vrai passage sur le
-/// dossier Documents (fichiers nouveaux/modifiés uniquement).
+/// Scan scripté : rend [results] un par un, comme le ferait un vrai passage sur
+/// le dossier Documents (fichiers nouveaux/modifiés uniquement).
 class _ScriptedScan extends FullDeviceScanService {
-  _ScriptedScan(this.results, {this.skipped = 0});
+  _ScriptedScan(this.results, {this.skipped = 0, this.unreadable = 0});
 
   final List<ScannedTrack> results;
   final int skipped;
+  final int unreadable;
 
   @override
   Future<List<ScannedTrack>> scan({
     required TrackRepository trackRepository,
+    Future<void> Function(ScannedTrack track)? onTrack,
     void Function(FullDeviceScanProgress progress)? onProgress,
   }) async {
+    for (final ScannedTrack track in results) {
+      await onTrack?.call(track);
+    }
     onProgress?.call(FullDeviceScanProgress(
       phase: FullDeviceScanPhase.done,
       processed: results.length,
       total: results.length,
       skippedIncompleteDownloads: skipped,
+      unreadable: unreadable,
     ));
     return results;
   }
@@ -55,42 +61,37 @@ void main() {
 
   tearDown(() => db.close());
 
-  test('persists every new file, then enriches only the tracks renamed from their filename', () async {
-    final List<String> enrichedIds = [];
-    final DocumentsLibrarySync sync = DocumentsLibrarySync(
+  test('persists every new file, then hands over only the tracks renamed from their filename', () async {
+    final List<Set<String>> handed = [];
+    final DocumentsSyncResult result = await DocumentsLibrarySync(
       scanService: _ScriptedScan(
-          [_track('tagged'), _track('renamed-ok', renamed: true), _track('renamed-ko', renamed: true)],
-          skipped: 2),
+        [_track('tagged'), _track('renamed-1', renamed: true), _track('renamed-2', renamed: true)],
+        skipped: 2,
+        unreadable: 1,
+      ),
       repository: repository,
-      enrichRenamedTrack: (track) async {
-        // Phase 2 strictement après la phase 1 : tout est déjà en base.
-        expect(await repository.fetchAllTracks(), hasLength(3));
-        enrichedIds.add(track.id);
-        return track.id == 'renamed-ok';
-      },
-    );
-
-    final DocumentsSyncResult result = await sync.run();
+      enrichRenamed: handed.add,
+    ).run();
 
     expect(result.added, 3);
-    expect(result.enriched, 1);
     expect(result.skippedIncompleteDownloads, 2);
-    expect(enrichedIds, ['renamed-ok', 'renamed-ko']);
-    expect((await repository.fetchAllTracks()).map((t) => t.id).toSet(), {'tagged', 'renamed-ok', 'renamed-ko'});
+    expect(result.unreadable, 1);
+    expect(handed, [
+      {'renamed-1', 'renamed-2'},
+    ]);
+    expect((await repository.fetchAllTracks()).map((t) => t.id).toSet(), {'tagged', 'renamed-1', 'renamed-2'});
   });
 
   test('nothing new in the Documents folder: no write, no network call', () async {
-    bool enricherCalled = false;
-    final DocumentsLibrarySync sync = DocumentsLibrarySync(
+    final List<Set<String>> handed = [];
+    final DocumentsSyncResult result = await DocumentsLibrarySync(
       scanService: _ScriptedScan(const []),
       repository: repository,
-      enrichRenamedTrack: (_) async => enricherCalled = true,
-    );
-
-    final DocumentsSyncResult result = await sync.run();
+      enrichRenamed: handed.add,
+    ).run();
 
     expect(result.added, 0);
-    expect(enricherCalled, isFalse);
+    expect(handed, isEmpty);
     expect(await repository.fetchAllTracks(), isEmpty);
   });
 }

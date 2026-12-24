@@ -33,6 +33,14 @@ class AlreadyInLibraryImportException implements Exception {
   String toString() => '« ${existing.title} » est déjà dans la bibliothèque';
 }
 
+/// Import refusé : aucune durée lisible, comme au scan du téléphone. Rien n'a été copié.
+class UnreadableImportException implements Exception {
+  const UnreadableImportException();
+
+  @override
+  String toString() => 'Fichier illisible';
+}
+
 /// Import d'un fichier audio choisi par l'utilisateur : copie vers le
 /// dossier de l'app (StorageManagerService, Disk Guard), scan (ID3/nom de
 /// fichier, filtre de durée, silences — LibraryScanService), puis insertion
@@ -42,9 +50,8 @@ class AlreadyInLibraryImportException implements Exception {
 /// dès que le fichier n'entre pas en bibliothèque — refusé car plus court
 /// que 30 s (`processImportedFile` renvoie `null`) ou en échec avant la fin
 /// de l'insertion en base — pour ne pas accumuler de fichiers invisibles
-/// dans l'app. Seule la COPIE est supprimée : l'import copie toujours
-/// (`moveFile: false`), le fichier d'origine de l'utilisateur n'est jamais
-/// touché.
+/// dans l'app. Seule la COPIE est supprimée : le fichier d'origine de
+/// l'utilisateur n'est jamais touché.
 class AudioImportPipeline {
   AudioImportPipeline({
     required StorageManagerService storageManager,
@@ -61,7 +68,8 @@ class AudioImportPipeline {
   final TrackRepository _trackRepository;
   final BlacklistRepository _blacklist;
 
-  /// Morceau inséré en base, ou `null` si refusé (trop court). Un titre en
+  /// Morceau inséré en base, ou `null` si refusé (trop court). Fichier sans
+  /// durée : [UnreadableImportException], avant toute copie. Un titre en
   /// liste noire (même clé, ou même titre + artiste) est refusé AVANT toute
   /// copie : [BlacklistedImportException]. Relance toute erreur, copie déjà
   /// nettoyée.
@@ -86,6 +94,7 @@ class AudioImportPipeline {
   Future<ScannedTrack?> importFile(File source) async {
     final ScannedTrack? identity = await _scanService.identify(source);
     if (identity == null) return null;
+    if (identity.durationMs <= 0) throw const UnreadableImportException();
     final BlacklistedTrack? hidden = await _blacklist.findMatch(identity);
     if (hidden != null) throw BlacklistedImportException(hidden);
 
@@ -161,11 +170,11 @@ class AudioImportPipeline {
   /// sped up) à l'autre.
   static const int sameRecordingTolerance = 5;
 
-  /// Même enregistrement ? Durée du fichier choisi inconnue (0) ou du titre en
-  /// base inconnue (0) : on ne peut pas distinguer, donc « même » — c'est le
-  /// choix prudent (AN-03, ne rien écraser, ne rien dupliquer).
+  /// Même enregistrement ? Durée du titre en base inconnue (0) : on ne peut pas
+  /// distinguer, donc « même » — c'est le choix prudent (AN-03, ne rien écraser,
+  /// ne rien dupliquer).
   bool _isSameRecording(Track existing, ScannedTrack picked) {
-    if (existing.durationSeconds == 0 || picked.durationMs == 0) return true;
+    if (existing.durationSeconds == 0) return true;
     return (existing.durationSeconds - picked.durationMs ~/ 1000).abs() <= sameRecordingTolerance;
   }
 

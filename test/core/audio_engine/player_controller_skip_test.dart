@@ -7,7 +7,6 @@ import 'package:flutter/foundation.dart' show TargetPlatform, debugDefaultTarget
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:just_audio/just_audio.dart';
 import 'package:playlist_app/core/audio_engine/player_controller.dart';
 import 'package:playlist_app/core/audio_engine/queue_controller.dart';
 import 'package:playlist_app/core/audio_engine/playlist_audio_handler.dart';
@@ -15,93 +14,13 @@ import 'package:playlist_app/core/storage/database/app_database.dart';
 import 'package:playlist_app/core/storage/database/database_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-/// Faux moteur audio : un chargement prend [loadDelay] et, comme just_audio,
-/// un nouveau `setAudioSource` interrompt celui en cours
-/// (PlayerInterruptedException). [loaded] = piste réellement dans le lecteur,
-/// donc celle qu'on entend.
-class _FakeAudioPlayer implements AudioPlayer {
-  static const Duration loadDelay = Duration(milliseconds: 30);
-
-  final List<String> requested = [];
-  String? loaded;
-  int _generation = 0;
-  final StreamController<PlayerState> _states = StreamController<PlayerState>.broadcast();
-
-  @override
-  Future<Duration?> setAudioSource(
-    AudioSource audioSource, {
-    bool preload = true,
-    int? initialIndex,
-    Duration? initialPosition,
-  }) async {
-    final String path = (audioSource as ClippingAudioSource).child.uri.path;
-    final int generation = ++_generation;
-    requested.add(path);
-    await Future<void>.delayed(loadDelay);
-    if (generation != _generation) throw PlayerInterruptedException('Loading interrupted');
-    loaded = path;
-    return null;
-  }
-
-  @override
-  Stream<PlayerState> get playerStateStream => _states.stream;
-
-  @override
-  Stream<Duration> get positionStream => const Stream.empty();
-
-  @override
-  bool playing = false;
-
-  /// Comme just_audio : `playing` change aussitôt, l'événement suit.
-  void _setPlaying(bool value) {
-    playing = value;
-    _states.add(PlayerState(value, ProcessingState.ready));
-  }
-
-  @override
-  Future<void> play() async => _setPlaying(true);
-
-  @override
-  Future<void> pause() async => _setPlaying(false);
-
-  /// Nombre de libérations explicites du lecteur natif.
-  int stops = 0;
-
-  @override
-  Future<void> stop() async {
-    stops++;
-    playing = false;
-  }
-
-  @override
-  Duration position = Duration.zero;
-
-  Duration? seekedTo;
-
-  @override
-  Future<void> seek(Duration? position, {int? index}) async {
-    seekedTo = position;
-    this.position = position ?? Duration.zero;
-  }
-
-  @override
-  double volume = 1.0;
-
-  @override
-  Future<void> setVolume(double volume) async => this.volume = volume;
-
-  @override
-  Future<void> dispose() async {}
-
-  @override
-  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
-}
+import '../../support/fake_audio_player.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   late AppDatabase db;
-  late _FakeAudioPlayer audio;
+  late FakeAudioPlayer audio;
   late ProviderContainer container;
   late List<Track> tracks;
 
@@ -123,12 +42,11 @@ void main() {
     }
     tracks = [for (int i = 0; i < 6; i++) (await (db.select(db.tracks)..where((t) => t.id.equals('t$i'))).getSingle())];
 
-    audio = _FakeAudioPlayer();
+    audio = FakeAudioPlayer();
     container = ProviderContainer(overrides: [
       appDatabaseProvider.overrideWithValue(db),
       audioPlayerProvider.overrideWithValue(audio),
     ]);
-    container.listen(playerControllerProvider, (_, __) {}); // garde le contrôleur (autoDispose) en vie
 
     await container.read(playerControllerProvider.notifier).playPlaylist('p', tracks, startIndex: 5);
     expect(audio.loaded, pathOf(5));
@@ -348,7 +266,6 @@ void main() {
         audioPlayerProvider.overrideWithValue(audio),
       ]);
       addTearDown(relaunched.dispose);
-      relaunched.listen(playerControllerProvider, (_, __) {});
       final PlayerController player = relaunched.read(playerControllerProvider.notifier);
       await player.playPlaylist('p', tracks, startIndex: 5);
       audio.position = const Duration(seconds: 170);
@@ -556,7 +473,7 @@ void main() {
 
   group('tracks leaving the library (deletion, blacklist)', () {
     late PlayerController player;
-    List<String> queueIds() => container.read(queueControllerProvider);
+    List<String> queueIds() => [for (final Track t in container.read(queueControllerProvider)) t.id];
 
     setUp(() => player = container.read(playerControllerProvider.notifier));
 

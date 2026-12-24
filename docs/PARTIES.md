@@ -16,8 +16,8 @@ son rôle, et ce qui a été adapté pour iOS.
 - **Un seul point de détection de plateforme** : `lib/core/platform/app_platform.dart`
   (`AppPlatform.isIOS` / `AppPlatform.isAndroid`). Chaque adaptation suit la même
   forme : `if (AppPlatform.isIOS) { …iOS… }` puis le code Android d'origine, **inchangé**.
-- Sous `flutter test`, `AppPlatform` vaut Android : les 187 tests d'origine exercent
-  toujours le chemin Android. Les branches iOS sont testées en simulant la plateforme
+- Sous `flutter test`, `AppPlatform` vaut Android : les tests communs aux deux dépôts
+  exercent toujours le chemin Android. Les branches iOS sont testées en simulant la plateforme
   (`debugDefaultTargetPlatformOverride = TargetPlatform.iOS`).
 
 | # | Partie | Périmètre principal | Adaptations iOS |
@@ -39,7 +39,8 @@ mode Focus (écran maintenu allumé), pont natif, projet Xcode.
 
 | Fichier | Contenu |
 |---|---|
-| `lib/main.dart`, `lib/app/bootstrap.dart` | Conteneur Riverpod unique, `AudioService.init`, tâche de purge |
+| `lib/main.dart`, `lib/app/bootstrap.dart` | Conteneur Riverpod unique ; thème lu, interface affichée, puis service audio et tâche de purge : aucune étape ne retient l'écran ni n'arrête les autres |
+| `lib/core/diagnostics/error_journal.dart` | Journal des erreurs, local (Paramètres › « Journal des erreurs ») : `recordError(lieu, erreur, pile)` |
 | `lib/app/app.dart` | Premier lancement / permissions / notifications |
 | `lib/app/router.dart` | `go_router`, coque `_TabShell`, mode système immersif |
 | `lib/core/platform/` *(nouveau)* | `app_platform.dart` (détection), `gallery_image_picker.dart` |
@@ -58,8 +59,8 @@ mode Focus (écran maintenu allumé), pont natif, projet Xcode.
   CocoaPods (`vibe_power.podspec`) **et** Swift Package Manager (`Package.swift`).
 - `packages/vibe_power/lib/vibe_power.dart` : appels conditionnés par
   `Platform.isAndroid` / `Platform.isIOS` (no-op ailleurs).
-- `main.dart` : réalignement des chemins de fichiers en base au démarrage
-  (voir Partie 4, `SandboxPathRelocator`).
+- `main.dart` : réalignement des chemins de fichiers en base avant la première image
+  (voir Partie 4, `SandboxPathRelocator`) ; un échec est noté au journal, l'app s'ouvre.
 - `app.dart` : pas de `Permission.audio` sur iOS ; synchronisation du dossier Fichiers
   au lancement et au retour au premier plan.
 - `router.dart` : la barre d'onglets se prolonge sous l'indicateur d'accueil (iOS).
@@ -73,16 +74,18 @@ mode Focus (écran maintenu allumé), pont natif, projet Xcode.
 |---|---|
 | `lib/core/audio_engine/player_controller.dart` | `just_audio`, découpe des silences (`ClippingAudioSource`), reprise de session |
 | `lib/core/audio_engine/playlist_audio_handler.dart` | Pont `audio_service` : écran verrouillé / Centre de contrôle |
-| `lib/core/audio_engine/ios_interruption_resume_policy.dart` *(nouveau)* | Reprise après interruption (iOS) |
+| `lib/core/audio_engine/audio_interruption_policy.dart` | Appel, Siri, alarme, autre app : quoi faire (règle commune aux deux plateformes) |
 | `lib/core/audio_engine/` (queue, preview, état persistant, mode immersif) | Logique de lecture |
 | `lib/features/player/` | `MasterPlayerScreen`, `FluidBackground`, `VibeVideoBackground`, widgets |
 | `lib/core/animation/`, `lib/core/theme/vibe_engine/` | Tempo, presets de Vibe, haptique |
 | `assets/shaders/*.frag` | Particules audio-réactives, nébuleuse Space |
 
 **Adaptations iOS**
-- Reprise automatique après un appel/Siri/alarme : ExoPlayer le fait seul sur Android,
-  AVFoundation jamais — `IosInterruptionResumePolicy` relance la lecture si elle était en
-  cours ET si iOS l'autorise (`shouldResume`).
+- Reprise automatique après un appel/Siri/alarme : `AudioInterruptionPolicy` relance la
+  lecture si elle était en cours ET si iOS l'autorise (`shouldResume`). L'état « en attente »
+  (`onHold`) n'existe que sur Android : iOS annonce toute interruption sans type.
+- Commande Lecture/Pause du système : `togglePlayPause` directement ; le filtrage des appuis
+  de casque de `playlist_audio_handler.dart` ne concerne qu'Android.
 - **Vérifié sans modification** : `ClippingAudioSource` est implémenté par `just_audio`
   iOS ; `audio_service` publie titre / artiste / album / pochette (fichier local ou URL
   téléchargée) / durée / position dans `MPNowPlayingInfoCenter` et gère
@@ -134,13 +137,17 @@ silences (ffmpeg), copie/renommage des imports, onboarding, purge des orphelins.
   (corbeille de l'app Fichiers) exclus.
 - **Synchronisation Fichiers** (`DocumentsLibrarySync`) : les morceaux déposés via l'app
   Fichiers ou le Finder sont indexés au lancement, au retour dans l'app et à la demande
-  (au plus une fois toutes les 30 s en automatique). L'enrichissement des morceaux renommés
-  (iTunes puis MusicBrainz) respecte Paramètres › Confidentialité (`enrichSyncedTrack`).
-- **Import** : extension d'origine conservée (`.m4a`, `.flac`…) — AVFoundation choisit son
-  décodeur d'après l'extension ; Android garde le renommage historique en `.mp3`.
+  (au plus une fois toutes les 30 s en automatique). Chaque morceau est enregistré dès qu'il
+  est lu ; un fichier illisible est compté et sauté. Les morceaux renommés sont ensuite
+  enrichis en fond par `LibraryEnrichmentSession` (iTunes puis MusicBrainz), qui respecte
+  Paramètres › Confidentialité et que la Bibliothèque permet d'arrêter.
+- **Import** : extension d'origine conservée (`.m4a`, `.flac`…), comme sur Android :
+  AVFoundation choisit son décodeur d'après l'extension.
 - **Chemins absolus** : iOS change l'UUID du conteneur de l'app à chaque mise à jour ;
   `SandboxPathRelocator` réécrit au démarrage tous les chemins en base (morceaux,
-  pochettes, fonds de Vibe), avant que le lecteur ne restaure la dernière session.
+  pochettes, fonds de Vibe, image de « Behind the window », titres masqués), avant que le
+  lecteur ne restaure la dernière session. **Une nouvelle colonne de chemin doit y être
+  ajoutée**, sinon son fichier est perdu à la mise à jour suivante de l'app.
 - **Permissions** : pas de `Permission.audio` (inexistante sur iOS) ; l'autorisation de
   notification est demandée par `flutter_local_notifications` lui-même.
 - **Purge** : identifiant `orphan_purge_daily_check` déclaré comme BGAppRefreshTask
@@ -177,8 +184,9 @@ différences entre versions.
 | `lib/core/shared/widgets/playlist_card.dart`, `playlist_cover_image.dart`, `add_to_playlist_sheet.dart` | Widgets playlists |
 
 **Adaptations iOS**
-- Export : sélecteur d'export natif iOS ; en repli, message indiquant
-  « Fichiers › Sur mon iPhone › Vibe › exports » plutôt qu'un chemin de conteneur.
+- Export : sélecteur d'export natif iOS ; s'il échoue, le fichier va dans
+  « Fichiers › Sur mon iPhone › Vibe › exports » et le message le dit. Android annonce
+  « Export impossible » : son dossier interne n'est visible nulle part.
 - Feuilles « Ajouter par artiste » et « album » bornées à la zone sûre.
 - Pochettes / fonds image via `pickGalleryImage` (PHPicker).
 
@@ -198,15 +206,15 @@ le stockage chiffré (trousseau), les autorisations et l'effacement des données
 
 ---
 
-## Tests ajoutés pour les adaptations iOS (27)
+## Tests ajoutés pour les adaptations iOS
 
 | Fichier | Ce qui est vérifié |
 |---|---|
 | `test/core/platform/app_platform_test.dart` | Détection de plateforme ; `vibe_power` sans exception hors Android/iOS |
 | `test/core/storage/database/sandbox_path_relocator_test.dart` | Chemins appareil/simulateur, idempotence, conflit d'unicité |
 | `test/core/storage/file_scanner/file_scanner_ios_test.dart` | Filtrage iOS ; comportement Android inchangé |
-| `test/core/storage/storage_manager/target_audio_extension_test.dart` | `.mp3` sur Android, extension d'origine sur iOS |
-| `test/core/audio_engine/ios_interruption_resume_policy_test.dart` | Règle de reprise après interruption |
+| `test/core/audio_engine/audio_interruption_policy_test.dart` | Règle d'interruption, cas iOS compris (commun aux deux dépôts) |
 | `test/core/storage/scanner/documents_library_sync_test.dart` | Indexation puis enrichissement des seuls morceaux renommés |
-| `test/features/library/data/documents_sync_controller_test.dart` | Inactif sur Android, progression, anti-doublon, espacement ; refus de l'enrichissement auto respecté |
+| `test/features/library/data/documents_sync_controller_test.dart` | Inactif sur Android, progression, anti-doublon, espacement ; enrichissement confié à la passe automatique |
+| `test/features/playlists/presentation/playlist_export_ios_test.dart` | Export refusé par le système : fichier dans l'app Fichiers, et message qui dit où |
 | `test/features/settings/legal_screen_test.dart` | iOS : confidentialité et suppression décrivent iOS, jamais Android |

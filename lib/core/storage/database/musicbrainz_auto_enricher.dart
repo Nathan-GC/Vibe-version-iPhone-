@@ -1,6 +1,8 @@
+import '../../diagnostics/error_journal.dart';
 import '../../networking/metadata_api_client/online_track_result.dart';
 import '../../networking/metadata_api_client/track_match_confidence.dart';
 import '../../networking/musicbrainz/musicbrainz_client.dart';
+import '../../shared/text/encoding_fixer.dart';
 import 'track_enricher.dart';
 import 'track_repository.dart';
 
@@ -34,14 +36,28 @@ class MusicBrainzAutoEnricher implements TrackEnricher {
   /// circuit-breaker (laissé à l'appelant) : `true` appliquée, `false`
   /// recherche aboutie sans correspondance fiable, `null` erreur réseau.
   Future<bool?> tryMatch({required String trackId, required String title, required List<String> artists}) async {
-    final List<OnlineTrackResult> results;
+    final String artist = artists.isNotEmpty ? artists.first : '';
+    Future<OnlineTrackResult?> best(String searchArtist, String searchTitle) async =>
+        TrackMatchConfidence.pickBestMatch(
+          localTitle: title,
+          localArtists: artists,
+          candidates: await _client.searchRecordings(artist: searchArtist, title: searchTitle, verifyCovers: false),
+        );
+
+    OnlineTrackResult? match;
     try {
-      results = await _client.searchRecordings(artist: artists.isNotEmpty ? artists.first : '', title: title);
-    } catch (_) {
+      match = await best(artist, title);
+      // Le texte d'origine d'abord, réparé seulement si rien n'est trouvé.
+      final List<String> repaired = EncodingFixer.fix('$artist\n$title').split('\n');
+      if (match == null && (repaired.first != artist || repaired.last != title)) {
+        match = await best(repaired.first, repaired.last);
+      }
+      // La seule pochette vérifiée est celle qui va servir.
+      if (match != null) match = await _client.verifyCover(match);
+    } catch (error, stack) {
+      recordError('Enrichissement', error, stack);
       return null;
     }
-    final OnlineTrackResult? match =
-        TrackMatchConfidence.pickBestMatch(localTitle: title, localArtists: artists, candidates: results);
     if (match == null) return false;
     return _trackRepository.enrichFromOnlineMetadata(trackId, match);
   }

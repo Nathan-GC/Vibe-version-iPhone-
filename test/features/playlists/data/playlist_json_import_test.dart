@@ -56,7 +56,6 @@ void main() {
     version: 1,
     tags: [],
     vibeStyle: 'oled',
-    creatorHandle: 'Alice',
     tracks: [
       ManifestTrackRef(title: 'Digital Love', artist: 'Daft Punk'),
       ManifestTrackRef(title: 'Midnight City', artist: 'M83'),
@@ -146,7 +145,9 @@ void main() {
     await addTrack('Digital Love', 'Daft Punk');
     final Playlist imported = await importManifest();
 
-    final Map<String, dynamic> json = jsonDecode(await service.exportManifestJson(imported.id)) as Map<String, dynamic>;
+    final Map<String, dynamic> json =
+        jsonDecode(PlaylistManifestService.manifestJson(await service.buildManifest(imported.id)))
+            as Map<String, dynamic>;
 
     expect(json['title'], 'Mix partagé');
     // Les champs restent, à `null` : les anciennes versions savent les lire.
@@ -156,7 +157,7 @@ void main() {
     expect([json['author'], json['creatorHandle'], json['originalCreator']], everyElement(isNull));
     expect((json['tracks'] as List<dynamic>).map((t) => (t as Map<String, dynamic>)['title']),
         ['Digital Love', 'Midnight City', 'Intro']);
-    expect(PlaylistManifest.fromJson(json).creatorHandle, isNull);
+    expect(PlaylistManifest.fromJson(json).title, 'Mix partagé');
   });
 
   test('a title read from a .spotdl stays greyed until its file is added, then joins both playlists', () async {
@@ -231,8 +232,6 @@ void main() {
           version: base.version,
           tags: base.tags,
           vibeStyle: base.vibeStyle,
-          creatorHandle: base.creatorHandle,
-          originalCreator: base.originalCreator,
           tracks: tracks,
         );
 
@@ -319,8 +318,6 @@ void main() {
         version: exported.version + 1,
         tags: exported.tags,
         vibeStyle: exported.vibeStyle,
-        creatorHandle: exported.creatorHandle,
-        originalCreator: exported.originalCreator,
         tracks: [
           const ManifestTrackRef(title: 'Teardrop', artist: 'Massive Attack'),
           ...exported.tracks.reversed,

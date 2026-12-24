@@ -74,6 +74,23 @@ void main() {
     expect(track.artists, ['Daft Punk']);
   });
 
+  test('keeps the date, track and disc written in the file', () async {
+    final File file = File('${tempDir.path}/time.mp3')..writeAsStringSync('x');
+    final service = LibraryScanService(
+      metadataExtractor: _FakeMetadataExtractor(const RawTrackMetadata(
+        title: 'Time',
+        artists: ['Pink Floyd'],
+        releaseDate: '1973-03-01',
+        trackNumber: 4,
+        discNumber: 1,
+      )),
+    );
+
+    final track = (await service.processSingleFile(file))!.withId('time~2');
+
+    expect((track.releaseDate, track.trackNumber, track.discNumber), ('1973-03-01', 4, 1));
+  });
+
   group('pochette intégrée', () {
     const tagged = RawTrackMetadata(title: 'One More Time', artists: ['Daft Punk'], embeddedCoverCodec: 'png');
     late File file;

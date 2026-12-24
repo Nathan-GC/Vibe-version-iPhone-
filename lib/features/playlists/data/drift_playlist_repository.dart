@@ -7,7 +7,50 @@ import '../../../core/storage/database/track_repository.dart';
 import '../../../core/theme/vibe_engine/playlist_vibe_resolver.dart';
 import '../../../core/theme/vibe_engine/vibe_engine.dart';
 import '../domain/playlist_editor_entry.dart';
+import '../domain/playlist_summary.dart';
 import 'playlist_repository.dart';
+
+/// Les caractères que `String.trim()` enlève : le `trim` de SQLite n'enlève
+/// seul que l'espace.
+const String _blanks = 'char(9,10,11,12,13,32,133,160,5760,8192,8193,8194,8195,8196,8197,8198,8199,8200,8201,8202,'
+    '8232,8233,8239,8287,12288,65279)';
+
+/// Les titres qui peuvent donner une pochette : non masqués, fichier local (même
+/// règle que `isRemoteCoverPath`).
+const String _coverRows = 'FROM playlist_tracks pt JOIN tracks t ON t.id = pt.track_id '
+    "WHERE pt.hidden = 0 AND t.cover_art_path <> '' "
+    "AND substr(t.cover_art_path, 1, 7) <> 'http://' AND substr(t.cover_art_path, 1, 8) <> 'https://'";
+
+/// Le premier titre de chaque album, 8 albums au plus par playlist. SQLite ne
+/// met en minuscules que l'ASCII : il sépare parfois deux écritures d'un même
+/// album, jamais l'inverse, et [_compose] les réunit. Sans album : par fichier.
+const int _coverCandidates = 8;
+const String _candidatesQuery = 'SELECT playlist_id, album, path FROM ('
+    'SELECT playlist_id, album, path, ROW_NUMBER() OVER (PARTITION BY playlist_id ORDER BY position, track_id) AS n '
+    'FROM (SELECT pt.playlist_id, pt.position, pt.track_id, t.album, t.cover_art_path AS path, ROW_NUMBER() OVER ('
+    'PARTITION BY pt.playlist_id, lower(trim(t.album, $_blanks)), '
+    "CASE WHEN trim(t.album, $_blanks) = '' THEN t.cover_art_path END "
+    'ORDER BY pt.position, pt.track_id) AS in_album $_coverRows) WHERE in_album = 1) '
+    'WHERE n <= $_coverCandidates ORDER BY playlist_id, n';
+
+/// La règle de la mosaïque, sur des couples (album, pochette) dans l'ordre de la
+/// playlist : une pochette par album, jamais deux fois le même fichier, 4 au
+/// plus. `skippedAlbum` : un album pas encore pris a été écarté parce que son
+/// fichier l'était déjà.
+({List<String> covers, bool skippedAlbum}) _compose(Iterable<(String, String)> rows) {
+  final Map<String, String> coverOfAlbum = {};
+  bool skippedAlbum = false;
+  for (final (String rawAlbum, String path) in rows) {
+    final String album = rawAlbum.trim().toLowerCase();
+    if (coverOfAlbum.containsValue(path)) {
+      skippedAlbum |= album.isNotEmpty && !coverOfAlbum.containsKey(album);
+      continue;
+    }
+    coverOfAlbum.putIfAbsent(album.isEmpty ? path : album, () => path);
+    if (coverOfAlbum.length == 4) break;
+  }
+  return (covers: coverOfAlbum.values.toList(), skippedAlbum: skippedAlbum);
+}
 
 class DriftPlaylistRepository implements PlaylistRepository {
   DriftPlaylistRepository(this._db);
@@ -73,6 +116,53 @@ class DriftPlaylistRepository implements PlaylistRepository {
         _db.tableUpdates(TableUpdateQuery.onAllTables([_db.playlistTracks, _db.playlistMissingTracks, _db.tracks])),
         () => _loadEntries(playlistId),
       );
+
+  @override
+  Stream<Map<String, PlaylistSummary>> watchSummaries() => watchCoalesced(
+        _db.tableUpdates(TableUpdateQuery.onAllTables([_db.playlistTracks, _db.playlistMissingTracks, _db.tracks])),
+        _loadSummaries,
+      );
+
+  Future<Map<String, PlaylistSummary>> _loadSummaries() async {
+    final Map<String, int> visible = await _countByPlaylist(
+      'SELECT pt.playlist_id, COUNT(*) AS n FROM playlist_tracks pt JOIN tracks t ON t.id = pt.track_id '
+      'WHERE pt.hidden = 0 GROUP BY pt.playlist_id',
+    );
+    final Map<String, int> missing = await _countByPlaylist(
+      'SELECT playlist_id, COUNT(*) AS n FROM playlist_missing_tracks GROUP BY playlist_id',
+    );
+    final Map<String, List<(String, String)>> candidates = {};
+    for (final QueryRow row in await _db.customSelect(_candidatesQuery).get()) {
+      (candidates[row.read<String>('playlist_id')] ??= []).add((row.read<String>('album'), row.read<String>('path')));
+    }
+
+    final Map<String, List<String>> covers = {};
+    for (final MapEntry(key: id, value: rows) in candidates.entries) {
+      var composed = _compose(rows);
+      // Les candidats ne suffisent plus à coup sûr (fichier partagé entre deux
+      // albums, ou 8 écritures qui n'en font que quelques-unes) : on relit
+      // cette playlist en entier.
+      if (composed.skippedAlbum || (composed.covers.length < 4 && rows.length == _coverCandidates)) {
+        final List<QueryRow> all = await _db.customSelect(
+          'SELECT t.album, t.cover_art_path AS path $_coverRows AND pt.playlist_id = ?1 '
+          'ORDER BY pt.position, pt.track_id',
+          variables: [Variable<String>(id)],
+        ).get();
+        composed = _compose([for (final QueryRow row in all) (row.read<String>('album'), row.read<String>('path'))]);
+      }
+      covers[id] = composed.covers;
+    }
+
+    return {
+      for (final String id in {...visible.keys, ...missing.keys, ...covers.keys})
+        id: PlaylistSummary(visible: visible[id] ?? 0, missing: missing[id] ?? 0, covers: covers[id] ?? const []),
+    };
+  }
+
+  Future<Map<String, int>> _countByPlaylist(String sql) async => {
+        for (final QueryRow row in await _db.customSelect(sql).get())
+          row.read<String>('playlist_id'): row.read<int>('n'),
+      };
 
   Future<List<PlaylistEditorEntry>> _loadEntries(String playlistId) async {
     final query = _db.select(_db.playlistTracks).join([
@@ -181,8 +271,7 @@ class DriftPlaylistRepository implements PlaylistRepository {
 
   @override
   Future<void> setHidden(String playlistId, String trackId, {required bool hidden}) {
-    return (_db.update(_db.playlistTracks)
-          ..where((t) => t.playlistId.equals(playlistId) & t.trackId.equals(trackId)))
+    return (_db.update(_db.playlistTracks)..where((t) => t.playlistId.equals(playlistId) & t.trackId.equals(trackId)))
         .write(PlaylistTracksCompanion(hidden: Value(hidden)));
   }
 
@@ -250,9 +339,6 @@ class DriftPlaylistRepository implements PlaylistRepository {
       ),
     );
   }
-
-  @override
-  Future<void> incrementVersion(String playlistId) => _bumpVersion(playlistId);
 
   @override
   Future<void> updateCoverImagePath(String playlistId, String path) {

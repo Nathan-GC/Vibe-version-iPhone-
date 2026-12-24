@@ -2,7 +2,9 @@ import 'dart:io' show File, FileSystemException;
 
 import 'package:drift/drift.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:path/path.dart' as p;
 
+import '../../networking/metadata_api_client/metadata_api_client.dart' show isCreditedArtist, songTitleKey;
 import '../../networking/metadata_api_client/music_keyword_enricher.dart';
 import '../../networking/metadata_api_client/online_track_result.dart';
 import '../../networking/metadata_api_client/track_match_confidence.dart';
@@ -48,6 +50,16 @@ class TrackRepository {
     return (_db.select(_db.tracks)..where((t) => t.id.equals(trackId))).getSingleOrNull();
   }
 
+  Stream<Track?> watchById(String trackId) {
+    return (_db.select(_db.tracks)..where((t) => t.id.equals(trackId))).watchSingleOrNull();
+  }
+
+  /// Par identifiant ; les inconnus sont absents.
+  Future<Map<String, Track>> findByIds(List<String> trackIds) async {
+    final List<Track> rows = await (_db.select(_db.tracks)..where((t) => t.id.isIn(trackIds))).get();
+    return {for (final Track track in rows) track.id: track};
+  }
+
   /// Enveloppe des basses déjà calculée pour ce morceau, ou null s'il n'a pas
   /// encore été analysé (voir [saveAudioAnalysis]).
   Future<Uint8List?> bassEnvelopeFor(String trackId) async {
@@ -62,17 +74,16 @@ class TrackRepository {
   /// disparu : `track_bass_envelopes` n'a pas de clé étrangère (voir la table),
   /// la suppression d'un morceau ne la nettoie donc pas — cette purge, une
   /// seule requête à chaque analyse, suffit à la garder bornée.
+  ///
+  /// `customStatement` : aucune liste n'affiche ce tempo, l'écriture ne doit pas
+  /// relancer celles qui surveillent `tracks` (voir [recordPlay]).
   Future<void> saveAudioAnalysis(String trackId, {required Uint8List envelope, int? estimatedBpm}) {
     return _db.transaction(() async {
       await _db
           .into(_db.trackBassEnvelopes)
           .insertOnConflictUpdate(TrackBassEnvelopesCompanion.insert(trackId: trackId, envelope: envelope));
-      await (_db.update(_db.tracks)..where((t) => t.id.equals(trackId)))
-          .write(TracksCompanion(estimatedBpm: Value(estimatedBpm)));
-      await _db.customUpdate(
-        'DELETE FROM track_bass_envelopes WHERE track_id NOT IN (SELECT id FROM tracks)',
-        updates: {_db.trackBassEnvelopes},
-      );
+      await _db.customStatement('UPDATE tracks SET estimated_bpm = ? WHERE id = ?', [estimatedBpm, trackId]);
+      await _db.customStatement('DELETE FROM track_bass_envelopes WHERE track_id NOT IN (SELECT id FROM tracks)');
     });
   }
 
@@ -88,17 +99,35 @@ class TrackRepository {
   /// playlist un fichier réellement présent plutôt qu'une simple référence
   /// distante non lisible hors connexion (l'app est locale-first : aucun
   /// mécanisme de téléchargement du morceau complet n'existe).
+  ///
+  /// Même règle que la page d'artiste : même titre sans mention d'édition ni
+  /// invité, même version, artiste crédité. Un `LIKE '%titre%'` proposait
+  /// « Homecoming » pour « Home ».
   Future<Track?> findLocalMatch(String title, String artist) async {
-    final String pattern = '%${title.trim()}%';
-    final List<Track> candidates = await (_db.select(_db.tracks)..where((t) => t.title.like(pattern))).get();
-    if (candidates.isEmpty) return null;
+    // Noms d'abord, une seule colonne : la comparaison (accents, crédits à
+    // plusieurs) n'existe pas en SQL, et l'écran pose la question par ligne.
+    final GeneratedColumn<String> name = _db.trackArtists.artistName;
+    final List<String> names = await (_db.selectOnly(_db.trackArtists, distinct: true)..addColumns([name]))
+        .map((row) => row.read(name)!)
+        .get();
+    final List<String> credited = [
+      for (final String n in names)
+        if (isCreditedArtist(artist, n)) n,
+    ];
+    if (credited.isEmpty) return null;
 
-    final String normalizedArtist = artist.trim().toLowerCase();
-    for (final track in candidates) {
-      final bool artistMatches = track.artists.any(
-        (a) => a.toLowerCase().contains(normalizedArtist) || normalizedArtist.contains(a.toLowerCase()),
-      );
-      if (artistMatches) return track;
+    final List<Track> candidates = await (_db.select(_db.tracks)
+          ..where((t) => t.id.isInQuery(
+                _db.selectOnly(_db.trackArtists)
+                  ..addColumns([_db.trackArtists.trackId])
+                  ..where(name.isIn(credited)),
+              )))
+        .get();
+    final String key = songTitleKey(title);
+    for (final Track track in candidates) {
+      if (songTitleKey(track.title) == key && TrackMatchConfidence.sameVersionKeywords(track.title, title)) {
+        return track;
+      }
     }
     return null;
   }
@@ -116,12 +145,16 @@ class TrackRepository {
   /// `UPDATE ... SET play_count = play_count + 1` (Lot 1.1) plutôt qu'une
   /// lecture puis une écriture : appelé à chaque changement de piste, deux
   /// appels rapprochés ne peuvent plus perdre une écoute.
+  ///
+  /// Sans `updates` : les flux Drift ne sont PAS prévenus. Chaque changement de
+  /// titre relisait sinon la bibliothèque et toutes les cartes de playlists pour
+  /// un compteur qu'aucune n'affiche ; les deux écrans qui s'en servent (tri
+  /// Popularité, nettoyage) le relisent à leur ouverture.
   Future<void> recordPlay(String trackId) {
-    return (_db.update(_db.tracks)..where((t) => t.id.equals(trackId))).write(
-      TracksCompanion.custom(
-        playCount: _db.tracks.playCount + const Constant(1),
-        lastPlayedAt: Variable(DateTime.now()),
-      ),
+    return _db.customUpdate(
+      'UPDATE tracks SET play_count = play_count + 1, last_played_at = ? WHERE id = ?',
+      variables: [Variable.withDateTime(DateTime.now()), Variable.withString(trackId)],
+      updateKind: UpdateKind.update,
     );
   }
 
@@ -134,7 +167,7 @@ class TrackRepository {
   /// `id` de la ligne seule des premiers instantanés).
   Future<bool> isBlacklisted({required String filePath, String? trackKey}) async {
     final QueryRow? row = await _db.customSelect(
-      'SELECT 1 FROM blacklisted_tracks WHERE file_path = ?1 OR (?2 IS NOT NULL AND '
+      'SELECT 1 FROM blacklisted_tracks WHERE file_path = ?1 OR (?2 IS NOT NULL AND json_valid(track_snapshot) AND '
       "(json_extract(track_snapshot, '\$.trackKey') = ?2 OR json_extract(track_snapshot, '\$.id') = ?2)) LIMIT 1",
       variables: [Variable.withString(filePath), Variable<String>(trackKey)],
       readsFrom: {_db.blacklistedTracks},
@@ -142,20 +175,19 @@ class TrackRepository {
     return row != null;
   }
 
-  /// Chemin, empreinte SHA-256 (souvent nulle) et mtime mémorisé de chaque
+  /// Chemin et mtime mémorisé de chaque
   /// fichier de la bibliothèque, en une seule requête sans les autres colonnes
   /// — le recensement des fichiers ajoutables (ImportableAudioFinder) compare
   /// des milliers de fichiers du téléphone à la bibliothèque, une requête par
   /// fichier serait trop lente.
-  Future<List<({String filePath, String? fileHash, int lastModifiedEpochMs})>> fetchFileRefs() async {
+  Future<List<({String filePath, int lastModifiedEpochMs})>> fetchFileRefs() async {
     final JoinedSelectStatement<$TracksTable, Track> query = _db.selectOnly(_db.tracks)
-      ..addColumns([_db.tracks.filePath, _db.tracks.fileHash, _db.tracks.lastModifiedEpochMs]);
+      ..addColumns([_db.tracks.filePath, _db.tracks.lastModifiedEpochMs]);
     final List<TypedResult> rows = await query.get();
     return [
       for (final TypedResult row in rows)
         (
           filePath: row.read(_db.tracks.filePath)!,
-          fileHash: row.read(_db.tracks.fileHash),
           lastModifiedEpochMs: row.read(_db.tracks.lastModifiedEpochMs) ?? 0,
         ),
     ];
@@ -191,12 +223,7 @@ class TrackRepository {
   Future<void> restoreTrack(Track track, {List<PlaylistLink> playlists = const []}) {
     return _db.transaction(() async {
       await _db.into(_db.tracks).insert(track);
-      await _db.batch((batch) {
-        batch.insertAll(_db.trackArtists, [
-          for (int i = 0; i < track.artists.length; i++)
-            TrackArtistsCompanion.insert(trackId: track.id, artistName: track.artists[i], position: i),
-        ]);
-      });
+      await _indexArtists(track.id, track.artists);
       for (final PlaylistLink link in playlists) {
         await _reinsertAt(track.id, link);
       }
@@ -206,6 +233,17 @@ class TrackRepository {
         title: track.title,
         artists: track.artists,
       );
+    });
+  }
+
+  /// Réécrit `track_artists` pour [trackId], à l'image de `tracks.artists`.
+  Future<void> _indexArtists(String trackId, List<String> artists) async {
+    await (_db.delete(_db.trackArtists)..where((t) => t.trackId.equals(trackId))).go();
+    await _db.batch((batch) {
+      batch.insertAll(_db.trackArtists, [
+        for (int i = 0; i < artists.length; i++)
+          TrackArtistsCompanion.insert(trackId: trackId, artistName: artists[i], position: i),
+      ]);
     });
   }
 
@@ -356,19 +394,9 @@ class TrackRepository {
 
       // Pochette, artistes et playlists suivent l'id EFFECTIF : sous l'id
       // calculé, ils s'attacheraient à la ligne du premier fichier.
-      await applyExtractedCover(trackId, scanned.coverArtPath);
+      await _applyFileDetails(trackId, scanned);
 
-      await (_db.delete(_db.trackArtists)..where((t) => t.trackId.equals(trackId))).go();
-
-      if (storedArtists.isNotEmpty) {
-        await _db.batch((batch) {
-          batch.insertAll(_db.trackArtists, [
-            for (int i = 0; i < storedArtists.length; i++)
-              TrackArtistsCompanion.insert(trackId: trackId, artistName: storedArtists[i], position: i),
-          ]);
-        });
-      }
-
+      await _indexArtists(trackId, storedArtists);
       await _linkToAllImportedPlaylist(trackId);
 
       // Dégrisage automatique : ce morceau peut être un titre attendu par
@@ -467,8 +495,9 @@ class TrackRepository {
   }
 
   /// Enregistrement manuel depuis l'éditeur de métadonnées — Artiste/Titre
-  /// resynchronisent `track_artists` (la modale n'expose qu'un artiste
-  /// unique, pas de featurings multiples) ; Album/Année/Genre/Pochette sont
+  /// resynchronisent `track_artists`. La modale ne montre que l'artiste
+  /// principal : laissé tel quel, les invités restent ; changé, il remplace tous
+  /// les artistes. Album/Année/Genre/Pochette sont
   /// optionnels (recherche API acceptée ou saisie manuelle directe). [genre]
   /// remplace entièrement `tags` (pas de fusion avec l'existant) : c'est une
   /// correction manuelle explicite, contrairement à [enrichFromOnlineMetadata]
@@ -494,13 +523,18 @@ class TrackRepository {
     final String normalizedArtist = ArtistNameNormalizer.normalize(artist);
 
     await _db.transaction(() async {
-      final String date = (await findById(trackId))?.releaseDate ?? '';
+      final Track? track = await findById(trackId);
+      final String? mainArtist = track?.artists.firstOrNull;
+      final List<String> artists = track != null && (artist.trim() == mainArtist || normalizedArtist == mainArtist)
+          ? track.artists
+          : [normalizedArtist];
+      final String date = track?.releaseDate ?? '';
       final bool dateContradicted = releaseYear != null && date.isNotEmpty && !date.startsWith('$releaseYear');
       await (_db.update(_db.tracks)..where((t) => t.id.equals(trackId))).write(
         TracksCompanion(
           releaseDate: dateContradicted ? const Value('') : const Value.absent(),
           title: Value(title),
-          artists: Value([normalizedArtist]),
+          artists: Value(artists),
           album: album == null ? const Value.absent() : Value(album),
           releaseYear: releaseYear == null ? const Value.absent() : Value(releaseYear),
           coverArtPath: coverArtUrl == null ? const Value.absent() : Value(coverArtUrl),
@@ -515,17 +549,14 @@ class TrackRepository {
         ),
       );
 
-      await (_db.delete(_db.trackArtists)..where((t) => t.trackId.equals(trackId))).go();
-      await _db.into(_db.trackArtists).insert(
-            TrackArtistsCompanion.insert(trackId: trackId, artistName: normalizedArtist, position: 0),
-          );
+      await _indexArtists(trackId, artists);
 
       // Un Titre/Artiste corrigé à la main peut désormais correspondre à un
       // titre grisé d'une playlist importée : même dégrisage qu'à l'import.
       await MissingPlaylistTrackReconciler(_db).reconcileTrack(
         trackId: trackId,
         title: title,
-        artists: [normalizedArtist],
+        artists: artists,
       );
     });
   }
@@ -552,10 +583,13 @@ class TrackRepository {
   /// jamais appelé après une simple erreur réseau/timeout, qui ne doit pas
   /// consommer de tentative (voir [TrackAutoEnricher.enrichTrack]). [source]
   /// détermine le statut de provenance appliqué en cas de succès (Section 1).
+  /// Un titre déjà enrichi qu'on relance à la main (✨) garde son statut si la
+  /// recherche échoue, et une saisie de l'utilisateur le garde dans tous les cas.
   Future<void> recordEnrichmentOutcome(String trackId,
       {required bool success, required EnrichmentSource source}) async {
     final Track? track = await findById(trackId);
     if (track == null) return;
+    if (kManualStatuses.contains(track.enrichmentStatus)) return;
 
     if (success) {
       final EnrichmentStatus status = source == EnrichmentSource.itunes
@@ -567,6 +601,7 @@ class TrackRepository {
       return;
     }
 
+    if (kEnrichedStatuses.contains(track.enrichmentStatus)) return;
     final int attempts = track.enrichmentAttempts + 1;
     final EnrichmentStatus status =
         attempts >= maxEnrichmentAttempts ? EnrichmentStatus.needsManualReview : EnrichmentStatus.pending;
@@ -616,9 +651,20 @@ class TrackRepository {
         .write(TracksCompanion(coverArtPath: Value(path)));
   }
 
+  /// Un titre, en bibliothèque ou masqué (il peut revenir), montre encore cette
+  /// image. Cherchée par son nom : le dossier de l'app peut changer de chemin.
+  Future<bool> isCoverUsed(String path) async {
+    final QueryRow row = await _db.customSelect(
+      'SELECT EXISTS(SELECT 1 FROM tracks WHERE instr(cover_art_path, ?1) > 0) '
+      'OR EXISTS(SELECT 1 FROM blacklisted_tracks WHERE instr(track_snapshot, ?1) > 0) AS used',
+      variables: [Variable.withString(p.basename(path))],
+    ).getSingle();
+    return row.read<bool>('used');
+  }
+
   /// Enrichissement non destructif (Vibe Engine, Étape 2) : ne comble que les
   /// champs vides (album, année, pochette) plutôt que d'écraser des valeurs
-  /// déjà correctes, et fusionne genre/mood/époque dans `tags` sans doublons.
+  /// déjà correctes, et fusionne le genre dans `tags` sans doublons.
   /// Contrairement à [updateMetadata] (correction manuelle d'un morceau "à
   /// renommer"), ce n'est jamais destructif — sûr à relancer plusieurs fois.
   ///
@@ -633,7 +679,7 @@ class TrackRepository {
   /// titre et seraient fausses, mais « ne combler que le vide » les
   /// conserverait. Une fois la correspondance jugée fiable (même contrôle que
   /// ci-dessus), le résultat REMPLACE album, année, pochette, n° de piste/
-  /// disque/total et tags (genre/époque/mood reconstruits sans fusionner les
+  /// disque/total et tags (genre reconstruit sans fusionner les
   /// anciens), et le drapeau retombe à false dans la même écriture. Une
   /// valeur que le résultat ne fournit pas laisse l'existante en place ; un
   /// échec de confiance n'écrit rien et laisse le drapeau pour la tentative
@@ -654,7 +700,6 @@ class TrackRepository {
 
     final List<String> keywords = MusicKeywordEnricher.buildKeywords(
       genre: match.genre,
-      releaseYear: match.releaseYear,
       existing: track.tags,
     );
 
@@ -699,8 +744,8 @@ class TrackRepository {
     final int? discNumber = known(match.discNumber);
     final int? trackCount = known(match.trackCount);
     // Repart de zéro : l'ancien genre venait de l'ancienne identité du titre.
-    // Un résultat sans genre ni année ne vide pas les tags pour autant.
-    final List<String> keywords = MusicKeywordEnricher.buildKeywords(genre: match.genre, releaseYear: match.releaseYear);
+    // Un résultat sans genre ne vide pas les tags pour autant.
+    final List<String> keywords = MusicKeywordEnricher.buildKeywords(genre: match.genre);
 
     await (_db.update(_db.tracks)..where((t) => t.id.equals(track.id))).write(
       TracksCompanion(
@@ -756,7 +801,6 @@ class TrackRepository {
     final String correctedArtist = ArtistNameNormalizer.normalize(match.artist);
     final List<String> keywords = MusicKeywordEnricher.buildKeywords(
       genre: match.genre,
-      releaseYear: match.releaseYear,
       existing: track.tags,
     );
 
@@ -784,10 +828,12 @@ class TrackRepository {
         ),
       );
 
-      await (_db.delete(_db.trackArtists)..where((t) => t.trackId.equals(trackId))).go();
-      await _db.into(_db.trackArtists).insert(
-            TrackArtistsCompanion.insert(trackId: trackId, artistName: correctedArtist, position: 0),
-          );
+      await _indexArtists(trackId, [correctedArtist]);
+      await MissingPlaylistTrackReconciler(_db).reconcileTrack(
+        trackId: trackId,
+        title: match.title,
+        artists: [correctedArtist],
+      );
     });
 
     return true;
@@ -830,7 +876,9 @@ class TrackRepository {
         }
         final bool wasToRename = libraryCategoryOf(track) == LibraryCategory.toRename;
 
-        final Set<String> oldKeys = {for (final String a in track.artists) ArtistNameNormalizer.normalizeForGrouping(a)};
+        final Set<String> oldKeys = {
+          for (final String a in track.artists) ArtistNameNormalizer.normalizeForGrouping(a)
+        };
         for (int i = 0; i < track.artists.length; i++) {
           final String key = ArtistNameNormalizer.normalizeForGrouping(track.artists[i]);
           // Même artiste écrit autrement, sinon le nouveau venu à sa place ;
@@ -853,15 +901,7 @@ class TrackRepository {
           ),
         );
 
-        await (_db.delete(_db.trackArtists)..where((t) => t.trackId.equals(track.id))).go();
-        if (artists.isNotEmpty) {
-          await _db.batch((batch) {
-            batch.insertAll(_db.trackArtists, [
-              for (int i = 0; i < artists.length; i++)
-                TrackArtistsCompanion.insert(trackId: track.id, artistName: artists[i], position: i),
-            ]);
-          });
-        }
+        await _indexArtists(track.id, artists);
 
         await MissingPlaylistTrackReconciler(_db).reconcileTrack(
           trackId: track.id,
@@ -960,14 +1000,7 @@ class TrackRepository {
 
         await (_db.update(_db.tracks)..where((t) => t.id.equals(track.id)))
             .write(TracksCompanion(artists: Value(remapped)));
-
-        await (_db.delete(_db.trackArtists)..where((t) => t.trackId.equals(track.id))).go();
-        await _db.batch((batch) {
-          batch.insertAll(_db.trackArtists, [
-            for (int i = 0; i < remapped.length; i++)
-              TrackArtistsCompanion.insert(trackId: track.id, artistName: remapped[i], position: i),
-          ]);
-        });
+        await _indexArtists(track.id, remapped);
       }
       for (final MapEntry<String, String> entry in canonicalByVariant.entries) {
         await ArtistPlaylistFollower(_db).follow(entry.key, entry.value);
@@ -1008,14 +1041,13 @@ class TrackRepository {
 
         await (_db.update(_db.tracks)..where((t) => t.id.equals(track.id)))
             .write(TracksCompanion(artists: Value(remapped)));
-
-        await (_db.delete(_db.trackArtists)..where((t) => t.trackId.equals(track.id))).go();
-        await _db.batch((batch) {
-          batch.insertAll(_db.trackArtists, [
-            for (int i = 0; i < remapped.length; i++)
-              TrackArtistsCompanion.insert(trackId: track.id, artistName: remapped[i], position: i),
-          ]);
-        });
+        await _indexArtists(track.id, remapped);
+        // Le nom corrigé peut être celui qu'attend une playlist importée.
+        await MissingPlaylistTrackReconciler(_db).reconcileTrack(
+          trackId: track.id,
+          title: track.title,
+          artists: remapped,
+        );
       }
       for (final String source in sources) {
         await ArtistPlaylistFollower(_db).follow(source, trimmedTarget);
@@ -1036,19 +1068,48 @@ class TrackRepository {
       lastModifiedEpochMs: Value(scanned.lastModifiedEpochMs),
       fileHash: Value(scanned.fileHash),
     ));
+    await _applyFileDetails(trackId, scanned);
+  }
+
+  /// Ce que le fichier dit en plus du titre : comble les manques, ne remplace rien.
+  Future<void> _applyFileDetails(String trackId, ScannedTrack scanned) async {
     await applyExtractedCover(trackId, scanned.coverArtPath);
+    await applyFilePlace(
+      trackId,
+      releaseDate: scanned.releaseDate,
+      trackNumber: scanned.trackNumber,
+      discNumber: scanned.discNumber,
+    );
   }
 
   /// Pochette intégrée au fichier (extraite au scan) : appliquée UNIQUEMENT si
   /// le titre n'a pas encore de pochette — jamais par-dessus une pochette
   /// choisie à la main ou trouvée en ligne. Sinon le fichier extrait est
   /// supprimé, pour ne pas laisser d'image orpheline dans `track_covers/`.
-  /// Public : aussi utilisé par le rattrapage des pochettes (EmbeddedCoverBackfill).
+  /// Public, comme [applyFilePlace], pour le rattrapage des bibliothèques déjà
+  /// installées (EmbeddedCoverBackfill).
   Future<void> applyExtractedCover(String trackId, String? coverPath) async {
     if (coverPath == null) return;
     final int updated = await (_db.update(_db.tracks)..where((t) => t.id.equals(trackId) & t.coverArtPath.equals('')))
         .write(TracksCompanion(coverArtPath: Value(coverPath)));
     if (updated == 0) await _deleteExtractedCover(coverPath);
+  }
+
+  /// Date, piste et disque écrits dans le fichier : ils comblent ce qui manque,
+  /// sans remplacer une année corrigée à la main ni une réponse d'iTunes.
+  Future<void> applyFilePlace(String trackId, {String? releaseDate, int? trackNumber, int? discNumber}) async {
+    if (releaseDate != null) {
+      // La date d'abord : une année déjà connue l'écarte, celle du fichier non.
+      await (_db.update(_db.tracks)
+            ..where((t) => t.id.equals(trackId) & t.releaseYear.equals(0) & t.releaseDate.equals('')))
+          .write(TracksCompanion(releaseDate: Value(releaseDate)));
+      await (_db.update(_db.tracks)..where((t) => t.id.equals(trackId) & t.releaseYear.equals(0)))
+          .write(TracksCompanion(releaseYear: Value(int.parse(releaseDate.substring(0, 4)))));
+    }
+    if (trackNumber != null) {
+      await (_db.update(_db.tracks)..where((t) => t.id.equals(trackId) & t.trackNumber.equals(0)))
+          .write(TracksCompanion(trackNumber: Value(trackNumber), discNumber: Value.absentIfNull(discNumber)));
+    }
   }
 
   Future<void> _deleteExtractedCover(String? coverPath) async {
@@ -1106,8 +1167,8 @@ class TrackRepository {
   /// - Pochette : celle d'iTunes SEULEMENT si l'ancienne est vide ou encore une
   ///   URL http(s) ; une pochette locale (choisie à la main, intégrée au
   ///   fichier ou déjà rapatriée) est conservée.
-  /// - `tags` : repart de zéro (genre des tags du fichier + genre/époque/mood
-  ///   d'iTunes) — l'ancien genre pouvait venir d'une mauvaise correspondance.
+  /// - `tags` : repart de zéro (genre des tags du fichier + genre d'iTunes) —
+  ///   l'ancien genre pouvait venir d'une mauvaise correspondance.
   ///   Seuls le scan, l'enrichissement et l'éditeur (dont les titres sont
   ///   exclus du nouveau scan) écrivent `tags` : aucun tag manuel à préserver.
   /// - Statut `enrichedAutoItunes`, tentatives à 0, plus « à renommer ».
@@ -1115,9 +1176,10 @@ class TrackRepository {
   /// Ne touche jamais id, chemin, durée, silences, playlists, lectures/likes ni
   /// date de création. Les titres grisés d'une playlist importée ne sont
   /// dégrisés (comme à l'import) que si titre/artistes ont réellement changé.
-  /// `false` si le titre n'existe plus, ou s'il est verrouillé (`identityLocked`,
-  /// renommage rapide : le service de nouveau scan le saute déjà, ce garde-fou
-  /// protège un appelant qui l'oublierait). Le mode écrasement
+  /// `false` si le titre n'existe plus, s'il est verrouillé (`identityLocked`,
+  /// renommage rapide) ou si l'utilisateur l'a corrigé à la main : le service
+  /// saute déjà ces titres, mais il a lu sa liste au début d'un scan qui peut
+  /// durer une demi-heure. Le mode écrasement
   /// (`overwriteOnEnrich`) ne concerne pas cette méthode : le nouveau scan a sa
   /// propre règle de remplacement des métadonnées.
   Future<bool> applyRescanResult(
@@ -1130,7 +1192,7 @@ class TrackRepository {
     String? genre,
   }) async {
     final Track? track = await findById(trackId);
-    if (track == null || track.identityLocked) return false;
+    if (track == null || track.identityLocked || kManualStatuses.contains(track.enrichmentStatus)) return false;
 
     // Même dédoublonnage qu'à l'import (UNIQUE(track_id, artist_name)), ordre préservé.
     final List<String> newArtists = [];
@@ -1154,7 +1216,6 @@ class TrackRepository {
 
     final List<String> keywords = MusicKeywordEnricher.buildKeywords(
       genre: match.genre,
-      releaseYear: match.releaseYear,
       existing: (genre != null && genre.trim().isNotEmpty) ? [genre] : const [],
     );
 
@@ -1183,13 +1244,7 @@ class TrackRepository {
         ),
       );
 
-      await (_db.delete(_db.trackArtists)..where((t) => t.trackId.equals(trackId))).go();
-      await _db.batch((batch) {
-        batch.insertAll(_db.trackArtists, [
-          for (int i = 0; i < finalArtists.length; i++)
-            TrackArtistsCompanion.insert(trackId: trackId, artistName: finalArtists[i], position: i),
-        ]);
-      });
+      await _indexArtists(trackId, finalArtists);
 
       final bool identityChanged =
           finalTitle != track.title || finalArtists.join('\u0000') != track.artists.join('\u0000');

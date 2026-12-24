@@ -8,6 +8,7 @@ import '../../../features/library/data/library_providers.dart';
 import '../../../features/library/presentation/metadata_editor_modal.dart';
 import '../../../features/playlists/data/playlist_providers.dart';
 import '../../audio_engine/preview_player_controller.dart';
+import '../../diagnostics/error_journal.dart';
 import '../../platform/app_platform.dart';
 import '../../platform/gallery_image_picker.dart';
 import '../../storage/database/app_database.dart';
@@ -113,12 +114,22 @@ class TrackActionsSheet extends ConsumerWidget {
   Future<void> _editCoverArt(BuildContext context, WidgetRef ref) async {
     final storageManager = ref.read(storageManagerServiceProvider);
     final TrackRepository trackRepository = ref.read(trackRepositoryProvider);
+    final ScaffoldMessengerState messenger = ScaffoldMessenger.of(context);
     Navigator.of(context).pop();
-    final XFile? picked = await pickGalleryImage();
-    if (picked == null) return;
+    try {
+      final XFile? picked = await pickGalleryImage();
+      if (picked == null) return;
 
-    final File imported = await storageManager.importTrackCoverImage(File(picked.path), track.id);
-    await trackRepository.updateCoverArtPath(track.id, imported.path);
+      await storageManager.importTrackCoverImage(
+        File(picked.path),
+        track.id,
+        save: (path) => trackRepository.updateCoverArtPath(track.id, path),
+      );
+    } on Object catch (error, stack) {
+      recordError('Pochette', error, stack);
+      messenger.showSnackBar(const SnackBar(content: Text("Impossible d'importer l'image")));
+      return;
+    }
     onChanged?.call();
   }
 
@@ -139,7 +150,11 @@ class TrackActionsSheet extends ConsumerWidget {
 
   /// Reste ouvert (pas de `pop`) pour laisser basculer lecture/arrêt sans
   /// rouvrir la feuille — voir [toggleLocalTrackPreview].
-  Future<void> _togglePreview(WidgetRef ref) => toggleLocalTrackPreview(ref, track);
+  Future<void> _togglePreview(BuildContext context, WidgetRef ref) async {
+    final bool ok = await toggleLocalTrackPreview(context, ref, track);
+    // Le message s'affiche sur la page : la feuille le cacherait.
+    if (!ok && context.mounted) Navigator.of(context).pop();
+  }
 
   /// Voir [confirmAndDeleteLocalTrackFile] — la feuille ne se ferme qu'une
   /// fois le morceau retiré de Vibe (fichier supprimé ou, protégé, mis en
@@ -201,7 +216,7 @@ class TrackActionsSheet extends ConsumerWidget {
             ListTile(
               leading: Icon(isPreviewingThis ? Icons.stop_circle_outlined : Icons.play_circle_outline),
               title: Text(isPreviewingThis ? 'Arrêter l\'extrait' : 'Écouter un extrait'),
-              onTap: () => _togglePreview(ref),
+              onTap: () => _togglePreview(context, ref),
             ),
             ListTile(
               leading: const Icon(Icons.delete_outline, color: Colors.redAccent),

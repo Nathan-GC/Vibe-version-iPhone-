@@ -1,6 +1,7 @@
 import 'package:drift/drift.dart' show OrderingTerm, Value;
 import 'package:drift/native.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_riverpod/misc.dart' show Override;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
@@ -118,6 +119,7 @@ class EditorHarness {
     Size size = const Size(412, 2400),
     double textScale = 1,
     ThemeData? theme,
+    List<Override> overrides = const [],
   }) async {
     tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1;
@@ -130,7 +132,7 @@ class EditorHarness {
         path: '/',
         builder: (context, state) => Scaffold(
           body: TextButton(
-            onPressed: () => context.push('/space/playlist/$playlistId/edit'),
+            onPressed: () => context.push(PlaylistEditorScreen.locationFor(playlistId)),
             child: const Text('ouvrir'),
           ),
         ),
@@ -149,11 +151,12 @@ class EditorHarness {
       overrides: [
         appDatabaseProvider.overrideWithValue(db),
         playerControllerProvider.overrideWith(() => player),
-        previewPlayerControllerProvider.overrideWithValue(null),
+        previewPlayerControllerProvider.overrideWithBuild((_, __) => null),
         artistMetadataApiProvider.overrideWithValue(itunes.api()),
         // En-tête et discographie ne sont pas le sujet : aucune requête pour eux.
         artistMetadataProvider.overrideWith((ref, name) async => null as ArtistMetadata?),
         artistDiscographyProvider.overrideWith((ref, name) async => const <AlbumGroup>[]),
+        ...overrides,
       ],
       child: MaterialApp.router(routerConfig: router, theme: theme, debugShowCheckedModeBanner: false),
     ));

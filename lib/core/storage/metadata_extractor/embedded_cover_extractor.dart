@@ -3,7 +3,10 @@ import 'dart:io';
 import 'package:ffmpeg_kit_flutter_new_min/ffmpeg_kit.dart';
 import 'package:ffmpeg_kit_flutter_new_min/return_code.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart' show MissingPluginException;
 
+import '../../audio_analysis/ffmpeg_statistics.dart';
+import '../../diagnostics/error_journal.dart';
 import '../storage_manager/storage_manager_service.dart';
 
 /// Écrit la pochette intégrée à un fichier audio (flux vidéo `attached_pic`,
@@ -30,6 +33,7 @@ class EmbeddedCoverExtractor {
     String? outputPath;
     try {
       outputPath = await _storage.newOwnedFilePath('track_covers', trackId, extensionForCodec(codec));
+      await ensureFfmpegStatisticsDisabled();
       final session = await FFmpegKit.executeWithArguments([
         '-y',
         '-i',
@@ -49,8 +53,9 @@ class EmbeddedCoverExtractor {
       if (ReturnCode.isSuccess(returnCode) && await output.exists() && await output.length() > 0) {
         return outputPath;
       }
-    } catch (_) {
+    } catch (error, stack) {
       // Plugin natif indisponible, disque plein, etc. : on retombe sur « pas de pochette ».
+      if (error is! MissingPluginException) recordError('FFmpeg', error, stack);
     }
     await _deleteQuietly(outputPath);
     return null;

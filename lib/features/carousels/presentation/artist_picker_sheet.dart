@@ -1,7 +1,6 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../../../core/identity/track_match_key.dart' show foldDiacritics;
 import '../../../core/shared/widgets/fast_scrollbar.dart';
 import '../../../core/storage/database/app_database.dart';
 import '../../../core/storage/metadata_extractor/artist_name_normalizer.dart';
@@ -72,10 +71,8 @@ class _ArtistPickerSheetState extends ConsumerState<_ArtistPickerSheet> {
     };
     _adding.removeAll(playlistIdByKey.keys);
     _listed.addAll(playlistIdByKey.keys);
-    final AsyncValue<List<PlaylistArtistCandidate>> candidates = ref.watch(artistsForPlaylistProvider(null)).whenData(
-          // Sans les accents, sinon « Éloïse » se range après « Zazie ».
-          (all) => [...all]..sort((a, b) => foldDiacritics(a.artistName).compareTo(foldDiacritics(b.artistName))),
-        );
+    // Déjà rangés sans tenir compte des accents par le dépôt.
+    final AsyncValue<List<PlaylistArtistCandidate>> candidates = ref.watch(artistsForPlaylistProvider(null));
 
     return Padding(
       padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),

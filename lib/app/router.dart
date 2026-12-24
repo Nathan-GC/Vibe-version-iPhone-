@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../core/audio_engine/player_controller.dart';
 import '../core/audio_engine/player_immersive_mode_provider.dart';
 import '../core/navigation/active_tab_provider.dart';
 import '../core/navigation/shell_route_visibility.dart';
@@ -21,6 +22,7 @@ import '../features/player/presentation/master_player_screen.dart';
 import '../features/playlists/presentation/editor/playlist_editor_screen.dart';
 import '../features/playlists/presentation/personal_space_screen.dart';
 import '../features/playlists/presentation/vibe_customizer/vibe_customizer_screen.dart';
+import '../features/settings/presentation/error_journal_screen.dart';
 import '../features/settings/presentation/legal_screen.dart';
 import '../features/settings/presentation/settings_screen.dart';
 
@@ -30,6 +32,7 @@ final GoRouter appRouter = GoRouter(
     GoRoute(path: '/onboarding', builder: (context, state) => const OnboardingScreen()),
     GoRoute(path: '/settings', builder: (context, state) => const SettingsScreen()),
     GoRoute(path: '/settings/legal', builder: (context, state) => const LegalScreen()),
+    GoRoute(path: '/settings/journal', builder: (context, state) => const ErrorJournalScreen()),
     StatefulShellRoute.indexedStack(
       builder: (context, state, navigationShell) => _TabShell(navigationShell: navigationShell),
       branches: [
@@ -166,6 +169,17 @@ class _TabShellState extends ConsumerState<_TabShell> {
     // réappliqué, Déclencheur 2) à chaque ouverture/fermeture de sous-page.
     final bool shellIsCurrent = ModalRoute.isCurrentOf(context) ?? true;
     final bool playerDisplayed = onPlayerTab && shellIsCurrent;
+
+    // Le lecteur a renoncé : sans message, l'appui sur Lecture semblerait ignoré.
+    ref.listen<bool>(
+      playerControllerProvider.select((p) => p.status == PlaybackStatus.idle && p.currentTrack != null),
+      (_, unreadable) {
+        if (!unreadable) return;
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+          content: Text('Aucun titre n\'a pu être lu : les fichiers sont introuvables ou illisibles.'),
+        ));
+      },
+    );
 
     // Déclencheur 1 : le mode immersif change SANS changement d'onglet
     // (entrée automatique après inactivité pendant qu'on est déjà sur

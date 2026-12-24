@@ -15,10 +15,21 @@ class _FakeMusicBrainzClient extends MusicBrainzClient {
   final List<OnlineTrackResult> results;
   final bool fail;
   int callCount = 0;
+  final List<(String, String)> searched = [];
+  final List<String> verified = [];
 
   @override
-  Future<List<OnlineTrackResult>> searchRecordings({required String artist, required String title}) async {
+  Future<OnlineTrackResult> verifyCover(OnlineTrackResult result) async {
+    verified.add(result.title);
+    return result;
+  }
+
+  @override
+  Future<List<OnlineTrackResult>> searchRecordings(
+      {required String artist, required String title, bool verifyCovers = true}) async {
+    expect(verifyCovers, isFalse, reason: 'seule la pochette retenue est vérifiée');
     callCount++;
+    searched.add((artist, title));
     if (fail) throw DioException(requestOptions: RequestOptions(path: ''), type: DioExceptionType.badResponse);
     return results;
   }
@@ -137,6 +148,26 @@ void main() {
       final int callsBefore = client.callCount;
       await enricher(client).enrichTrack(trackId: 't1', title: 'Bootleg Mix', artists: const ['Some DJ']);
       expect(client.callCount, callsBefore);
+    });
+
+    test('only the cover of the retained recording is checked', () async {
+      await insertTrack();
+      final client =
+          _FakeMusicBrainzClient(const [OnlineTrackResult(title: 'Something Else', artist: 'Other'), _mbMatch]);
+
+      await enricher(client).enrichTrack(trackId: 't1', title: 'Bootleg Mix', artists: const ['Some DJ']);
+
+      expect(client.verified, ['Bootleg Mix']);
+    });
+
+    test('nothing found as typed: a garbled text is searched again once repaired', () async {
+      await insertTrack();
+      final client = _FakeMusicBrainzClient(const []);
+
+      await enricher(client).enrichTrack(trackId: 't1', title: 'crÇature', artists: const ['BeyoncÇ']);
+
+      expect(client.searched, [('BeyoncÇ', 'crÇature'), ('Beyoncé', 'créature')]);
+      expect(client.verified, isEmpty);
     });
 
     test('a network error (503 rate limit included) does not consume an attempt', () async {

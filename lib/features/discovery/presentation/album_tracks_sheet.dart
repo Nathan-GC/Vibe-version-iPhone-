@@ -11,6 +11,7 @@ import '../../../core/shared/widgets/track_row.dart';
 import '../../../core/storage/database/app_database.dart';
 import '../data/artist_providers.dart';
 import '../domain/album_group.dart';
+import 'catalog_error.dart';
 import 'online_track_actions.dart';
 
 /// Morceaux d'un album de la discographie en ligne (tap sur une vignette
@@ -20,9 +21,12 @@ import 'online_track_actions.dart';
 /// morceaux déjà présents dans la bibliothèque locale (voir
 /// online_track_actions.dart), pas d'"importer" l'album au sens strict.
 class AlbumTracksSheet extends ConsumerWidget {
-  const AlbumTracksSheet({super.key, required this.album});
+  const AlbumTracksSheet({super.key, required this.album, this.scrollController});
 
   final AlbumGroup album;
+
+  /// Celui de la feuille : faire défiler la liste l'agrandit.
+  final ScrollController? scrollController;
 
   static Future<void> show(BuildContext context, AlbumGroup album) {
     return showModalBottomSheet<void>(
@@ -35,7 +39,7 @@ class AlbumTracksSheet extends ConsumerWidget {
       builder: (context) => DraggableScrollableSheet(
         expand: false,
         initialChildSize: 0.7,
-        builder: (context, scrollController) => AlbumTracksSheet(album: album),
+        builder: (context, scrollController) => AlbumTracksSheet(album: album, scrollController: scrollController),
       ),
     );
   }
@@ -83,10 +87,13 @@ class AlbumTracksSheet extends ConsumerWidget {
                     builder: (context, ref, _) {
                       final tracks = ref.watch(albumTracksProvider(collectionId));
                       return tracks.when(
+                        skipLoadingOnRefresh: !tracks.hasError,
                         data: (data) => data.isEmpty
                             ? const Padding(padding: EdgeInsets.all(24), child: Text('Aucun morceau trouvé.'))
                             : FastScrollbar(
+                                controller: scrollController,
                                 child: ListView.builder(
+                                  controller: scrollController,
                                   shrinkWrap: true,
                                   itemExtent: TrackRow.extentOf(context),
                                   itemCount: data.length,
@@ -97,7 +104,9 @@ class AlbumTracksSheet extends ConsumerWidget {
                           padding: const EdgeInsets.all(24),
                           child: Center(child: CircularProgressIndicator(color: accent)),
                         ),
-                        error: (error, _) => Padding(padding: const EdgeInsets.all(24), child: Text('Erreur : $error')),
+                        error: (_, __) => CatalogError(
+                          onRetry: () => ref.invalidate(albumTracksProvider(collectionId)),
+                        ),
                       );
                     },
                   ),

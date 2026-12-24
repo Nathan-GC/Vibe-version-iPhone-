@@ -48,7 +48,7 @@ class EditorTrackRow extends StatelessWidget {
             dimmed: entry.hidden,
             isCurrent: isCurrent,
             // En pause, rien à animer : la pochette reste dégagée.
-            coverOverlay: isCurrent && isPlaying ? const WaveformIndicator(isPlaying: true, color: Colors.white) : null,
+            coverOverlay: isCurrent && isPlaying ? const WaveformIndicator(color: Colors.white) : null,
             leading: leading,
             trailing: trailing,
             onTap: onTap,

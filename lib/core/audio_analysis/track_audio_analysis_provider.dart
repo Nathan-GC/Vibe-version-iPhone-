@@ -25,6 +25,8 @@ final Set<String> _failedAnalyses = {};
 /// alors sur la pulsation du tempo).
 final trackAudioAnalysisProvider = FutureProvider.autoDispose.family<TrackAudioAnalysis?, String>((ref, trackId) async {
   final TrackRepository repository = ref.watch(trackRepositoryProvider);
+  // Lu avant toute attente : `ref` ne sert plus une fois le morceau quitté.
+  final BassAnalysisService service = ref.watch(bassAnalysisServiceProvider);
 
   final Uint8List? stored = await repository.bassEnvelopeFor(trackId);
   if (stored != null) {
@@ -36,9 +38,11 @@ final trackAudioAnalysisProvider = FutureProvider.autoDispose.family<TrackAudioA
   final filePath = (await repository.findById(trackId))?.filePath;
   if (filePath == null || filePath.isEmpty || _failedAnalyses.contains(trackId)) return null;
 
-  final TrackAudioAnalysis? analysis = await ref.read(bassAnalysisServiceProvider).analyze(filePath);
+  final TrackAudioAnalysis? analysis = await service.analyze(filePath, isAbandoned: () => !ref.mounted);
   if (analysis == null) {
-    _failedAnalyses.add(trackId);
+    // Morceau quitté (analyse abandonnée avant son tour) : ce n'est pas un
+    // échec, elle sera refaite à son retour.
+    if (ref.mounted) _failedAnalyses.add(trackId);
     return null;
   }
   await repository.saveAudioAnalysis(trackId, envelope: analysis.envelope, estimatedBpm: analysis.estimatedBpm);

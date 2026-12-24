@@ -69,11 +69,21 @@ class _LocalTrackPickerSheetState extends ConsumerState<LocalTrackPickerSheet> {
     super.dispose();
   }
 
-  List<Track> _filter(List<Track> library) => library
-      .where(
-          (track) => trackMatchesSearch(title: track.title, artists: track.artists, album: track.album, query: _query))
-      .take(_maxResults)
-      .toList();
+  /// Résultats gardés : la feuille se redessine à chaque image quand le clavier
+  /// s'ouvre.
+  List<Track>? _library;
+  String _filteredFor = '';
+  List<Track> _results = const [];
+
+  List<Track> _filter(List<Track> library) {
+    if (!identical(library, _library) || _query != _filteredFor) {
+      final matches = trackSearchMatcher(_query);
+      _library = library;
+      _filteredFor = _query;
+      _results = library.where((t) => matches(t.title, t.artists, t.album)).take(_maxResults).toList();
+    }
+    return _results;
+  }
 
   @override
   Widget build(BuildContext context) {

@@ -116,7 +116,7 @@ void main() {
     test('library, rankings and artist views no longer see it', () async {
       expect((await tracks.fetchAllTracks()).map((t) => t.id), ['b']);
       final DriftArtistRepository artists = DriftArtistRepository(db);
-      expect(await artists.fetchAllArtistNames(), ['Other Artist']);
+      expect((await artists.fetchArtistsForPlaylist()).map((a) => a.artistName), ['Other Artist']);
       expect((await artists.fetchAllArtistsWithTrackCount()).map((a) => a.artistName), ['Other Artist']);
       expect(await artists.watchArtistTracks('Protected Artist').first, isEmpty);
     });
@@ -165,7 +165,8 @@ void main() {
       expect((await track('a')).toJson(), before.toJson());
       expect(await db.select(db.blacklistedTracks).get(), isEmpty);
       expect(await idsIn(kAllImportedPlaylistId), containsAll(['a', 'b']));
-      expect(await DriftArtistRepository(db).fetchAllArtistNames(), contains('Protected Artist'));
+      expect((await DriftArtistRepository(db).fetchArtistsForPlaylist()).map((a) => a.artistName),
+          contains('Protected Artist'));
     });
 
     test('a file that disappeared is simply cleared from the blacklist', () async {
@@ -366,8 +367,30 @@ void main() {
 
       expect(await match('other-key', 'Other title', '/music/a.mp3'), '/music/a.mp3');
       expect(await match('a', 'Other title', '/cache/a.mp3'), '/music/a.mp3');
-      expect(await match('song-a_live_protected-artist', 'Song A (Live)', '/cache/a.mp3'), '/music/a.mp3');
+      expect(await match('song-a_x_protected-artist', 'Song A (Official Video)', '/cache/a.mp3'), '/music/a.mp3');
       expect(await match('song-b__protected-artist', 'Song b', '/cache/b.mp3'), isNull);
+    });
+
+    test('another version of a hidden title can still be imported', () async {
+      final ScannedTrack live =
+          _file('song-a_live_protected-artist', title: 'Song A (Live)', artist: 'Protected Artist', path: '/x.mp3');
+
+      expect(await BlacklistRepository(db).findMatch(live), isNull);
+    });
+
+    test('one unreadable snapshot never blocks the other imports', () async {
+      await db.into(db.blacklistedTracks).insert(BlacklistedTracksCompanion.insert(
+            filePath: '/music/abime.mp3',
+            title: 'Abîmé',
+            artists: const ['X'],
+            reason: BlacklistReason.manual,
+            trackSnapshot: '{"trackKey": "coup',
+          ));
+
+      expect((await BlacklistRepository(db).findMatch(_file('a', title: 'T', artist: 'B', path: '/y.mp3')))?.filePath,
+          '/music/a.mp3');
+      expect(await tracks.isBlacklisted(filePath: '/y.mp3', trackKey: 'a'), isTrue);
+      expect(await tracks.isBlacklisted(filePath: '/y.mp3', trackKey: 'z'), isFalse);
     });
 
     test('two different non-Latin titles of the same artist never match each other', () async {

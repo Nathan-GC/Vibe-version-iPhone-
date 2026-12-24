@@ -7,7 +7,7 @@
 class PlaylistArtistCandidate {
   const PlaylistArtistCandidate({required this.artistName, required this.totalTracks, required this.missingTracks});
 
-  /// Nom canonique, identique à celui de `fetchAllArtistNames`.
+  /// Nom canonique (une seule graphie par artiste, casse ignorée).
   final String artistName;
   final int totalTracks;
   final int missingTracks;

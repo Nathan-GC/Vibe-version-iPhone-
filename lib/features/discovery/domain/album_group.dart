@@ -4,7 +4,7 @@ import '../../../core/storage/database/app_database.dart';
 /// (Étape 3), trié du plus récent au plus ancien. Réutilisé pour la
 /// discographie en ligne (Profil Artiste, `ArtistMetadataApi.fetchAlbums`) :
 /// `tracks` reste vide dans ce cas (pas de morceaux locaux), les champs
-/// `artworkUrl`/`label`/`trackCount`/`collectionId` prennent le relais.
+/// `artworkUrl`/`label`/`collectionId` prennent le relais.
 class AlbumGroup {
   const AlbumGroup({
     required this.album,
@@ -12,7 +12,6 @@ class AlbumGroup {
     required this.tracks,
     this.artworkUrl,
     this.label,
-    this.trackCount,
     this.collectionId,
   });
 
@@ -21,7 +20,6 @@ class AlbumGroup {
   final List<Track> tracks;
   final String? artworkUrl;
   final String? label;
-  final int? trackCount;
   // Id de collection iTunes — permet de récupérer les morceaux d'un album de
   // la discographie en ligne via `ArtistMetadataApi.fetchAlbumTracks`. Absent
   // pour un regroupement local (voir groupTracksByAlbum).
