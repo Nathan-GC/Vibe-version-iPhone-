@@ -4,11 +4,24 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:open_filex/open_filex.dart';
 
+import '../../../core/audio_engine/player_controller.dart';
 import '../../../core/platform/app_platform.dart';
 import '../../../core/shared/constants/app_constants.dart';
+import '../../../core/shared/widgets/mini_player.dart';
 import '../../../core/theme/design_system/app_spacing.dart';
 import '../../../core/theme/global_theme/global_theme.dart';
 import '../data/auto_enrich_preference.dart';
+
+/// Délais proposés pour le bouton « précédent », en secondes. 0 : sans limite.
+const Map<int, String> _previousDelays = {
+  3: '3 s',
+  5: '5 s',
+  10: '10 s',
+  20: '20 s',
+  30: '30 s',
+  60: '1 min',
+  0: 'Illimité',
+};
 
 /// Accessible depuis les 3 écrans principaux (Découverte, Lecteur, Espace).
 /// Section "Apparence" (Design System) : mode clair/sombre/système et
@@ -20,6 +33,7 @@ class SettingsScreen extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final ThemeMode themeMode = ref.watch(globalThemeModeProvider);
     final Color accentColor = ref.watch(userAccentColorProvider);
+    final int previousDelay = ref.watch(previousRestartSecondsProvider);
 
     return Scaffold(
       appBar: AppBar(title: const Text('Paramètres')),
@@ -84,6 +98,48 @@ class SettingsScreen extends ConsumerWidget {
             ),
           ),
           const SizedBox(height: AppSpacing.l),
+          const Divider(height: 1),
+          const SizedBox(height: AppSpacing.s),
+          const _SectionTitle('Lecture'),
+          const Padding(
+            padding: EdgeInsets.symmetric(horizontal: AppSpacing.m),
+            child: Text('Bouton « précédent »'),
+          ),
+          const SizedBox(height: AppSpacing.s),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: AppSpacing.m),
+            child: Wrap(
+              spacing: AppSpacing.s,
+              children: [
+                for (final MapEntry(key: seconds, value: label) in _previousDelays.entries)
+                  ChoiceChip(
+                    label: Text(label),
+                    selected: previousDelay == seconds,
+                    onSelected: (_) => ref.read(previousRestartSecondsProvider.notifier).set(seconds),
+                  ),
+              ],
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(AppSpacing.m, AppSpacing.xs, AppSpacing.m, AppSpacing.s),
+            child: Text(
+              previousDelay == 0
+                  ? 'Il passe toujours au titre d\'avant.'
+                  : 'Avant ${_previousDelays[previousDelay] ?? '$previousDelay s'} de lecture, il passe au titre d\'avant. '
+                      'Après, il relance le titre en cours.',
+              style: Theme.of(context)
+                  .textTheme
+                  .bodyMedium
+                  ?.copyWith(color: Theme.of(context).colorScheme.onSurfaceVariant),
+            ),
+          ),
+          SwitchListTile(
+            secondary: const Icon(Icons.call_to_action_outlined),
+            title: const Text('Mini-lecteur'),
+            subtitle: const Text('Le titre en cours reste visible en bas des autres pages.'),
+            value: ref.watch(miniPlayerEnabledProvider),
+            onChanged: (value) => ref.read(miniPlayerEnabledProvider.notifier).set(value),
+          ),
           const Divider(height: 1),
           const SizedBox(height: AppSpacing.s),
           const _SectionTitle('Confidentialité'),

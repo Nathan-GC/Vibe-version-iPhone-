@@ -457,6 +457,20 @@ void main() {
     await h.teardown(tester);
   });
 
+  testWidgets('turned off in the settings, the mini player never shows, not even for one frame', (tester) async {
+    await (await SharedPreferences.getInstance()).setBool('player.mini_player', false);
+    await pumpApp(tester);
+
+    await tester.tap(find.descendant(of: find.byType(NavigationBar), matching: find.text('Découverte')));
+    for (int frame = 0; frame < 5; frame++) {
+      await tester.pump();
+      expect(miniTitle, findsNothing, reason: 'image $frame');
+    }
+    expect(tester.getSize(mini).height, 0);
+
+    await h.teardown(tester);
+  });
+
   testWidgets('the editor, artist, library and import pages carry the mini player', (tester) async {
     await tester.runAsync(() => h.playlist('p1', 'Rock', tracks: 2));
     await pumpApp(tester);

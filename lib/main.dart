@@ -66,17 +66,13 @@ Future<void> main() async {
   // Android ne permet pas de la reteindre dynamiquement selon la Vibe active
   // en cours de lecture (voir PlaylistAudioHandler).
   //
-  // Stabilité en arrière-plan sur les morceaux longs (Section 5) :
-  // `androidNotificationOngoing: true` est ce qui garde le service audio de
-  // premier plan (et son wakelock, voir AndroidManifest.xml — WAKE_LOCK,
-  // FOREGROUND_SERVICE, FOREGROUND_SERVICE_MEDIA_PLAYBACK) actif pendant une
-  // pause plutôt que de le laisser passer en priorité basse, où Android peut
-  // le tuer en Doze. `androidStopForegroundOnPause` reste volontairement à
-  // sa valeur par défaut (`true`) : `audio_service` lève une assertion dès
-  // la construction si `androidNotificationOngoing: true` est combiné à
-  // `androidStopForegroundOnPause: false` (le premier n'a d'effet que si le
-  // second reste `true` — voir AudioServiceConfigMessage), donc les deux ne
-  // peuvent pas être ajustés indépendamment ici.
+  // Service de premier plan (et son wakelock, voir AndroidManifest.xml) : actif
+  // pendant la lecture et pendant une interruption (appel, assistant : voir
+  // PlaylistAudioHandler), quitté à chaque vraie pause.
+  // `androidStopForegroundOnPause` garde pour cela sa valeur par défaut
+  // (`true`) ; à `false`, le téléphone resterait éveillé toute la pause, et
+  // `audio_service` refuse de toute façon ce réglage avec
+  // `androidNotificationOngoing: true`.
   //
   // `artDownscale*` (Lot 1.1) : sans eux, la pochette de CHAQUE piste était
   // décodée en pleine résolution (1000 à 3000 px, 4 à 36 Mo) dans le tas

@@ -18,7 +18,7 @@ void main() {
 
     await h.tapAndSettle(tester, find.byTooltip('Ajouter'));
     expect(find.text('Nouvelle playlist'), findsOneWidget);
-    expect(find.text('Importer une playlist (.json)'), findsOneWidget);
+    expect(find.text('Importer une playlist'), findsOneWidget);
     expect(find.text('Nouveau carrousel'), findsOneWidget);
     await h.teardown(tester);
   });

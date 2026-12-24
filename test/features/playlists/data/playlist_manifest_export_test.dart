@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:playlist_app/core/identity/track_key.dart';
@@ -48,16 +49,15 @@ void main() {
       .into(db.playlistTracks)
       .insert(PlaylistTracksCompanion.insert(playlistId: playlistId, trackId: trackId, position: position));
 
-  Future<void> placeMissing(String playlistId, int position, String title, String artist) => db
-      .into(db.playlistMissingTracks)
-      .insert(PlaylistMissingTracksCompanion.insert(
-        playlistId: playlistId,
-        position: position,
-        title: title,
-        artist: artist,
-        sanitizedKey: buildSanitizedKey(title: title, album: '', primaryArtist: artist),
-        matchKey: buildTrackMatchKey(title: title, artist: artist),
-      ));
+  Future<void> placeMissing(String playlistId, int position, String title, String artist) =>
+      db.into(db.playlistMissingTracks).insert(PlaylistMissingTracksCompanion.insert(
+            playlistId: playlistId,
+            position: position,
+            title: title,
+            artist: artist,
+            sanitizedKey: buildSanitizedKey(title: title, album: '', primaryArtist: artist),
+            matchKey: buildTrackMatchKey(title: title, artist: artist),
+          ));
 
   List<Map<String, dynamic>> trackJsons(PlaylistManifest manifest) =>
       (manifest.toJson()['tracks'] as List<dynamic>).cast<Map<String, dynamic>>();
@@ -102,11 +102,11 @@ void main() {
     final String id = await addTrack('Halo', 'Beyoncé');
     await placeTrack(kLikedPlaylistId, id, 0);
 
-    final String json = await service.exportManifestJson(kLikedPlaylistId, author: 'Nathan');
+    final String json = await service.exportManifestJson(kLikedPlaylistId);
     final PlaylistManifest manifest = PlaylistManifest.fromJson(_decode(json));
 
     expect(manifest.title, 'Titres likés');
-    expect(manifest.creatorHandle, 'Nathan');
+    expect(manifest.creatorHandle, isNull);
     expect(manifest.tracks.map((t) => t.title), ['Halo']);
     // Export exploitable : le titre est relu, l'id ne sert qu'au renommage rapide.
     expect(manifest.tracks.first.id, isNull);
@@ -115,10 +115,31 @@ void main() {
   test('"Tous les titres importés" exporté en JSON contient les ids', () async {
     final String id = await addTrack('Halo', 'Beyoncé');
 
-    final String json = await service.exportManifestJson(kAllImportedPlaylistId, author: 'Nathan');
+    final String json = await service.exportManifestJson(kAllImportedPlaylistId);
 
     expect(json, contains('"id": "$id"'));
     expect(PlaylistManifest.fromJson(_decode(json)).tracks.first.id, id);
+  });
+
+  test('Tune My Music: same titles and order as the JSON, hidden and missing ones included', () async {
+    await insertPlaylist('mix', 'Mix');
+    final String hidden = await addTrack('Halo', 'Beyoncé');
+    final String unknown = await addTrack('Sans artiste', 'Unknown');
+    await placeTrack('mix', unknown, 2);
+    await db.into(db.playlistTracks).insert(
+        PlaylistTracksCompanion.insert(playlistId: 'mix', trackId: hidden, position: 0, hidden: const Value(true)));
+    await placeMissing('mix', 1, 'Introuvable', 'Nul');
+
+    final List<String> files = await service.exportTuneMyMusicCsv('mix');
+
+    expect(files, [
+      '\uFEFFTitle,Artist,Album,Playlist name\r\n'
+          'Halo,Beyoncé,,Mix\r\n'
+          'Introuvable,Nul,,Mix\r\n'
+          'Sans artiste,,,Mix\r\n',
+    ]);
+    // Le JSON, lui, garde « Unknown » : le renommage rapide exige un artiste.
+    expect(await service.exportManifestJson('mix'), contains('"artist": "Unknown"'));
   });
 }
 

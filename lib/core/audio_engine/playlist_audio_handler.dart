@@ -37,7 +37,13 @@ class PlaylistAudioHandler extends BaseAudioHandler with SeekHandler {
     final track = snapshot.currentTrack;
     mediaItem.add(track == null ? null : _mediaItemFor(track, snapshot.currentPlaylistId));
 
-    final bool isPlaying = snapshot.status == PlaybackStatus.playing;
+    // Pendant un appel ou l'assistant, la lecture est annoncée « en attente »,
+    // jamais en pause : à la première pause, `audio_service` quitte le service
+    // de premier plan, et Android 12+ interdit de le relancer en arrière-plan.
+    // La musique repartait donc sans lui, puis Android gelait l'app : « en
+    // lecture » dans la notification, mais plus aucun son.
+    final bool interrupted = snapshot.status == PlaybackStatus.interrupted;
+    final bool isPlaying = interrupted || snapshot.status == PlaybackStatus.playing;
     playbackState.add(
       playbackState.value.copyWith(
         controls: [
@@ -48,7 +54,7 @@ class PlaylistAudioHandler extends BaseAudioHandler with SeekHandler {
         systemActions: const {MediaAction.seek},
         androidCompactActionIndices: const [0, 1, 2],
         playing: isPlaying,
-        processingState: AudioProcessingState.ready,
+        processingState: interrupted ? AudioProcessingState.buffering : AudioProcessingState.ready,
       ),
     );
   }

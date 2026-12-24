@@ -1,18 +1,20 @@
-import 'package:dio/dio.dart';
-import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:material_ui/material_ui.dart';
 
-import '../../../core/networking/spotify/spotify_credentials.dart';
-import '../../../core/playlist_manifest/playlist_manifest.dart';
 import '../../../core/shared/widgets/mini_player.dart';
-import '../../playlists/presentation/import/playlist_json_import_flow.dart';
-import '../data/import_providers.dart';
+import '../../../core/shared/widgets/playlist_list_sheet.dart';
+import '../../../core/storage/database/app_database.dart';
+import '../../playlists/data/playlist_providers.dart';
+import '../../playlists/data/playlist_repository.dart';
+import '../../playlists/presentation/export/playlist_export_flow.dart';
+import '../../playlists/presentation/export/tune_my_music_steps.dart';
+import '../../playlists/presentation/import/playlist_import_flow.dart';
 import 'imported_tracks_tab.dart';
 
-/// Section "Import" de Tab 1 (Étape 6) : liens Spotify et manifestes JSON
-/// partagés convergent vers le même pipeline fork / diff / morceaux manquants
-/// (onglet "Sources") ; onglet "Titres" : titres importés et liste noire
-/// (voir [ImportedTracksTab]).
+enum _Operation { file, export }
+
+/// Page « Import / Export » : fichiers de titres, export et Tune My Music (onglet « Playlists ») ;
+/// titres importés et liste noire (onglet « Titres », voir [ImportedTracksTab]).
 class ImportScreen extends ConsumerStatefulWidget {
   const ImportScreen({super.key});
 
@@ -21,74 +23,27 @@ class ImportScreen extends ConsumerStatefulWidget {
 }
 
 class _ImportScreenState extends ConsumerState<ImportScreen> {
-  final TextEditingController _urlController = TextEditingController();
-  final TextEditingController _clientIdController = TextEditingController();
-  final TextEditingController _clientSecretController = TextEditingController();
-  bool _busy = false;
+  _Operation? _running;
 
-  @override
-  void dispose() {
-    _urlController.dispose();
-    _clientIdController.dispose();
-    _clientSecretController.dispose();
-    super.dispose();
-  }
-
-  Future<void> _saveCredentials() async {
-    if (_clientIdController.text.trim().isEmpty || _clientSecretController.text.trim().isEmpty) return;
-    await ref.read(spotifyCredentialsStorageProvider).save(
-          SpotifyCredentials(
-              clientId: _clientIdController.text.trim(), clientSecret: _clientSecretController.text.trim()),
-        );
-    ref.invalidate(spotifyCredentialsProvider);
-    if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Identifiants enregistrés')));
-  }
-
-  /// Toujours en mode `oEmbed` (sans identifiants API) : la récupération de
-  /// la liste complète des morceaux via l'API Web Spotify est réservée au
-  /// flow Client Credentials, que Spotify restreint depuis fin 2024 (403
-  /// systématique) — nécessiterait une vraie connexion utilisateur (Étape
-  /// à venir). La section identifiants ci-dessous reste visible mais
-  /// désactivée en attendant cette fonctionnalité.
-  Future<void> _importFromSpotify() async {
-    final String url = _urlController.text.trim();
-    if (url.isEmpty) return;
-
-    setState(() => _busy = true);
+  Future<void> _run(_Operation operation, Future<void> Function() action) async {
+    setState(() => _running = operation);
     try {
-      final PlaylistManifest manifest = await ref.read(discoveryRepositoryProvider).importFromSpotifyLink(url);
-      if (!mounted) return;
-      await PlaylistJsonImportFlow.importManifest(context, ref, manifest);
-    } on DioException catch (error) {
-      if (error.response?.statusCode == 403) {
-        _showError(
-          'La récupération automatique de la liste des pistes nécessite une connexion '
-          'utilisateur (fonctionnalité à venir). Seul le titre de la playlist est importé.',
-        );
-      } else {
-        _showError('Import Spotify impossible : ${error.message}');
-      }
-    } catch (error) {
-      _showError('Import Spotify impossible : $error');
+      await action();
     } finally {
-      if (mounted) setState(() => _busy = false);
+      if (mounted) setState(() => _running = null);
     }
   }
 
-  /// Parcours partagé avec Mon espace (voir PlaylistJsonImportFlow) : matching
-  /// automatique puis manuel, titres introuvables grisés, playlist ajoutée à
-  /// "Tes playlists".
-  Future<void> _importFromJsonFile() async {
-    setState(() => _busy = true);
-    try {
-      await PlaylistJsonImportFlow.pickAndImport(context, ref);
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
-  }
-
-  void _showError(String message) {
-    if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
+  Future<void> _export() async {
+    final Playlist? picked = await showModalBottomSheet<Playlist>(
+      context: context,
+      useSafeArea: true,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (context) => const _ExportChoiceSheet(),
+    );
+    if (picked == null || !mounted) return;
+    await PlaylistExportFlow.run(context, ref, picked);
   }
 
   @override
@@ -97,83 +52,103 @@ class _ImportScreenState extends ConsumerState<ImportScreen> {
       length: 2,
       child: Scaffold(
         appBar: AppBar(
-          title: const Text('Import'),
-          bottom: const TabBar(tabs: [Tab(text: 'Sources'), Tab(text: 'Titres')]),
+          title: const Text('Import / Export'),
+          bottom: const TabBar(tabs: [Tab(text: 'Playlists'), Tab(text: 'Titres')]),
         ),
-        body: TabBarView(children: [_sources(context), const ImportedTracksTab()]),
+        body: TabBarView(children: [_playlists(context), const ImportedTracksTab()]),
         bottomNavigationBar: const MiniPlayer(),
       ),
     );
   }
 
-  Widget _sources(BuildContext context) {
+  Widget _icon(_Operation operation, IconData icon) => _running == operation
+      ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
+      : Icon(icon);
+
+  Widget _playlists(BuildContext context) {
+    final TextTheme texts = Theme.of(context).textTheme;
+    final bool busy = _running != null;
+    Widget title(String text) => Padding(
+          padding: const EdgeInsets.only(bottom: 8),
+          child: Text(text, style: texts.titleMedium),
+        );
+    Widget paragraph(String text, {TextStyle? style}) =>
+        Padding(padding: const EdgeInsets.only(bottom: 8), child: Text(text, style: style));
+    const Widget divider = Divider(height: 32);
+    Widget guide(String title, List<String> steps) => ExpansionTile(
+          key: PageStorageKey(title),
+          title: Text(title),
+          tilePadding: EdgeInsets.zero,
+          shape: const Border(),
+          children: [NumberedSteps(steps)],
+        );
+
     return AbsorbPointer(
-      absorbing: _busy,
+      absorbing: busy,
       child: ListView(
         padding: const EdgeInsets.all(16),
         children: [
-          Text('Lien de playlist Spotify', style: Theme.of(context).textTheme.titleMedium),
-          const SizedBox(height: 8),
-          TextField(
-            controller: _urlController,
-            decoration: const InputDecoration(
-              hintText: 'https://open.spotify.com/playlist/...',
-              border: OutlineInputBorder(),
-            ),
+          title('Importer une playlist'),
+          paragraph(
+            'Choisis un fichier qui contient des titres : l\'app en fait une playlist. Les titres absents de ton '
+            'téléphone restent grisés, puis rejoignent la playlist quand tu ajoutes leur fichier.',
           ),
-          const SizedBox(height: 8),
           FilledButton.icon(
-            icon: _busy
-                ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
-                : const Icon(Icons.link),
-            label: const Text('Importer depuis Spotify'),
-            onPressed: _busy ? null : _importFromSpotify,
+            icon: _icon(_Operation.file, Icons.file_open_outlined),
+            label: const Text('Choisir un fichier'),
+            onPressed: busy ? null : () => _run(_Operation.file, () => PlaylistImportFlow.pickAndImport(context, ref)),
           ),
-          const SizedBox(height: 24),
-          ExpansionTile(
-            title: const Text('Identifiants API Spotify'),
-            subtitle: const Text(
-              'Synchronisation complète des pistes — nécessite une connexion utilisateur Spotify '
-              '(fonctionnalité à venir). Seul le titre de la playlist est importé pour l\'instant.',
-            ),
-            children: [
-              Tooltip(
-                message: 'Connexion utilisateur Spotify requise — pas encore disponible dans cette version.',
-                child: IgnorePointer(
-                  child: Opacity(
-                    opacity: 0.5,
-                    child: Column(
-                      children: [
-                        TextField(
-                          controller: _clientIdController,
-                          decoration: const InputDecoration(labelText: 'Client ID'),
-                        ),
-                        TextField(
-                          controller: _clientSecretController,
-                          decoration: const InputDecoration(labelText: 'Client Secret'),
-                          obscureText: true,
-                        ),
-                        const SizedBox(height: 8),
-                        Align(
-                          alignment: Alignment.centerRight,
-                          child: TextButton(onPressed: _saveCredentials, child: const Text('Enregistrer')),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-            ],
+          const SizedBox(height: 8),
+          Text('Vibe (.json), spotDL (.spotdl), Tune My Music et tableurs (.csv), .m3u, .m3u8, .txt',
+              style: texts.bodySmall),
+          divider,
+          title('Exporter une playlist'),
+          paragraph('Pour un ami qui a Vibe, ou vers Spotify, Deezer, Apple Music… avec Tune My Music.'),
+          OutlinedButton.icon(
+            icon: _icon(_Operation.export, Icons.ios_share),
+            label: const Text('Choisir une playlist'),
+            onPressed: busy ? null : () => _run(_Operation.export, _export),
           ),
-          const Divider(height: 32),
-          Text('Manifeste JSON partagé', style: Theme.of(context).textTheme.titleMedium),
+          divider,
+          title('Tune My Music'),
+          paragraph('Ce site transfère les playlists d\'un service à l\'autre, gratuitement jusqu\'à 500 titres.'),
+          guide('De Vibe vers Spotify, Deezer…', const [
+            'Exporte ta playlist avec le bouton au-dessus, au format « Tune My Music (.csv) ».',
+            ...kFromVibeSteps,
+          ]),
+          guide('De Spotify, Deezer… vers Vibe', kToVibeSteps),
           const SizedBox(height: 8),
           OutlinedButton.icon(
-            icon: const Icon(Icons.file_open_outlined),
-            label: const Text('Importer un fichier .json'),
-            onPressed: _busy ? null : _importFromJsonFile,
+            icon: const Icon(Icons.open_in_new),
+            label: const Text('Ouvrir Tune My Music'),
+            onPressed: busy ? null : () => PlaylistExportFlow.openTuneMyMusic(ScaffoldMessenger.of(context)),
           ),
         ],
+      ),
+    );
+  }
+}
+
+/// Toutes les playlists : celles de l'app, celles de l'utilisateur, celles d'artiste.
+class _ExportChoiceSheet extends ConsumerWidget {
+  const _ExportChoiceSheet();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    String key(Playlist p) {
+      final int group = isSystemPlaylist(p) ? 0 : (p.artistKey == null ? 1 : 2);
+      return '$group${p.title.toLowerCase()}';
+    }
+
+    final List<Playlist>? all = ref.watch(allPlaylistsProvider).value;
+    return PlaylistListSheet(
+      title: 'Exporter une playlist',
+      playlists: all == null ? null : ([...all]..sort((a, b) => key(a).compareTo(key(b)))),
+      itemBuilder: (playlist) => PlaylistRow(
+        key: ValueKey(playlist.id),
+        playlist: playlist,
+        note: playlist.artistKey == null ? null : 'Artiste',
+        onTap: () => Navigator.of(context).pop(playlist),
       ),
     );
   }

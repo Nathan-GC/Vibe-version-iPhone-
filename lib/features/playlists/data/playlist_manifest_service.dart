@@ -5,17 +5,17 @@ import 'package:drift/drift.dart';
 import '../../../core/identity/track_match_key.dart';
 import '../../../core/playlist_manifest/manifest_track_ref.dart';
 import '../../../core/playlist_manifest/playlist_manifest.dart';
+import '../../../core/playlist_manifest/tune_my_music_csv.dart';
 import '../../../core/storage/database/app_database.dart';
 import '../../../core/storage/database/track_repository.dart';
 import '../../../core/theme/vibe_engine/vibe_engine.dart';
 import '../../diff/domain/diff_result.dart';
-import '../domain/import_match_plan.dart';
 import 'import_track_matcher.dart';
 
 /// Export / import / mise à jour de playlists via le manifeste JSON commun.
 ///
 /// Import en deux temps, pour laisser l'utilisateur trancher entre les deux :
-///  1. [planImport] : matching automatique contre la bibliothèque locale
+///  1. [loadMatcher] : matching automatique contre la bibliothèque locale
 ///     (voir ImportTrackMatcher) — ce qui n'est pas sûr part au matching
 ///     manuel (ImportMatchingScreen) ;
 ///  2. [importAsNewPlaylist] / [applyUpdate] avec la résolution finale, un
@@ -29,7 +29,7 @@ class PlaylistManifestService {
 
   /// Manifeste d'une playlist locale, titres grisés compris (à leur place) :
   /// réexporter une playlist importée ne perd pas les titres introuvables.
-  Future<PlaylistManifest> buildManifest(String playlistId, {String? author}) async {
+  Future<PlaylistManifest> buildManifest(String playlistId) async {
     final Playlist playlist = await (_db.select(_db.playlists)..where((p) => p.id.equals(playlistId))).getSingle();
 
     return PlaylistManifest(
@@ -39,34 +39,40 @@ class PlaylistManifestService {
       version: playlist.version,
       tags: playlist.tags,
       vibeStyle: playlist.vibeStyle.name,
-      creatorHandle: author,
-      originalCreator: playlist.originalCreator,
       tracks: await _orderedRefs(playlistId),
     );
   }
 
-  /// JSON indenté prêt à être enregistré, avec l'auteur saisi à l'export.
-  Future<String> exportManifestJson(String playlistId, {required String author}) async {
-    final PlaylistManifest manifest = await buildManifest(playlistId, author: author);
+  /// JSON indenté prêt à être enregistré. Sans auteur : invisible dans l'app, son nom partirait chez les
+  /// autres sans que l'utilisateur le voie.
+  Future<String> exportManifestJson(String playlistId) async {
+    final PlaylistManifest manifest = await buildManifest(playlistId);
     return const JsonEncoder.withIndent('  ').convert(manifest.toJson());
   }
 
-  /// Nom de fichier proposé pour l'export ("Ma playlist.json").
-  static String exportFileNameFor(String playlistTitle) {
+  /// Contenu des CSV pour Tune My Music : mêmes titres, même ordre que le JSON.
+  Future<List<String>> exportTuneMyMusicCsv(String playlistId) async {
+    final PlaylistManifest manifest = await buildManifest(playlistId);
+    return tuneMyMusicCsvFiles(playlistTitle: manifest.title, tracks: [
+      // « Unknown » est le repère interne d'un artiste absent : Tune My Music le chercherait comme un nom.
+      for (final ManifestTrackRef ref in manifest.tracks)
+        ref.artist == 'Unknown' ? ManifestTrackRef(title: ref.title, artist: '', album: ref.album) : ref,
+    ]);
+  }
+
+  /// Nom de fichier proposé pour l'export (« Ma playlist.json », « Ma playlist (1 sur 3).csv »).
+  static String exportFileNameFor(String playlistTitle, {String extension = 'json', int part = 1, int parts = 1}) {
     final String safe = playlistTitle.replaceAll(RegExp(r'[\\/:*?"<>|]'), '_').trim();
-    return '${safe.isEmpty ? 'playlist' : safe}.json';
+    return '${safe.isEmpty ? 'playlist' : safe}${parts > 1 ? ' ($part sur $parts)' : ''}.$extension';
   }
 
-  Future<ImportMatchPlan> planImport(List<ManifestTrackRef> refs) async {
-    final List<Track> library = await _db.select(_db.tracks).get();
-    return ImportTrackMatcher(library).plan(refs);
-  }
+  /// La bibliothèque n'est lue qu'une fois pour toutes les playlists d'un fichier.
+  Future<ImportTrackMatcher> loadMatcher() async => ImportTrackMatcher(await _db.select(_db.tracks).get());
 
-  /// Crée la playlist importée (visible dans "Tes playlists", Découverte et
-  /// Mon espace), attribuée à l'auteur du manifeste ("Inspiré par @X").
+  /// Crée la playlist importée. Elle devient celle de l'utilisateur : l'auteur
+  /// écrit dans le fichier n'est pas gardé.
   Future<Playlist> importAsNewPlaylist(PlaylistManifest manifest, List<String?> resolution) async {
     final String newId = '${manifest.id}-fork-${DateTime.now().millisecondsSinceEpoch}';
-    final String? attribution = manifest.creatorHandle ?? manifest.originalCreator;
 
     await _db.transaction(() async {
       await _db.into(_db.playlists).insert(
@@ -74,7 +80,6 @@ class PlaylistManifestService {
               id: newId,
               title: manifest.title,
               description: Value(manifest.description),
-              originalCreator: Value(attribution),
               sourceManifestId: Value(manifest.id),
               version: Value(manifest.version),
               tags: Value(manifest.tags),
@@ -87,7 +92,7 @@ class PlaylistManifestService {
     return (_db.select(_db.playlists)..where((p) => p.id.equals(newId))).getSingle();
   }
 
-  /// "Accepter la mise à jour" : remplace le contenu de la playlist (morceaux
+  /// « Mettre à jour » : remplace le contenu de la playlist (morceaux
   /// ET titres grisés) par celui du manifeste entrant, met à jour `version`.
   /// Un titre masqué toujours présent le reste.
   Future<Playlist> applyUpdate(String playlistId, PlaylistManifest incoming, List<String?> resolution) async {
@@ -107,7 +112,6 @@ class PlaylistManifestService {
   }
 
   Future<DiffResult> computeDiff(String playlistId, PlaylistManifest incoming) async {
-    final Playlist local = await (_db.select(_db.playlists)..where((p) => p.id.equals(playlistId))).getSingle();
     // Même clé tolérante que le matching d'import (titre + artiste
     // normalisés, sans album) : un titre associé à "Move feat. X" localement
     // n'apparaît pas comme retiré/ajouté face au "Move" du manifeste — la clé
@@ -127,8 +131,6 @@ class PlaylistManifestService {
     final List<String> commonIncoming = incomingKeys.where(localByKey.containsKey).toList();
 
     return DiffResult(
-      localVersion: local.version,
-      incomingVersion: incoming.version,
       added: [
         for (final e in incomingByKey.entries)
           if (!localByKey.containsKey(e.key)) e.value,

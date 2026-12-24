@@ -52,11 +52,17 @@ class _FakeAudioPlayer implements AudioPlayer {
   @override
   bool playing = false;
 
-  @override
-  Future<void> play() async => playing = true;
+  /// Comme just_audio : `playing` change aussitôt, l'événement suit.
+  void _setPlaying(bool value) {
+    playing = value;
+    _states.add(PlayerState(value, ProcessingState.ready));
+  }
 
   @override
-  Future<void> pause() async => playing = false;
+  Future<void> play() async => _setPlaying(true);
+
+  @override
+  Future<void> pause() async => _setPlaying(false);
 
   /// Nombre de libérations explicites du lecteur natif.
   int stops = 0;
@@ -319,6 +325,41 @@ void main() {
       expect(audio.loaded, pathOf(4));
     });
 
+    test('the delay is the one chosen in the settings', () async {
+      final PlayerController player = container.read(playerControllerProvider.notifier);
+      await container.read(previousRestartSecondsProvider.notifier).set(20);
+
+      audio.position = const Duration(seconds: 21);
+      await player.previous();
+      expect((audio.seekedTo, currentId()), (Duration.zero, 't5'));
+
+      audio
+        ..seekedTo = null
+        ..position = const Duration(seconds: 19);
+      await player.previous();
+      expect((audio.seekedTo, currentId()), (null, 't4'));
+      await settle();
+    });
+
+    test('without a limit, always goes to the previous track, right from the first press after launch', () async {
+      SharedPreferences.setMockInitialValues({'player.previous_restart_seconds': 0});
+      final ProviderContainer relaunched = ProviderContainer(overrides: [
+        appDatabaseProvider.overrideWithValue(db),
+        audioPlayerProvider.overrideWithValue(audio),
+      ]);
+      addTearDown(relaunched.dispose);
+      relaunched.listen(playerControllerProvider, (_, __) {});
+      final PlayerController player = relaunched.read(playerControllerProvider.notifier);
+      await player.playPlaylist('p', tracks, startIndex: 5);
+      audio.position = const Duration(seconds: 170);
+
+      await player.previous();
+      await settle();
+
+      expect(audio.seekedTo, isNull);
+      expect(audio.loaded, pathOf(4));
+    });
+
     test('from the first track, jumps to the last track of the playlist', () async {
       final PlayerController player = container.read(playerControllerProvider.notifier);
       await player.playPlaylist('p', tracks, startIndex: 0);
@@ -411,6 +452,105 @@ void main() {
       await Future<void>.delayed(Duration.zero);
 
       expect(audio.playing, isFalse);
+    });
+  });
+
+  // Bug réel (Gemini par l'appui long sur marche/arrêt) : annoncée en pause, la
+  // lecture quittait le service de premier plan, qu'Android 12+ interdit de
+  // relancer en arrière-plan. Elle repartait sans lui, et le système gelait
+  // l'app quelques secondes plus tard : « en lecture », sans aucun son.
+  group('what the system is told during a call or the assistant (Android)', () {
+    late PlayerController player;
+    late PlaylistAudioHandler handler;
+    late List<bool> announced;
+
+    PlaybackStatus status() => container.read(playerControllerProvider).status;
+
+    Future<void> interrupt({AudioInterruptionType type = AudioInterruptionType.pause}) async {
+      player.onAudioInterruption(AudioInterruptionEvent(true, type));
+      await pumpEventQueue();
+    }
+
+    Future<void> end() async {
+      player.onAudioInterruption(AudioInterruptionEvent(false, AudioInterruptionType.pause));
+      await pumpEventQueue();
+    }
+
+    setUp(() async {
+      player = container.read(playerControllerProvider.notifier);
+      handler = PlaylistAudioHandler(container);
+      await pumpEventQueue();
+      announced = [];
+      handler.playbackState.listen((state) => announced.add(state.playing));
+    });
+
+    test('it never hears of a pause, so the music can come back in the background', () async {
+      await interrupt();
+      expect(audio.playing, isFalse);
+      expect(status(), PlaybackStatus.interrupted);
+      expect(handler.playbackState.value.processingState, AudioProcessingState.buffering, reason: 'en attente');
+
+      await end();
+      expect(audio.playing, isTrue);
+      expect(status(), PlaybackStatus.playing);
+      expect(handler.playbackState.value.processingState, AudioProcessingState.ready);
+      expect(announced, everyElement(isTrue));
+    });
+
+    test('the assistant taking the sound several times in a row changes nothing to that', () async {
+      for (int i = 0; i < 3; i++) {
+        await interrupt();
+        expect(audio.playing, isFalse);
+        await end();
+        expect(audio.playing, isTrue);
+      }
+      // Sans laisser le temps au moteur de repartir entre les deux.
+      await interrupt();
+      player.onAudioInterruption(AudioInterruptionEvent(false, AudioInterruptionType.pause));
+      player.onAudioInterruption(AudioInterruptionEvent(true, AudioInterruptionType.pause));
+      await pumpEventQueue();
+      expect(audio.playing, isFalse, reason: 'jamais par-dessus la voix de l\'assistant');
+      expect(status(), PlaybackStatus.interrupted);
+      expect(announced, everyElement(isTrue));
+    });
+
+    test('a pause from the user during the hold is a real pause', () async {
+      await interrupt();
+      await handler.pause();
+      await pumpEventQueue();
+
+      expect(status(), PlaybackStatus.paused);
+      expect(handler.playbackState.value.playing, isFalse);
+      expect(handler.playbackState.value.processingState, AudioProcessingState.ready);
+      await end();
+      expect(audio.playing, isFalse);
+    });
+
+    test('another player taking the sound for good during the hold is a real pause too', () async {
+      await interrupt();
+      await interrupt(type: AudioInterruptionType.unknown);
+
+      expect(status(), PlaybackStatus.paused);
+      expect(handler.playbackState.value.playing, isFalse);
+    });
+
+    test('playing another title during the hold ends it', () async {
+      await interrupt();
+      await player.playTrackAt(1);
+      await pumpEventQueue();
+
+      expect(status(), PlaybackStatus.playing);
+      expect(handler.playbackState.value.processingState, AudioProcessingState.ready);
+      expect(announced, everyElement(isTrue));
+    });
+
+    test('a notification sound cut short by a call does not leave the music at a low volume', () async {
+      player.onAudioInterruption(AudioInterruptionEvent(true, AudioInterruptionType.duck));
+      await interrupt();
+      await end();
+      await Future<void>.delayed(PlayerController.resumeFadeIn * 2);
+
+      expect(audio.volume, 1.0);
     });
   });
 

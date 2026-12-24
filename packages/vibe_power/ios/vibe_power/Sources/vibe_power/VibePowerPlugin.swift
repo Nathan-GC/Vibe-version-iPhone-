@@ -2,12 +2,14 @@ import Flutter
 import UIKit
 
 /// Mode Focus de Vibe Player sur iOS : maintien de l'écran allumé et suivi du
-/// mode Économie d'énergie. Pendant iOS de VibePowerPlugin.java (Android) —
-/// mêmes canaux, mêmes méthodes, même contrat : voir lib/vibe_power.dart.
+/// mode Économie d'énergie ; et ouverture d'une page web dans le navigateur.
+/// Pendant iOS de VibePowerPlugin.java (Android) — mêmes canaux, mêmes
+/// méthodes, même contrat : voir lib/vibe_power.dart.
 ///
 ///  - `setKeepScreenOn`   -> `UIApplication.shared.isIdleTimerDisabled`
 ///                           (équivalent iOS de FLAG_KEEP_SCREEN_ON) ;
 ///  - `isPowerSaveMode`   -> `ProcessInfo.isLowPowerModeEnabled` ;
+///  - `openUrl`           -> `UIApplication.shared.open` ;
 ///  - `vibe_power/power_save` -> `NSProcessInfoPowerStateDidChange`.
 public class VibePowerPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
   // Dernier état demandé par Dart, réappliqué à chaque retour au premier plan
@@ -56,6 +58,8 @@ public class VibePowerPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
       result(nil)
     case "isPowerSaveMode":
       result(ProcessInfo.processInfo.isLowPowerModeEnabled)
+    case "openUrl":
+      openUrl(call.arguments as? String, result: result)
     default:
       result(FlutterMethodNotImplemented)
     }
@@ -97,6 +101,17 @@ public class VibePowerPlugin: NSObject, FlutterPlugin, FlutterStreamHandler {
   }
 
   // MARK: - Privé
+
+  /// `https` seulement, comme sur Android. `false` : rien n'a pu l'ouvrir.
+  private func openUrl(_ address: String?, result: @escaping FlutterResult) {
+    guard let address = address, let url = URL(string: address), url.scheme?.lowercased() == "https" else {
+      result(false)
+      return
+    }
+    DispatchQueue.main.async {
+      UIApplication.shared.open(url, options: [:]) { opened in result(opened) }
+    }
+  }
 
   private func stopListening() {
     if let observer = powerStateObserver {

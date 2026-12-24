@@ -135,7 +135,7 @@ TestFlight / App Store : il faut une archive signée par une Team payante.
 | 13 | Paramètres › Confidentialité désactivé, puis déposer un MP3 non tagué dans Fichiers | Morceau ajouté, aucun enrichissement (reste « À enrichir ») |
 | 14 | Éditeur d'un morceau › onglet MusicBrainz | Suggestions et pochettes Cover Art Archive affichées |
 | 15 | Zap rapide : 5 × Suivant (Lecteur, puis Centre de contrôle) | Avance de 5 titres, un seul chargement audio, aucune cascade |
-| 16 | Saisir des identifiants Spotify, supprimer l'app, la réinstaller | Import Spotify sans identifiants (anciens effacés du trousseau) |
+| 16 | Import / Export : importer un `.csv`, exporter une playlist au format Tune My Music, puis « Ouvrir Tune My Music » | Playlist créée, titres absents grisés ; étapes du site affichées après l'export ; le site s'ouvre dans Safari (code Swift de `vibe_power` jamais compilé avant ce test) |
 | 17 | Paramètres › Légal | Textes iOS (trousseau, autorisations iOS, suppression de l'app) |
 
 Tester la tâche de purge en arrière-plan (app lancée depuis Xcode, mise en pause dans

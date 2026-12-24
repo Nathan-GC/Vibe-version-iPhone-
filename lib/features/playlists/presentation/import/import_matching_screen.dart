@@ -13,7 +13,7 @@ import '../../../diff/data/diff_providers.dart';
 import '../../../diff/data/missing_track_resolver.dart';
 import '../../domain/import_match_plan.dart';
 
-/// Fenêtre de matching manuel d'un import JSON : ouverte uniquement quand le
+/// Fenêtre de matching manuel d'un fichier à une seule playlist : ouverte uniquement quand le
 /// matching automatique (ImportTrackMatcher) laisse des titres ambigus ou
 /// introuvables. Pour chacun, l'utilisateur choisit :
 ///  - une suggestion (plusieurs versions, même titre chez un autre
@@ -25,7 +25,7 @@ import '../../domain/import_match_plan.dart';
 ///    correspondant entrera dans la bibliothèque.
 ///
 /// Renvoie la résolution complète (un `trackId` ou `null` par titre du
-/// manifeste, dans l'ordre), ou `null` si l'utilisateur abandonne l'import.
+/// fichier, dans l'ordre), ou `null` si l'utilisateur abandonne l'import.
 class ImportMatchingScreen extends ConsumerStatefulWidget {
   const ImportMatchingScreen({super.key, required this.playlistTitle, required this.plan});
 
@@ -57,30 +57,11 @@ const String _kLeaveMissing = '__leave_missing__';
 
 class _ImportMatchingScreenState extends ConsumerState<ImportMatchingScreen> {
   late final List<ImportMatchEntry> _review = widget.plan.needsReview;
-  late final List<String?> _resolution = _initialResolution();
+  late final List<String?> _resolution = widget.plan.defaultResolution;
   // Morceaux choisis via la recherche ou l'import de fichier, hors
   // suggestions : nécessaires pour afficher leur libellé dans la carte.
   final Map<int, Track> _extraChoices = {};
   int? _importingIndex;
-
-  /// Associations automatiques conservées ; pour les titres à vérifier, la
-  /// première version proposée est présélectionnée seulement quand le titre
-  /// ET l'artiste correspondent (plusieurs versions du même morceau) — un
-  /// même titre chez un autre artiste n'est jamais présélectionné.
-  List<String?> _initialResolution() {
-    final List<String?> resolution = [...widget.plan.autoResolution];
-    final Set<String> used = resolution.whereType<String>().toSet();
-    for (final ImportMatchEntry entry in _review) {
-      if (entry.status != ImportMatchStatus.ambiguous) continue;
-      for (final Track candidate in entry.candidates) {
-        if (used.add(candidate.id)) {
-          resolution[entry.index] = candidate.id;
-          break;
-        }
-      }
-    }
-    return resolution;
-  }
 
   Set<String> _usedElsewhere(int index) => {
         for (int i = 0; i < _resolution.length; i++)

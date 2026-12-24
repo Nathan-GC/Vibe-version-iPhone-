@@ -46,8 +46,41 @@ void main() {
 
   test('a play/pause from the user cancels the pending resume', () {
     begin(AudioInterruptionType.pause);
-    policy.onUserCommand();
+    policy.cancelResume();
 
+    expect(policy.onHold, isFalse);
     expect(end(AudioInterruptionType.pause), InterruptionAction.none);
+  });
+
+  test('Android: a call or the assistant puts playback on hold until it ends', () {
+    begin(AudioInterruptionType.pause);
+    expect(policy.onHold, isTrue);
+
+    end(AudioInterruptionType.pause);
+    expect(policy.onHold, isFalse);
+  });
+
+  test('nothing is on hold for a notification, a paused track or an iOS interruption', () {
+    begin(AudioInterruptionType.duck);
+    expect(policy.onHold, isFalse);
+    begin(AudioInterruptionType.pause, isPlaying: false);
+    expect(policy.onHold, isFalse);
+    begin(AudioInterruptionType.unknown);
+    expect(policy.onHold, isFalse);
+  });
+
+  test('another app taking the sound for good during the hold ends it: nothing else would', () {
+    begin(AudioInterruptionType.pause);
+
+    expect(begin(AudioInterruptionType.unknown, isPlaying: false), InterruptionAction.pause);
+    expect(policy.onHold, isFalse);
+    expect(end(AudioInterruptionType.pause), InterruptionAction.none);
+  });
+
+  test('iOS: a nested interruption keeps the promise to resume', () {
+    begin(AudioInterruptionType.unknown);
+
+    expect(begin(AudioInterruptionType.unknown, isPlaying: false), InterruptionAction.none);
+    expect(end(AudioInterruptionType.pause), InterruptionAction.resume);
   });
 }

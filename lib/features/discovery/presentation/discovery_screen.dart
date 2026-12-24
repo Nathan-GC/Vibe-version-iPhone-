@@ -36,9 +36,8 @@ const Duration _autocompleteDebounce = Duration(milliseconds: 300);
 const String _carouselHint = 'Ex. : Indie, Rock, Rap français';
 
 /// Tab 1 : recherche unifiée (locale d'abord, repli API publique si aucun
-/// résultat local), autocomplétion dynamique pendant la frappe, ingestion de
-/// liens Spotify, imports JSON, et — quand la recherche est vide — les
-/// carrousels d'artistes, rangés par l'utilisateur (D15, D16).
+/// résultat local), autocomplétion dynamique pendant la frappe et — quand la
+/// recherche est vide — carrousels d'artistes, rangés par l'utilisateur (D15, D16).
 class DiscoveryScreen extends ConsumerStatefulWidget {
   const DiscoveryScreen({super.key});
 
@@ -129,8 +128,8 @@ class _DiscoveryScreenState extends ConsumerState<DiscoveryScreen> {
         ),
         actions: [
           IconButton(
-            icon: const Icon(Icons.download_outlined),
-            tooltip: 'Importer (Spotify / JSON)',
+            icon: const Icon(Icons.import_export),
+            tooltip: 'Importer / Exporter',
             onPressed: () => context.push('/discovery/import'),
           ),
         ],

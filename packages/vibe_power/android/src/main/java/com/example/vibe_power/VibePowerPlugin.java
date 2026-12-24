@@ -1,10 +1,12 @@
 package com.example.vibe_power;
 
 import android.app.Activity;
+import android.content.ActivityNotFoundException;
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
+import android.net.Uri;
 import android.os.Build;
 import android.os.PowerManager;
 import android.view.WindowManager;
@@ -19,8 +21,8 @@ import io.flutter.plugin.common.MethodCall;
 import io.flutter.plugin.common.MethodChannel;
 
 /**
- * Mode Focus de Vibe Player : maintien de l'écran allumé et suivi du mode
- * économie d'énergie. Voir lib/vibe_power.dart côté Dart.
+ * Pont natif de Vibe Player : maintien de l'écran allumé et suivi du mode
+ * économie d'énergie (mode Focus), ouverture d'une adresse. Voir lib/vibe_power.dart côté Dart.
  */
 public class VibePowerPlugin implements FlutterPlugin, ActivityAware, MethodChannel.MethodCallHandler,
         EventChannel.StreamHandler {
@@ -84,6 +86,9 @@ public class VibePowerPlugin implements FlutterPlugin, ActivityAware, MethodChan
             case "isPowerSaveMode":
                 result.success(isPowerSaveMode());
                 break;
+            case "openUrl":
+                result.success(openUrl(String.valueOf(call.arguments)));
+                break;
             default:
                 result.notImplemented();
         }
@@ -118,6 +123,18 @@ public class VibePowerPlugin implements FlutterPlugin, ActivityAware, MethodChan
             context.unregisterReceiver(powerSaveReceiver);
         }
         powerSaveReceiver = null;
+    }
+
+    /** https seulement : aucune autre adresse n'a de raison de sortir de l'app. */
+    private boolean openUrl(String url) {
+        Uri uri = Uri.parse(url);
+        if (activity == null || !"https".equals(uri.getScheme())) return false;
+        try {
+            activity.startActivity(new Intent(Intent.ACTION_VIEW, uri));
+            return true;
+        } catch (ActivityNotFoundException e) {
+            return false;
+        }
     }
 
     private boolean isPowerSaveMode() {

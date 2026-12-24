@@ -1,4 +1,5 @@
 import 'package:playlist_app/core/storage/database/app_database.dart';
+import 'package:playlist_app/core/theme/vibe_engine/vibe_engine.dart';
 
 /// Morceau minimal pour les tests de widgets (aucune base nécessaire).
 Track fakeTrack({
@@ -33,4 +34,27 @@ Track fakeTrack({
       identityLocked: false,
       overwriteOnEnrich: false,
       releaseDate: '',
+    );
+
+/// Playlist minimale, dans les mêmes tests. [bgColors] et [accent] (AARRGGBB) ne
+/// servent qu'à la Vibe « Personnalisé ».
+Playlist fakePlaylist(String id, VibePreset vibe, {List<String> bgColors = const [], String accent = ''}) => Playlist(
+      id: id,
+      title: id,
+      description: '',
+      version: 1,
+      tags: const [],
+      vibeStyle: vibe,
+      bgColors: bgColors,
+      customBackgroundImagePath: '',
+      customAccentColor: accent,
+      coverImagePath: '',
+      createdAt: DateTime(2026),
+      customEffect: VibeCustomEffect.fluid,
+      customBackgroundVideoPath: '',
+      showCoverImage: true,
+      windowBackgroundImagePath: '',
+      manualOrder: false,
+      windowAnimation: WindowAnimation.neon,
+      windowRain: true,
     );

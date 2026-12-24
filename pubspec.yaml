@@ -46,7 +46,7 @@ dependencies:
   file_picker: ^12.3.0
   disk_space_plus: ^0.2.3
 
-  # Réseau (Discovery API, Spotify link ingestion)
+  # Réseau (iTunes, MusicBrainz, Cover Art Archive)
   dio: ^5.6.0
 
   # Hash de fichier pour le cache incrémental du scan plein-appareil (Étape 8)
@@ -92,10 +92,6 @@ dependencies:
   # core/system/focus_keep_screen_on.dart.
   vibe_power:
     path: packages/vibe_power
-
-  # Identifiants Spotify Developer chiffrés (Keystore Android, trousseau iOS), voir
-  # core/networking/spotify/spotify_credentials.dart.
-  flutter_secure_storage: ^11.2.0
 
 dev_dependencies:
   flutter_test:

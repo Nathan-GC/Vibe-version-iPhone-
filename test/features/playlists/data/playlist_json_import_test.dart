@@ -4,6 +4,7 @@ import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:playlist_app/core/identity/track_key.dart';
 import 'package:playlist_app/core/playlist_manifest/manifest_track_ref.dart';
+import 'package:playlist_app/core/playlist_manifest/playlist_file_reader.dart';
 import 'package:playlist_app/core/playlist_manifest/playlist_manifest.dart';
 import 'package:playlist_app/core/storage/database/app_database.dart';
 import 'package:playlist_app/core/storage/database/track_repository.dart';
@@ -63,10 +64,12 @@ void main() {
     ],
   );
 
-  Future<Playlist> importManifest() async {
-    final ImportMatchPlan plan = await service.planImport(manifest.tracks);
-    return service.importAsNewPlaylist(manifest, plan.autoResolution);
+  Future<Playlist> importManifestOf(PlaylistManifest source) async {
+    final ImportMatchPlan plan = (await service.loadMatcher()).plan(source.tracks);
+    return service.importAsNewPlaylist(source, plan.autoResolution);
   }
+
+  Future<Playlist> importManifest() => importManifestOf(manifest);
 
   test('unmatched titles stay in the playlist, greyed, at their original position', () async {
     await addTrack('Digital Love', 'Daft Punk');
@@ -77,7 +80,7 @@ void main() {
 
     expect(entries.map((e) => e.title), ['Digital Love', 'Midnight City', 'Intro']);
     expect(entries.map((e) => e.isMissing), [false, true, false]);
-    expect(imported.originalCreator, 'Alice');
+    expect(imported.originalCreator, isNull, reason: 'elle devient celle de l\'utilisateur');
   });
 
   test('greyed titles are skipped by playback (never part of the ordered playable tracks)', () async {
@@ -139,18 +142,45 @@ void main() {
     expect(PlaylistManifest.fromJson(const {'title': 'x'}).vibeStyle, 'newOled');
   });
 
-  test('export carries the author, the title and every track (greyed ones included)', () async {
+  test('export carries the title and every track (greyed ones included), never an author', () async {
     await addTrack('Digital Love', 'Daft Punk');
     final Playlist imported = await importManifest();
 
-    final Map<String, dynamic> json =
-        jsonDecode(await service.exportManifestJson(imported.id, author: 'Bob')) as Map<String, dynamic>;
+    final Map<String, dynamic> json = jsonDecode(await service.exportManifestJson(imported.id)) as Map<String, dynamic>;
 
     expect(json['title'], 'Mix partagé');
-    expect(json['author'], 'Bob');
+    // Les champs restent, à `null` : les anciennes versions savent les lire.
+    expect(json.containsKey('author'), isTrue);
+    expect(json.containsKey('creatorHandle'), isTrue);
+    expect(json.containsKey('originalCreator'), isTrue);
+    expect([json['author'], json['creatorHandle'], json['originalCreator']], everyElement(isNull));
     expect((json['tracks'] as List<dynamic>).map((t) => (t as Map<String, dynamic>)['title']),
         ['Digital Love', 'Midnight City', 'Intro']);
-    expect(PlaylistManifest.fromJson(json).creatorHandle, 'Bob');
+    expect(PlaylistManifest.fromJson(json).creatorHandle, isNull);
+  });
+
+  test('a title read from a .spotdl stays greyed until its file is added, then joins both playlists', () async {
+    final PlaylistManifest spotdl = readPlaylistFile(
+      fileName: 'Route.spotdl',
+      bytes: utf8.encode(jsonEncode([
+        {
+          'name': 'Midnight City',
+          'artists': ['M83', 'Sam Lee'],
+          'artist': 'M83',
+          'album_name': 'Hurry Up',
+          'list_name': null,
+          'list_position': null,
+        },
+      ])),
+    ).single;
+    final Playlist imported = await importManifestOf(spotdl);
+    expect((await playlists.watchEditorEntries(imported.id).first).single.isMissing, isTrue);
+
+    final String id = await addTrack('Midnight City', 'M83');
+
+    expect((await playlists.fetchOrderedTracks(imported.id)).map((t) => t.id), [id]);
+    expect((await playlists.fetchOrderedTracks(kAllImportedPlaylistId)).map((t) => t.id), [id]);
+    expect((await playlists.findImportTarget(spotdl.id))?.id, imported.id);
   });
 
   test('the update preview ignores naming differences already resolved by matching', () async {
@@ -208,7 +238,7 @@ void main() {
 
     test('an export compared with itself has no content change', () async {
       final Playlist fork = await forkOfThree();
-      final PlaylistManifest exported = await service.buildManifest(fork.id, author: 'Moi');
+      final PlaylistManifest exported = await service.buildManifest(fork.id);
 
       final DiffResult diff = await service.computeDiff(fork.id, exported);
 
@@ -218,7 +248,7 @@ void main() {
 
     test('same version, reversed order only: contentChanged without added or removed', () async {
       final Playlist fork = await forkOfThree();
-      final PlaylistManifest exported = await service.buildManifest(fork.id, author: 'Moi');
+      final PlaylistManifest exported = await service.buildManifest(fork.id);
 
       final DiffResult diff =
           await service.computeDiff(fork.id, withTracks(exported, exported.tracks.reversed.toList()));
@@ -232,7 +262,7 @@ void main() {
 
     test('same version, one added title: contentChanged, order unchanged', () async {
       final Playlist fork = await forkOfThree();
-      final PlaylistManifest exported = await service.buildManifest(fork.id, author: 'Moi');
+      final PlaylistManifest exported = await service.buildManifest(fork.id);
 
       final DiffResult diff = await service.computeDiff(
         fork.id,
@@ -246,7 +276,7 @@ void main() {
 
     test('a duplicate title in the manifest does not count as a change', () async {
       final Playlist fork = await forkOfThree();
-      final PlaylistManifest exported = await service.buildManifest(fork.id, author: 'Moi');
+      final PlaylistManifest exported = await service.buildManifest(fork.id);
 
       final DiffResult diff = await service.computeDiff(
         fork.id,
@@ -260,7 +290,7 @@ void main() {
       await addTrack('Digital Love', 'Daft Punk');
       await addTrack('Intro', 'The xx');
       final Playlist fork = await importManifest(); // « Midnight City » grisé
-      final PlaylistManifest exported = await service.buildManifest(fork.id, author: 'Moi');
+      final PlaylistManifest exported = await service.buildManifest(fork.id);
 
       final DiffResult diff = await service.computeDiff(fork.id, exported);
 
@@ -280,7 +310,7 @@ void main() {
 
   group('re-importing an exported playlist updates it instead of copying it', () {
     Future<PlaylistManifest> reexportEnriched(String playlistId) async {
-      final PlaylistManifest exported = await service.buildManifest(playlistId, author: 'Moi');
+      final PlaylistManifest exported = await service.buildManifest(playlistId);
       // Enrichi hors de l'app : un titre ajouté, ordre inversé, version + 1.
       return PlaylistManifest(
         id: exported.id,
@@ -311,7 +341,7 @@ void main() {
       final Playlist? target = await playlists.findImportTarget(enriched.id);
       expect(target?.id, fork.id);
 
-      final ImportMatchPlan plan = await service.planImport(enriched.tracks);
+      final ImportMatchPlan plan = (await service.loadMatcher()).plan(enriched.tracks);
       final Playlist updated = await service.applyUpdate(target!.id, enriched, plan.autoResolution);
 
       expect((await db.select(db.playlists).get()).length, playlistCountBefore);

@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:just_audio/just_audio.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 
+import '../shared/stored_setting.dart';
 import '../storage/database/app_database.dart';
 import '../storage/database/track_repository.dart';
 import 'audio_interruption_policy.dart';
@@ -14,7 +15,9 @@ import 'queue_controller.dart';
 
 part 'player_controller.g.dart';
 
-enum PlaybackStatus { idle, playing, paused }
+/// `interrupted` : coupée par un appel ou l'assistant, la lecture repartira
+/// seule (voir [AudioInterruptionPolicy.onHold]). À l'écran, comme une pause.
+enum PlaybackStatus { idle, playing, paused, interrupted }
 
 /// 3 modes de lecture de la Queue (bouton dédié du Player) : `playlistOrder`
 /// suit l'ordre affiché dans l'onglet Queue, `shuffle` le mélange (voir
@@ -65,6 +68,11 @@ final Provider<AudioPlayer> audioPlayerProvider = Provider<AudioPlayer>((ref) {
   return player;
 });
 
+/// Passé ce nombre de secondes, « précédent » relance le titre en cours au lieu
+/// de passer au titre d'avant. 0 : toujours le titre d'avant.
+final previousRestartSecondsProvider =
+    NotifierProvider<StoredSetting<int>, int>(() => StoredSetting('player.previous_restart_seconds', 3));
+
 /// Couche B de l'état global (lecteur natif) : joue la Queue en respectant le
 /// découpage de silence (trim_start_ms/trim_end_ms, Étape 2), avance
 /// automatiquement en fin de piste, et persiste la dernière piste active pour
@@ -87,9 +95,6 @@ class PlayerController extends _$PlayerController {
 
   /// Durée du fondu d'entrée à la reprise après une interruption.
   static const Duration resumeFadeIn = Duration(milliseconds: 600);
-
-  /// "Précédent" au-delà de cette position relance le titre (Lot 2.1).
-  static const Duration restartThreshold = Duration(seconds: 3);
 
   /// Volume normal du moment : [duckVolume] pendant un duck, sinon plein.
   double _baseVolume = 1.0;
@@ -126,9 +131,7 @@ class PlayerController extends _$PlayerController {
         _onTrackCompleted();
         return;
       }
-      if (state.currentTrack == null) return;
-      final PlaybackStatus mapped = playerState.playing ? PlaybackStatus.playing : PlaybackStatus.paused;
-      if (mapped != state.status) state = state.copyWith(status: mapped);
+      _syncStatus(playing: playerState.playing);
     });
     ref.onDispose(() {
       _completionSub?.cancel();
@@ -136,6 +139,9 @@ class PlayerController extends _$PlayerController {
       _becomingNoisySub?.cancel();
       _skipDebounce?.cancel();
     });
+
+    // Chargé dès l'ouverture : [previous] le lit sans pouvoir attendre.
+    ref.listen(previousRestartSecondsProvider, (_, __) {});
 
     Future.microtask(_restoreLastSession);
     unawaited(_configureAudioSession());
@@ -168,12 +174,14 @@ class PlayerController extends _$PlayerController {
 
   @visibleForTesting
   void onAudioInterruption(AudioInterruptionEvent event) {
-    switch (_interruptionPolicy.onEvent(event, isPlaying: _player.playing)) {
+    final InterruptionAction action = _interruptionPolicy.onEvent(event, isPlaying: _player.playing);
+    // Fin d'un duck, ou de l'appel qui l'a écourté : plus personne ne parle.
+    if (!event.begin) _baseVolume = 1.0;
+    switch (action) {
       case InterruptionAction.duck:
         _baseVolume = duckVolume;
         _restoreVolume();
       case InterruptionAction.unduck:
-        _baseVolume = 1.0;
         _restoreVolume();
       case InterruptionAction.pause:
         unawaited(_player.pause());
@@ -183,6 +191,15 @@ class PlayerController extends _$PlayerController {
       case InterruptionAction.none:
         break;
     }
+    // Une attente qui se termine sans reprise n'a aucun événement du moteur.
+    _syncStatus(playing: _player.playing);
+  }
+
+  void _syncStatus({required bool playing}) {
+    if (state.currentTrack == null) return;
+    final PlaybackStatus stopped = _interruptionPolicy.onHold ? PlaybackStatus.interrupted : PlaybackStatus.paused;
+    final PlaybackStatus status = playing ? PlaybackStatus.playing : stopped;
+    if (status != state.status) state = state.copyWith(status: status);
   }
 
   /// Reprise "fluide" : repart du silence jusqu'à [_baseVolume] en
@@ -190,10 +207,10 @@ class PlayerController extends _$PlayerController {
   Future<void> _resumeWithFadeIn() async {
     if (state.currentTrack == null || _player.playing) return;
     final int token = ++_fadeToken;
-    await _player.setVolume(0);
-    // Play/Pause de l'utilisateur pendant ce court délai : il a repris la
-    // main (et [_restoreVolume] a déjà rétabli le volume).
-    if (token != _fadeToken || !ref.mounted) return;
+    // Aucun `await` avant `play()` : une nouvelle interruption arrivée entre
+    // les deux trouverait le lecteur à l'arrêt, donc rien à couper, et la
+    // musique repartirait par-dessus l'assistant.
+    unawaited(_player.setVolume(0));
     unawaited(_player.play());
     const int steps = 10;
     for (int step = 1; step <= steps; step++) {
@@ -410,16 +427,17 @@ class PlayerController extends _$PlayerController {
   /// Commandes de l'utilisateur : annulent toute reprise automatique après
   /// interruption, et tout fondu en cours (voir [onAudioInterruption]).
   Future<void> play() async {
-    _interruptionPolicy.onUserCommand();
+    _interruptionPolicy.cancelResume();
     _restoreVolume();
     if (state.currentTrack == null || _player.playing) return;
     await _player.play();
   }
 
   Future<void> pause() async {
-    _interruptionPolicy.onUserCommand();
+    _interruptionPolicy.cancelResume();
     _restoreVolume();
-    if (!_player.playing) return;
+    // Déjà à l'arrêt pendant un appel : l'attente devient une vraie pause.
+    if (!_player.playing) return _syncStatus(playing: false);
     await _player.pause();
   }
 
@@ -427,13 +445,14 @@ class PlayerController extends _$PlayerController {
 
   Future<void> next() async => _skip(1);
 
-  /// Lot 2.1 : lecture entamée depuis plus de [restartThreshold] → relance
-  /// le titre au début ; sinon titre précédent, et du premier titre on boucle
+  /// Lot 2.1 : lecture entamée depuis plus de [previousRestartSecondsProvider]
+  /// → relance le titre au début ; sinon titre précédent, et du premier titre on boucle
   /// sur le dernier de la file. Pendant un zap (piste visée pas encore
   /// démarrée), chaque appui recule d'un titre.
   Future<void> previous() async {
     final bool zapping = (_skipDebounce?.isActive ?? false) || _targetIndex != _currentIndex;
-    if (!zapping && _player.position > restartThreshold) return seek(Duration.zero);
+    final int seconds = ref.read(previousRestartSecondsProvider);
+    if (!zapping && seconds > 0 && _player.position > Duration(seconds: seconds)) return seek(Duration.zero);
     _skip(-1);
   }
 

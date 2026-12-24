@@ -173,7 +173,7 @@ class _ExplanationDialog extends StatelessWidget {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Text('1. Exporte « Tous les titres importés » en JSON.'),
+            const Text('1. Exporte « Tous les titres importés » en « Fichier Vibe (.json) ».'),
             const SizedBox(height: 8),
             const Text(
               '2. Fais corriger le fichier (par exemple par une IA) en ne modifiant QUE « title » et « artist » : '

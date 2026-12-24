@@ -24,7 +24,7 @@ son rôle, et ce qui a été adapté pour iOS.
 |---|---|---|---|
 | 1 | Socle & Plateforme | `lib/main.dart`, `lib/app/`, `lib/core/platform/`, `lib/core/system/`, `packages/vibe_power/`, `ios/` | Oui (natif + démarrage) |
 | 2 | Lecteur | `lib/core/audio_engine/`, `lib/features/player/`, `assets/shaders/` | Oui (interruptions audio) |
-| 3 | Recherche / Découverte | `lib/features/discovery/`, `lib/core/networking/` | Oui (trousseau Spotify) |
+| 3 | Recherche / Découverte | `lib/features/discovery/`, `lib/core/networking/` | Oui (feuille « album ») |
 | 4 | Importation & Stockage | `lib/core/storage/`, `lib/features/onboarding/`, `lib/core/purge/` | Oui (la plus touchée) |
 | 5 | Bibliothèque | `lib/features/library/`, widgets « morceau » de `lib/core/shared/widgets/` | Oui (synchro Fichiers) |
 | 6 | Playlists | `lib/features/playlists/`, `lib/features/diff/`, `lib/core/playlist_manifest/` | Oui (export, feuilles) |
@@ -94,18 +94,18 @@ mode Focus (écran maintenu allumé), pont natif, projet Xcode.
 ## Partie 3 — Recherche / Découverte
 
 **Rôle** : recherche iTunes, autocomplétion, fiches artiste, albums, extraits 30 s,
-import de liens Spotify, enrichissement MusicBrainz / Cover Art Archive (repli d'iTunes).
+page Import / Export, enrichissement MusicBrainz / Cover Art Archive (repli d'iTunes).
 
 | Dossier | Contenu |
 |---|---|
 | `lib/features/discovery/` | Écrans Découverte / Artiste / Import, dépôts de recherche |
-| `lib/core/networking/` | Clients iTunes (throttle, retries), Spotify, MusicBrainz, Dio |
+| `lib/core/networking/` | Clients iTunes (throttle, retries), MusicBrainz, Dio |
 | `lib/core/identity/` | Clés de correspondance des morceaux |
 
 **Adaptations iOS** : réseau 100 % HTTPS (compatible ATS), code Dart pur. La feuille
-« album » a reçu la borne de zone sûre (voir Partie 6). Identifiants Spotify : trousseau
-iOS (`flutter_secure_storage`) ; le trousseau survivant à la désinstallation (contrairement
-au Keystore Android), ceux d'une installation précédente sont effacés au premier accès.
+« album » a reçu la borne de zone sûre (voir Partie 6). L'import par lien Spotify a été
+retiré, et avec lui `flutter_secure_storage` : ses champs d'identifiants étaient désactivés
+dans toutes les versions, il n'y a donc rien à effacer dans le trousseau.
 
 ## Partie 4 — Importation & Stockage
 
@@ -165,18 +165,19 @@ métadonnées, actions sur un morceau (appui long).
 
 ## Partie 6 — Playlists
 
-**Rôle** : Mon espace, éditeur de playlist, Vibe Creator, export/import JSON, matching,
+**Rôle** : Mon espace, éditeur de playlist, Vibe Creator, export (fichier Vibe `.json`, CSV pour
+Tune My Music), import de fichiers de titres, matching,
 différences entre versions.
 
 | Dossier | Contenu |
 |---|---|
-| `lib/features/playlists/` | Espace perso, éditeur, Vibe Creator, export/import JSON |
+| `lib/features/playlists/` | Espace perso, éditeur, Vibe Creator, export et import de playlists |
 | `lib/features/diff/` | Aperçu des différences, morceaux manquants |
 | `lib/core/playlist_manifest/` | Format JSON des playlists |
 | `lib/core/shared/widgets/playlist_card.dart`, `playlist_cover_image.dart`, `add_to_playlist_sheet.dart` | Widgets playlists |
 
 **Adaptations iOS**
-- Export JSON : sélecteur d'export natif iOS ; en repli, message indiquant
+- Export : sélecteur d'export natif iOS ; en repli, message indiquant
   « Fichiers › Sur mon iPhone › Vibe › exports » plutôt qu'un chemin de conteneur.
 - Feuilles « Ajouter par artiste » et « album » bornées à la zone sûre.
 - Pochettes / fonds image via `pickGalleryImage` (PHPicker).
@@ -197,7 +198,7 @@ le stockage chiffré (trousseau), les autorisations et l'effacement des données
 
 ---
 
-## Tests ajoutés pour les adaptations iOS (29)
+## Tests ajoutés pour les adaptations iOS (27)
 
 | Fichier | Ce qui est vérifié |
 |---|---|
@@ -208,5 +209,4 @@ le stockage chiffré (trousseau), les autorisations et l'effacement des données
 | `test/core/audio_engine/ios_interruption_resume_policy_test.dart` | Règle de reprise après interruption |
 | `test/core/storage/scanner/documents_library_sync_test.dart` | Indexation puis enrichissement des seuls morceaux renommés |
 | `test/features/library/data/documents_sync_controller_test.dart` | Inactif sur Android, progression, anti-doublon, espacement ; refus de l'enrichissement auto respecté |
-| `test/core/networking/spotify_credentials_test.dart` | iOS : identifiants d'une installation précédente effacés, ceux de l'installation courante conservés |
 | `test/features/settings/legal_screen_test.dart` | iOS : confidentialité et suppression décrivent iOS, jamais Android |

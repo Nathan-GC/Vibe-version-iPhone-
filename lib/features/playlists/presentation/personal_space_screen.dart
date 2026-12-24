@@ -10,7 +10,7 @@ import '../../carousels/presentation/carousel_board.dart';
 import '../../carousels/presentation/playlist_picker_sheet.dart';
 import '../data/playlist_providers.dart';
 import '../data/playlist_repository.dart';
-import 'import/playlist_json_import_flow.dart';
+import 'import/playlist_import_flow.dart';
 
 const String _carouselHint = 'Ex. : Pour la route';
 
@@ -49,7 +49,7 @@ class PersonalSpaceScreen extends ConsumerWidget {
             tooltip: 'Ajouter',
             onSelected: (action) => switch (action) {
               _AddAction.playlist => _createPlaylist(context, ref),
-              _AddAction.importJson => PlaylistJsonImportFlow.pickAndImport(context, ref),
+              _AddAction.importFile => PlaylistImportFlow.pickAndImport(context, ref),
               _AddAction.carousel => createCarousel(context, ref, CarouselKind.playlists, hint: _carouselHint),
             },
             itemBuilder: (context) => const [
@@ -58,8 +58,8 @@ class PersonalSpaceScreen extends ConsumerWidget {
                 child: ListTile(leading: Icon(Icons.playlist_add), title: Text('Nouvelle playlist')),
               ),
               PopupMenuItem(
-                value: _AddAction.importJson,
-                child: ListTile(leading: Icon(Icons.file_open_outlined), title: Text('Importer une playlist (.json)')),
+                value: _AddAction.importFile,
+                child: ListTile(leading: Icon(Icons.file_open_outlined), title: Text('Importer une playlist')),
               ),
               PopupMenuItem(
                 value: _AddAction.carousel,
@@ -89,4 +89,4 @@ class PersonalSpaceScreen extends ConsumerWidget {
   }
 }
 
-enum _AddAction { playlist, importJson, carousel }
+enum _AddAction { playlist, importFile, carousel }

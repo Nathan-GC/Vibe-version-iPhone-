@@ -148,6 +148,9 @@ class _TabShellState extends ConsumerState<_TabShell> {
     // d'énergie) — lu ici pour que le contrôleur vive aussi longtemps que la
     // coque, voir FocusKeepScreenOnController.
     ref.watch(focusKeepScreenOnProvider);
+    // Lu avant le premier changement d'onglet : désactivé, le mini-lecteur y
+    // apparaîtrait sinon le temps d'une image.
+    ref.watch(miniPlayerEnabledProvider);
     final bool onPlayerTab = navigationShell.currentIndex == _playerTabIndex;
     // Publie l'onglet actif (la Recherche se réinitialise à chaque changement).
     // Écriture différée : un provider ne se modifie pas pendant un build.
