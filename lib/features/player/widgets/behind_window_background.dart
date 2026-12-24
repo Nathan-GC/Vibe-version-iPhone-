@@ -43,10 +43,10 @@ class _BehindWindowBackgroundState extends State<BehindWindowBackground> {
   // futurs : un chargement raté est ainsi retenté à l'ouverture suivante.
   static ui.FragmentProgram? _program;
   static ui.Image? _blankImage;
-  // Cache à une seule entrée : rouvrir le lecteur sur la même playlist ne
-  // redécode rien. Remplacé seulement quand le chemin ou, nettement, la taille
-  // cible change (voir _syncBackdrop).
-  static WindowBackdrop? _cache;
+  // Dernière image décodée : rouvrir le lecteur sur la même playlist ne redécode
+  // rien. Remplacée seulement quand le chemin ou, nettement, la taille cible
+  // change (voir _syncBackdrop).
+  static final ValueNotifier<WindowBackdrop?> _decoded = ValueNotifier(null);
   // Zap rapide : seul le dernier chargement demandé peut remplir le cache, un
   // plus lent parti avant est jeté. La clé évite de relancer le même chargement
   // à chaque rebuild, y compris après un échec.
@@ -55,15 +55,26 @@ class _BehindWindowBackgroundState extends State<BehindWindowBackground> {
 
   ui.FragmentShader? _shader;
   ui.Image? _blank;
+  // Poignée propre à cette instance : la page Vibe d'une autre playlist décode
+  // la sienne pendant que le Lecteur reste derrière, sans lui retirer son image.
+  WindowBackdrop? _held;
   late _NeonClock _clock = _NeonClock(_backdrop?.analysis ?? NeonAnalysis.dark, widget.animation);
 
-  /// Image du cache, seulement si c'est bien celle de la Vibe affichée.
-  WindowBackdrop? get _backdrop => _cache?.path == widget.imagePath ? _cache : null;
+  /// Image tenue, seulement si c'est bien celle de la Vibe affichée.
+  WindowBackdrop? get _backdrop => _held?.path == widget.imagePath ? _held : null;
 
   @override
   void initState() {
     super.initState();
+    _decoded.addListener(_onDecoded);
     _loadShader();
+  }
+
+  @override
+  void dispose() {
+    _decoded.removeListener(_onDecoded);
+    _held?.dispose();
+    super.dispose();
   }
 
   @override
@@ -102,18 +113,36 @@ class _BehindWindowBackgroundState extends State<BehindWindowBackground> {
     return recorder.endRecording().toImage(1, 1);
   }
 
-  /// Lance le décodage de l'image si le cache ne correspond pas déjà au chemin et
-  /// à la taille de l'écran (pixels physiques, pour une image nette sans en
+  /// Une image vient d'être décodée, demandée ici ou par une autre instance.
+  void _onDecoded() {
+    if (_decoded.value?.path == widget.imagePath) setState(_holdDecoded);
+  }
+
+  void _holdDecoded() {
+    final WindowBackdrop? previous = _held;
+    _held = _decoded.value!.clone();
+    // L'ancienne image n'est libérée qu'après la frame qui affiche déjà la
+    // nouvelle : le shader ne doit jamais peindre une ui.Image disposée.
+    if (previous != null) {
+      WidgetsBinding.instance
+        ..addPostFrameCallback((_) => previous.dispose())
+        ..ensureVisualUpdate();
+    }
+  }
+
+  /// Lance le décodage de l'image si aucune déjà décodée ne correspond au chemin
+  /// et à la taille de l'écran (pixels physiques, pour une image nette sans en
   /// décoder plus que l'écran).
   void _syncBackdrop() {
     final String? path = widget.imagePath;
     if (path == null || path.isEmpty) return;
+    if (_backdrop == null && _decoded.value?.path == path) _holdDecoded();
     final Size screen = MediaQuery.sizeOf(context) * MediaQuery.devicePixelRatioOf(context);
-    final WindowBackdrop? cached = _backdrop;
-    if (cached != null &&
+    final WindowBackdrop? held = _backdrop;
+    if (held != null &&
         !windowDecodeSizeChanged(
-          cached.decodeSize,
-          windowDecodeSize(cached.sourceWidth, cached.sourceHeight, screen),
+          held.decodeSize,
+          windowDecodeSize(held.sourceWidth, held.sourceHeight, screen),
         )) {
       // Retour sur cette image pendant qu'une autre charge : l'autre est
       // abandonnée, sinon elle prendrait sa place dans le cache.
@@ -127,7 +156,7 @@ class _BehindWindowBackgroundState extends State<BehindWindowBackground> {
     _loadBackdrop(path, screen, ++_requestId);
   }
 
-  Future<void> _loadBackdrop(String path, Size screen, int requestId) async {
+  static Future<void> _loadBackdrop(String path, Size screen, int requestId) async {
     final WindowBackdrop? loaded = await loadWindowBackdrop(path, screen);
     if (requestId != _requestId) {
       loaded?.dispose();
@@ -136,16 +165,10 @@ class _BehindWindowBackgroundState extends State<BehindWindowBackground> {
     // Échec (fichier absent, illisible, format non supporté) : la nuit reste
     // affichée, et la clé en attente empêche de réessayer en boucle.
     if (loaded == null) return;
-    final WindowBackdrop? previous = _cache;
-    _cache = loaded;
-    if (mounted) setState(() {});
-    // L'ancienne image n'est libérée qu'après la frame qui affiche déjà la
-    // nouvelle : le shader ne doit jamais peindre une ui.Image disposée.
-    if (previous != null) {
-      WidgetsBinding.instance
-        ..addPostFrameCallback((_) => previous.dispose())
-        ..ensureVisualUpdate();
-    }
+    final WindowBackdrop? previous = _decoded.value;
+    _decoded.value = loaded;
+    // Rien ne peint avec cette poignée-là : chaque instance a la sienne.
+    previous?.dispose();
   }
 
   @override

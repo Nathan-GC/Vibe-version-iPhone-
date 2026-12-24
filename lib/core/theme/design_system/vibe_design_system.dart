@@ -30,9 +30,9 @@ abstract final class AppShapes {
   static const RoundedRectangleBorder modalTop = RoundedRectangleBorder(
     borderRadius: BorderRadius.vertical(top: Radius.circular(AppRadii.card)),
   );
-}
 
-/// Fond sombre de référence façon Spotify (`#121212`) — sert de base à
-/// [buildDarkTheme] avant application de la Vibe active (voir
-/// `global_theme.dart`/`applyVibe`), plutôt que le gris Material 3 par défaut.
-const Color kSpotifyDarkBackground = Color(0xFF121212);
+  /// Messages de bas d'écran (`SnackBar`).
+  static const RoundedRectangleBorder message = RoundedRectangleBorder(
+    borderRadius: BorderRadius.all(Radius.circular(12)),
+  );
+}

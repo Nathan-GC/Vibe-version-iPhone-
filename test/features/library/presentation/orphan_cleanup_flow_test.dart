@@ -133,7 +133,7 @@ void main() {
     expect(player.removed, [
       {'a'}
     ]);
-    expect(find.text('1 titre(s) gardé(s) : ils sont maintenant dans une playlist.'), findsOneWidget);
+    expect(find.text('1 titre gardé : maintenant dans une playlist.'), findsOneWidget);
   });
 
   testWidgets('page left during the deletion: no error, the player drops the deleted tracks', (tester) async {

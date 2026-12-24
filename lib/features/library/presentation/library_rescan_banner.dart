@@ -6,7 +6,7 @@ import '../data/library_rescan_service.dart';
 
 /// Bannière discrète affichée en haut de la Bibliothèque pendant le nouveau scan
 /// des métadonnées (voir [LibraryRescanService]) : « Mise à jour des
-/// métadonnées : 120 / 470 » + barre de progression. Invisible hors passe.
+/// infos : 120 / 470 » + barre de progression. Invisible hors passe.
 class LibraryRescanBanner extends ConsumerWidget {
   const LibraryRescanBanner({super.key});
 
@@ -21,13 +21,13 @@ class LibraryRescanBanner extends ConsumerWidget {
       child: Semantics(
         // Lu d'un bloc et annoncé quand il change, sans que le lecteur d'écran
         // ne lise séparément le texte et la barre.
-        label: 'Mise à jour des métadonnées : ${progress.done} titres sur ${progress.total}',
+        label: 'Mise à jour des infos : ${progress.done} titres sur ${progress.total}',
         liveRegion: true,
         excludeSemantics: true,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text('Mise à jour des métadonnées : ${progress.done} / ${progress.total}', style: textTheme.bodySmall),
+            Text('Mise à jour des infos : ${progress.done} / ${progress.total}', style: textTheme.bodySmall),
             const SizedBox(height: 4),
             LinearProgressIndicator(value: progress.total == 0 ? null : progress.done / progress.total),
           ],

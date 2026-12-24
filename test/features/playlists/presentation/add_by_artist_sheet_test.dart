@@ -4,6 +4,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:playlist_app/core/shared/widgets/fast_scrollbar.dart';
+import 'package:playlist_app/core/shared/widgets/state_message.dart';
+import 'package:playlist_app/core/shared/widgets/track_cover.dart';
 import 'package:playlist_app/core/storage/database/app_database.dart';
 import 'package:playlist_app/core/storage/database/database_provider.dart';
 import 'package:playlist_app/core/storage/database/track_repository.dart';
@@ -86,6 +88,45 @@ void main() {
 
     await teardownTree(tester);
   });
+
+  testWidgets('each artist shows a cover instead of a silhouette', (tester) async {
+    await openSheet(tester);
+
+    expect(find.byType(TrackCover), findsNWidgets(2));
+    expect(find.byType(CircleAvatar), findsNothing);
+    await tester.enterText(find.byType(TextField), 'zzz');
+    await tester.pumpAndSettle();
+    expect(find.widgetWithText(StateMessage, 'Aucun artiste trouvé.'), findsOneWidget);
+
+    await teardownTree(tester);
+  });
+
+  for (final double scale in const [1, 2]) {
+    testWidgets('long artist name, text x$scale on 360 x 640: no overflow', (tester) async {
+      tester.view.physicalSize = const Size(360, 640);
+      tester.view.devicePixelRatio = 1;
+      tester.platformDispatcher.textScaleFactorTestValue = scale;
+      addTearDown(tester.view.reset);
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      await tester.runAsync(() => TrackRepository(db).upsertTrack(ScannedTrack(
+            id: 'long',
+            title: 'long',
+            album: '',
+            primaryArtist: 'Un artiste interminable ' * 5,
+            artists: ['Un artiste interminable ' * 5],
+            filePath: '/music/long.mp3',
+            durationMs: 180000,
+            requiresUserReview: false,
+            trimStartMs: 0,
+            trimEndMs: 0,
+          )));
+      await openSheet(tester);
+      await tester.enterText(find.byType(TextField), 'interminable');
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      await teardownTree(tester);
+    });
+  }
 
   testWidgets('adds the artist in release order, search ignoring accents and punctuation', (tester) async {
     await tester.runAsync(() async {
@@ -244,7 +285,7 @@ void main() {
 
     expect(find.text('open'), findsOneWidget);
     expect(find.byType(BottomSheet), findsNothing);
-    expect(find.text('3 morceau(x) de Gros ajouté(s).'), findsOneWidget);
+    expect(find.text('Gros : 3 titres ajoutés.'), findsOneWidget);
 
     await teardownTree(tester);
   });
@@ -265,7 +306,7 @@ void main() {
     await settleWrite(tester);
     await tester.tap(find.text('Gros'));
     await settleWrite(tester);
-    expect(find.text('3 morceau(x) de Gros ajouté(s).'), findsOneWidget);
+    expect(find.text('Gros : 3 titres ajoutés.'), findsOneWidget);
 
     await teardownTree(tester);
   });

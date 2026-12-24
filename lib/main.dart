@@ -90,6 +90,9 @@ Future<void> main() async {
         androidNotificationChannelId: 'com.vibeplayer.app.channel.audio',
         androidNotificationChannelName: 'Lecture audio',
         androidNotificationOngoing: true,
+        // Une silhouette : Android ne garde que les contours d'une icône de
+        // notification, celle de l'app y devenait un carré plein.
+        androidNotificationIcon: 'drawable/ic_stat_vibe',
         notificationColor: Color(0xFF673AB7),
         artDownscaleWidth: 512,
         artDownscaleHeight: 512,

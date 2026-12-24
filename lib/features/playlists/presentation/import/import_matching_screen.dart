@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../core/diagnostics/error_journal.dart';
+import '../../../../core/shared/text/french_count.dart';
 import '../../../../core/shared/widgets/blacklisted_import_dialog.dart';
 import '../../../../core/shared/widgets/local_track_picker_sheet.dart';
 import '../../../../core/storage/database/app_database.dart';
@@ -120,7 +121,7 @@ class _ImportMatchingScreenState extends ConsumerState<ImportMatchingScreen> {
     }
     if (_usedElsewhere(entry.index).contains(imported.id)) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Ce morceau est déjà associé à un autre titre de la playlist.')),
+        const SnackBar(content: Text('Ce fichier est déjà associé à un autre titre de la playlist.')),
       );
       return;
     }
@@ -173,17 +174,18 @@ class _ImportMatchingScreenState extends ConsumerState<ImportMatchingScreen> {
           itemBuilder: (context, i) {
             if (i == 0) {
               return Card(
+                margin: EdgeInsets.zero,
                 child: Padding(
                   padding: const EdgeInsets.all(16),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text('« ${widget.playlistTitle} » — $total titre${total > 1 ? 's' : ''}',
+                      Text('« ${widget.playlistTitle} » — ${countOf(total, 'titre')}',
                           style: Theme.of(context).textTheme.titleMedium),
                       const SizedBox(height: 8),
                       Text(
-                        '${widget.plan.autoMatchedCount} associé(s) automatiquement. '
-                        '${_review.length} titre(s) à vérifier ci-dessous.',
+                        '${countOf(widget.plan.autoMatchedCount, 'titre associé')} automatiquement, '
+                        '${_review.length} à vérifier ci-dessous.',
                       ),
                       const SizedBox(height: 8),
                       Text(
@@ -217,8 +219,8 @@ class _ImportMatchingScreenState extends ConsumerState<ImportMatchingScreen> {
             child: FilledButton.icon(
               icon: const Icon(Icons.playlist_add_check),
               label: Text(
-                'Importer · $linked associé${linked > 1 ? 's' : ''}'
-                '${missing > 0 ? ' · $missing grisé${missing > 1 ? 's' : ''}' : ''}',
+                'Importer · ${countOf(linked, 'associé')}'
+                '${missing > 0 ? ' · ${countOf(missing, 'grisé')}' : ''}',
               ),
               onPressed:
                   _importingIndex != null ? null : () => Navigator.of(context).pop(List<String?>.of(_resolution)),

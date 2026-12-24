@@ -12,10 +12,11 @@ import '../../../../core/diagnostics/error_journal.dart';
 import '../../../../core/identity/track_search.dart';
 import '../../../../core/navigation/open_player.dart';
 import '../../../../core/platform/gallery_image_picker.dart';
+import '../../../../core/shared/text/french_count.dart';
 import '../../../../core/shared/widgets/list_search_field.dart';
 import '../../../../core/shared/widgets/local_track_picker_sheet.dart';
 import '../../../../core/shared/widgets/mini_player.dart';
-import '../../../../core/shared/widgets/playlist_card.dart' show playlistCountLabel;
+import '../../../../core/shared/widgets/state_message.dart';
 import '../../../../core/shared/widgets/track_actions_sheet.dart';
 import '../../../../core/storage/database/app_database.dart';
 import '../../../../core/storage/database/track_repository.dart';
@@ -80,6 +81,11 @@ class _PlaylistEditorScreenState extends ConsumerState<PlaylistEditorScreen> {
   final ScrollController _scrollController = ScrollController();
   final ScrollController _reorderScrollController = ScrollController();
 
+  /// Le nom écrit dans l'en-tête a défilé hors de vue : la barre le reprend.
+  final GlobalKey _headerKey = GlobalKey();
+  final GlobalKey _nameKey = GlobalKey();
+  final ValueNotifier<bool> _nameGone = ValueNotifier(false);
+
   String get _id => widget.playlistId;
 
   static List<String> _keys(List<PlaylistEditorEntry> entries) => [for (final entry in entries) entry.key];
@@ -88,7 +94,7 @@ class _PlaylistEditorScreenState extends ConsumerState<PlaylistEditorScreen> {
 
   bool get _reordered => _localOrder != null && !listEquals(_keys(_localOrder!), _savedKeys);
 
-  /// Ordre modifié, titre au contour ambre (placement en attente) ou ajouté
+  /// Ordre modifié, titre au contour coloré (placement en attente) ou ajouté
   /// depuis le dernier enregistrement.
   bool get _hasUnsaved =>
       _reordered || (_localOrder?.any((entry) => entry.isPendingPlacement || entry.addedSinceSave) ?? false);
@@ -105,6 +111,7 @@ class _PlaylistEditorScreenState extends ConsumerState<PlaylistEditorScreen> {
     _searchController.dispose();
     _scrollController.dispose();
     _reorderScrollController.dispose();
+    _nameGone.dispose();
     super.dispose();
   }
 
@@ -225,7 +232,7 @@ class _PlaylistEditorScreenState extends ConsumerState<PlaylistEditorScreen> {
     }
   }
 
-  /// Complet (les titres ambre sont considérés bien placés) ou partiel (ils le
+  /// Complet (les titres entourés sont considérés bien placés) ou partiel (ils le
   /// restent), puis sortie.
   Future<void> _saveAndLeave(VoidCallback leave, {required bool keepPending}) async {
     if (await _save(keepPending: keepPending) && mounted) leave();
@@ -422,18 +429,64 @@ class _PlaylistEditorScreenState extends ConsumerState<PlaylistEditorScreen> {
 
   // --- Affichage ---------------------------------------------------------
 
+  /// Seule la liste compte, pas la ligne d'actions qu'elle contient.
+  bool _trackScroll(ScrollMetrics metrics, int depth) {
+    final RenderBox? header = _headerKey.currentContext?.findRenderObject() as RenderBox?;
+    final RenderBox? name = _nameKey.currentContext?.findRenderObject() as RenderBox?;
+    if (depth == 0 && header != null && name != null && name.hasSize) {
+      _nameGone.value = metrics.pixels >= name.localToGlobal(Offset(0, name.size.height), ancestor: header).dy;
+    }
+    return false;
+  }
+
+  /// Le nom dans la barre : seulement quand l'en-tête ne le montre pas.
+  Widget _barTitle(Playlist? playlist, {required bool tabbed}) {
+    if (_smartReorder) return const Text('Réorganisation');
+    // Sous [DefaultTabController] : le contexte de l'écran ne le voit pas.
+    return Builder(
+      builder: (context) {
+        final TabController tabs = DefaultTabController.of(context);
+        return ListenableBuilder(
+          listenable: Listenable.merge([_nameGone, tabs]),
+          builder: (context, _) {
+            final bool headerShown = _localOrder != null && _query.trim().isEmpty && !(tabbed && tabs.index == 1);
+            // Pendant le chargement, rien : le nom n'apparaîtrait qu'un instant.
+            final bool shown = (_localOrder != null || _loadFailed) && (!headerShown || _nameGone.value);
+            return AnimatedOpacity(
+              opacity: shown ? 1 : 0,
+              duration: const Duration(milliseconds: 200),
+              child: Text(playlist?.title ?? '', maxLines: 1, overflow: TextOverflow.ellipsis),
+            );
+          },
+        );
+      },
+    );
+  }
+
   Widget _header(Playlist playlist, List<PlaylistEditorEntry> list) {
     final bool isArtist = playlist.artistKey != null;
     final bool system = isSystemPlaylist(playlist);
     final int hidden = list.where(_isHidden).length;
     final int missing = list.where((entry) => entry.isMissing).length;
+    final List<Track> readable = [
+      for (final PlaylistEditorEntry entry in list)
+        if (entry.track != null && !entry.hidden) entry.track!,
+    ];
+    final int seconds = readable.fold(0, (sum, track) => sum + track.durationSeconds);
     final String s = missing > 1 ? 's' : '';
     return Column(
+      key: _headerKey,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         PlaylistEditorHeader(
           playlist: playlist,
-          countLabel: '${playlistCountLabel(list)}${hidden > 0 ? ' · $hidden masqué${hidden > 1 ? 's' : ''}' : ''}',
+          nameKey: _nameKey,
+          countLabel: [
+            countOf(readable.length, 'titre'),
+            if (seconds > 0) _durationLabel(seconds),
+            if (hidden > 0) countOf(hidden, 'masqué'),
+            if (missing > 0) countOf(missing, 'introuvable'),
+          ].join(' · '),
           onVibe: () => context.push(PlaylistEditorScreen.locationFor(_id, page: 'vibe')),
           onChangeCover: _pickCoverImage,
           onExport: () => _export(playlist),
@@ -457,11 +510,17 @@ class _PlaylistEditorScreenState extends ConsumerState<PlaylistEditorScreen> {
     );
   }
 
+  /// « 48 min », « 1 h 05 ».
+  static String _durationLabel(int seconds) {
+    final int minutes = (seconds / 60).ceil();
+    return minutes < 60 ? '$minutes min' : '${minutes ~/ 60} h ${'${minutes % 60}'.padLeft(2, '0')}';
+  }
+
   String _emptyMessage({required bool searching, required bool isArtist}) {
     if (searching) return 'Aucun titre ne correspond à cette recherche.';
     if (isArtist) return 'Aucun titre de cet artiste dans ta bibliothèque.';
     if (_id == kAllImportedPlaylistId) return 'Aucun titre pour l\'instant : ta musique importée arrivera ici.';
-    return 'Playlist vide — utilise « Ajouter par artiste » ci-dessus pour lui ajouter des morceaux.';
+    return 'Playlist vide : ajoute-lui des titres avec « Ajouter par artiste ».';
   }
 
   Widget _trackList(Playlist? playlist, List<PlaylistEditorEntry> list, _Playing playing) {
@@ -471,7 +530,7 @@ class _PlaylistEditorScreenState extends ConsumerState<PlaylistEditorScreen> {
     bool matches(PlaylistEditorEntry entry) =>
         search(entry.title, entry.track?.artists ?? [entry.missing!.artist], entry.track?.album ?? '');
 
-    return EditorTrackList(
+    final Widget page = EditorTrackList(
       controller: _scrollController,
       // Replié pendant une recherche : clavier ouvert, il ne laissait voir que
       // trois résultats.
@@ -495,6 +554,15 @@ class _PlaylistEditorScreenState extends ConsumerState<PlaylistEditorScreen> {
       onLongPress: (entry) => _openActions(entry, isArtist: isArtist),
       onShow: (entry) => _setHidden(entry, false),
     );
+    // Les deux : au défilement, et quand la liste change de taille ou revient à
+    // l'écran sans avoir bougé (onglet, recherche).
+    return NotificationListener<ScrollMetricsNotification>(
+      onNotification: (notification) => _trackScroll(notification.metrics, notification.depth),
+      child: NotificationListener<ScrollUpdateNotification>(
+        onNotification: (notification) => _trackScroll(notification.metrics, notification.depth),
+        child: page,
+      ),
+    );
   }
 
   @override
@@ -514,19 +582,7 @@ class _PlaylistEditorScreenState extends ConsumerState<PlaylistEditorScreen> {
     final Widget body;
     if (list == null) {
       body = _loadFailed
-          ? Center(
-              child: Padding(
-                padding: const EdgeInsets.all(AppSpacing.m),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    const Text('Impossible de lire cette playlist.', textAlign: TextAlign.center),
-                    const SizedBox(height: AppSpacing.m),
-                    FilledButton(onPressed: _retry, child: const Text('Réessayer')),
-                  ],
-                ),
-              ),
-            )
+          ? Center(child: StateMessage.error('Impossible de lire cette playlist.', onRetry: _retry))
           : const Center(child: CircularProgressIndicator());
     } else if (_smartReorder) {
       body = EditorSmartReorder(
@@ -559,7 +615,7 @@ class _PlaylistEditorScreenState extends ConsumerState<PlaylistEditorScreen> {
         length: 2,
         child: Scaffold(
           appBar: AppBar(
-            title: Text(_smartReorder ? 'Réorganisation' : playlist?.title ?? ''),
+            title: _barTitle(playlist, tabbed: tabbed),
             actions: [
               // Texte plafonné comme le titre de la barre : à 200 %, le bouton
               // poussait la barre hors de l'écran.

@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -175,6 +177,28 @@ void main() {
 
     expect(find.text('Pas de réponse du catalogue en ligne.'), findsNothing);
     expect(find.text('Titres les plus connus'), findsOneWidget);
+    await h.teardown(tester);
+  });
+
+  testWidgets('the header keeps the genre and picture, not the copyright line', (tester) async {
+    h.itunes.search = jsonEncode({
+      'results': [
+        {
+          'artistName': 'Queen',
+          'primaryGenreName': 'Rock',
+          'collectionName': 'A Night at the Opera',
+          'collectionId': 1,
+          'artworkUrl100': 'https://e/100x100bb.jpg',
+          'copyright': '℗ 1975 Queen Productions',
+        },
+      ],
+    });
+    await pumpFiche(tester, realCatalog: true);
+
+    final Finder header = find.widgetWithText(Chip, 'Rock');
+    expect(header, findsOneWidget);
+    // Seul l'album de la discographie nomme encore son label.
+    expect(find.textContaining('Queen Productions'), findsOneWidget);
     await h.teardown(tester);
   });
 

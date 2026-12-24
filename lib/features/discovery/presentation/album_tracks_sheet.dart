@@ -6,6 +6,7 @@ import '../../../core/platform/app_platform.dart';
 import '../../../core/shared/widgets/add_to_playlist_sheet.dart';
 import '../../../core/shared/widgets/fast_scrollbar.dart';
 import '../../../core/shared/widgets/online_track_row.dart';
+import '../../../core/shared/widgets/state_message.dart';
 import '../../../core/shared/widgets/track_cover.dart';
 import '../../../core/shared/widgets/track_row.dart';
 import '../../../core/storage/database/app_database.dart';
@@ -82,14 +83,14 @@ class AlbumTracksSheet extends ConsumerWidget {
           ),
           Flexible(
             child: collectionId == null
-                ? const Padding(padding: EdgeInsets.all(24), child: Text('Album incomplet.'))
+                ? const StateMessage(message: 'Cet album est incomplet dans le catalogue en ligne.')
                 : Consumer(
                     builder: (context, ref, _) {
                       final tracks = ref.watch(albumTracksProvider(collectionId));
                       return tracks.when(
                         skipLoadingOnRefresh: !tracks.hasError,
                         data: (data) => data.isEmpty
-                            ? const Padding(padding: EdgeInsets.all(24), child: Text('Aucun morceau trouvé.'))
+                            ? const StateMessage(message: 'Aucun titre trouvé pour cet album.')
                             : FastScrollbar(
                                 controller: scrollController,
                                 child: ListView.builder(

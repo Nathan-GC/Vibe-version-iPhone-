@@ -18,3 +18,7 @@ void openPlayer(BuildContext context, WidgetRef ref) {
   if (pages.hasClients) pages.jumpToPage(0);
   context.go('/player');
 }
+
+/// De la liste de lecture au lecteur, sans quitter l'onglet.
+void closeQueue(PageController pages) =>
+    pages.animateToPage(0, duration: const Duration(milliseconds: 250), curve: Curves.easeInOut);

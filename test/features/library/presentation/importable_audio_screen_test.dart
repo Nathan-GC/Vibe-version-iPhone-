@@ -198,7 +198,7 @@ void main() {
     final ValueNotifier<Object?> result = await pumpScreen(tester, _FakeFinder(const []));
 
     expect(find.text('Aucun nouveau fichier audio sur le téléphone.'), findsOneWidget);
-    expect(find.byType(FilledButton), findsNothing);
+    expect(find.textContaining('Importer ('), findsNothing);
     expect(find.text('Parcourir les dossiers…'), findsOneWidget);
 
     await tester.tap(find.text('Parcourir les dossiers…'));
@@ -318,7 +318,7 @@ void main() {
       await tester.tap(find.text('Importer (1)'));
       await settle();
 
-      expect(find.textContaining('1 importé(s)'), findsOneWidget);
+      expect(find.textContaining('1 titre importé'), findsOneWidget);
       expect(find.text('Enrichissement 1 / 1...'), findsOneWidget);
       expect(find.widgetWithText(TextButton, 'Arrêter'), findsOneWidget);
       expect(find.byType(LinearProgressIndicator), findsOneWidget);

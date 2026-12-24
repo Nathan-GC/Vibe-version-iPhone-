@@ -40,11 +40,13 @@ class _ProgressSliderState extends ConsumerState<ProgressSlider> {
             activeTrackColor: widget.color,
             thumbColor: widget.color,
             overlayColor: widget.color.withValues(alpha: 0.2),
-            inactiveTrackColor: widget.color.withValues(alpha: 0.25),
+            inactiveTrackColor: widget.color.withValues(alpha: 0.35),
           ),
           child: Slider(
             value: valueMs,
             max: maxMs,
+            semanticFormatterCallback: (value) =>
+                '${_format(Duration(milliseconds: value.round()))} sur ${_format(duration)}',
             onChanged: (value) => setState(() => _dragValueMs = value),
             onChangeEnd: (value) {
               VibeHapticService.trigger(context, VibeInteraction.seek);
@@ -53,22 +55,25 @@ class _ProgressSliderState extends ConsumerState<ProgressSlider> {
             },
           ),
         ),
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16),
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              // QA Section 2.B : explicitement teintées à `widget.color`
-              // (vibe.accentColor) — laissées au style ambiant par défaut,
-              // elles restaient illisibles sur les Vibes sombres (ex. Space,
-              // New OLED) dont le thème Material de base n'a pas de rapport
-              // avec la palette de la Vibe active.
-              Text(
-                _format(Duration(milliseconds: valueMs.round())),
-                style: Theme.of(context).textTheme.bodySmall?.copyWith(color: widget.color),
-              ),
-              Text(_format(duration), style: Theme.of(context).textTheme.bodySmall?.copyWith(color: widget.color)),
-            ],
+        // Les deux temps sont déjà dits par le curseur.
+        ExcludeSemantics(
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                // QA Section 2.B : explicitement teintées à `widget.color`
+                // (vibe.accentColor) — laissées au style ambiant par défaut,
+                // elles restaient illisibles sur les Vibes sombres (ex. Space,
+                // New OLED) dont le thème Material de base n'a pas de rapport
+                // avec la palette de la Vibe active.
+                Text(
+                  _format(Duration(milliseconds: valueMs.round())),
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(color: widget.color),
+                ),
+                Text(_format(duration), style: Theme.of(context).textTheme.bodySmall?.copyWith(color: widget.color)),
+              ],
+            ),
           ),
         ),
       ],

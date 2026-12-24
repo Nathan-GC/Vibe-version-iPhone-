@@ -18,7 +18,7 @@ void main() {
   testWidgets('hidden outside a pass', (tester) async {
     await pump(tester);
 
-    expect(find.textContaining('Mise à jour des métadonnées'), findsNothing);
+    expect(find.textContaining('Mise à jour des infos'), findsNothing);
     expect(find.byType(LinearProgressIndicator), findsNothing);
   });
 
@@ -28,14 +28,14 @@ void main() {
     container.read(libraryRescanProgressProvider.notifier).set((done: 120, total: 470));
     await tester.pump();
 
-    expect(find.text('Mise à jour des métadonnées : 120 / 470'), findsOneWidget);
+    expect(find.text('Mise à jour des infos : 120 / 470'), findsOneWidget);
     expect(
         tester.widget<LinearProgressIndicator>(find.byType(LinearProgressIndicator)).value, closeTo(120 / 470, 1e-9));
-    expect(find.bySemanticsLabel('Mise à jour des métadonnées : 120 titres sur 470'), findsOneWidget);
+    expect(find.bySemanticsLabel('Mise à jour des infos : 120 titres sur 470'), findsOneWidget);
 
     container.read(libraryRescanProgressProvider.notifier).set(null);
     await tester.pump();
 
-    expect(find.textContaining('Mise à jour des métadonnées'), findsNothing);
+    expect(find.textContaining('Mise à jour des infos'), findsNothing);
   });
 }

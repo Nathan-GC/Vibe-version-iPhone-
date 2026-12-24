@@ -72,6 +72,21 @@ class DriftArtistRepository implements ArtistRepository {
     return [for (final row in await query.get()) row.read(_db.trackArtists.artistName)!];
   }
 
+  /// (écriture d'artiste, pochette), de l'ajout le plus ancien au plus récent :
+  /// rangées dans une table, la dernière gagne. Une requête pour toute la liste.
+  /// Sans les adresses web, jamais affichées (voir `localCoverImage`).
+  Future<List<(String, String)>> _coversOldestFirst() async {
+    final query = _db.selectOnly(_db.trackArtists).join([
+      innerJoin(_db.tracks, _db.tracks.id.equalsExp(_db.trackArtists.trackId), useColumns: false),
+    ])
+      ..addColumns([_db.trackArtists.artistName, _db.tracks.coverArtPath])
+      ..where(_db.tracks.coverArtPath.equals('').not() & _db.tracks.coverArtPath.like('http%').not())
+      ..orderBy([OrderingTerm.asc(_db.tracks.createdAt), OrderingTerm.asc(_db.tracks.id)]);
+    return [
+      for (final row in await query.get()) (row.read(_db.trackArtists.artistName)!, row.read(_db.tracks.coverArtPath)!),
+    ];
+  }
+
   List<Track> _filterTracks(List<Track> tracks, ArtistFilter filter) {
     switch (filter) {
       case ArtistFilter.all:
@@ -131,12 +146,18 @@ class DriftArtistRepository implements ArtistRepository {
       trackIdsByKey.putIfAbsent(key, () => {}).add(row.read(_db.trackArtists.trackId)!);
     }
 
+    final Map<String, String> coverByKey = {
+      for (final (String name, String cover) in await _coversOldestFirst())
+        ArtistNameNormalizer.normalizeForGrouping(name): cover,
+    };
+
     final List<PlaylistArtistCandidate> result = [
       for (final MapEntry<String, Set<String>> entry in trackIdsByKey.entries)
         PlaylistArtistCandidate(
           artistName: canonicalByKey[entry.key]!,
           totalTracks: entry.value.length,
           missingTracks: entry.value.where((id) => !inPlaylist.contains(id)).length,
+          coverArtPath: coverByKey[entry.key] ?? '',
         ),
     ];
     return sortedFolded(result, (c) => c.artistName);
@@ -149,11 +170,18 @@ class DriftArtistRepository implements ArtistRepository {
       ..addColumns([_db.trackArtists.artistName, countExp])
       ..groupBy([_db.trackArtists.artistName]);
     final List<TypedResult> rows = await query.get();
+    final Map<String, String> covers = {
+      for (final (String name, String cover) in await _coversOldestFirst()) name: cover
+    };
 
     return sortedFolded(
       [
         for (final row in rows)
-          ArtistTrackCount(artistName: row.read(_db.trackArtists.artistName)!, trackCount: row.read(countExp) ?? 0),
+          ArtistTrackCount(
+            artistName: row.read(_db.trackArtists.artistName)!,
+            trackCount: row.read(countExp) ?? 0,
+            coverArtPath: covers[row.read(_db.trackArtists.artistName)!] ?? '',
+          ),
       ],
       (a) => a.artistName,
     );

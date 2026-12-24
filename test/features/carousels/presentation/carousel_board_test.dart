@@ -1,6 +1,8 @@
 import 'package:flutter/gestures.dart' show kLongPressTimeout;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:playlist_app/features/carousels/presentation/carousel_board.dart';
 import 'package:playlist_app/core/shared/widgets/playlist_card.dart';
 import 'package:playlist_app/core/storage/database/app_database.dart';
 
@@ -25,6 +27,22 @@ void main() {
           .widget<IconButton>(find.ancestor(of: find.byTooltip(tooltip), matching: find.byType(IconButton)))
           .onPressed !=
       null;
+
+  testWidgets('a header comes before the carousels, even when there is none', (tester) async {
+    await h.pump(
+      tester,
+      screen: CarouselBoard(
+        kind: CarouselKind.artists,
+        header: const Text('EN-TÊTE'),
+        entriesOf: (ref, id, {required editing}) => const AsyncValue.data([]),
+        onAdd: (context, carousel) async {},
+        createHint: '',
+        emptyState: const Text('VIDE'),
+      ),
+    );
+    expect(tester.getTopLeft(find.text('EN-TÊTE')).dy, lessThan(tester.getTopLeft(find.text('VIDE')).dy));
+    await h.teardown(tester);
+  });
 
   testWidgets('tap plays the playlist, long press opens the editor', (tester) async {
     await h.playlist('a', 'Alpha', tracks: 2);
@@ -346,7 +364,8 @@ void main() {
     expect(find.textContaining('Par '), findsNothing);
     expect(find.textContaining('v1'), findsNothing);
     expect(find.byType(ListTile), findsNothing);
-    expect(find.text('1 titre'), findsOneWidget);
+    // La tuile « Bibliothèque » compte aussi : on regarde la carte.
+    expect(find.descendant(of: find.byType(PlaylistCard), matching: find.text('1 titre')), findsOneWidget);
     await h.teardown(tester);
   });
 

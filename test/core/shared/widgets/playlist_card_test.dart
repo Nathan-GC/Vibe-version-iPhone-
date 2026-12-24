@@ -76,6 +76,29 @@ void main() {
     expect(find.byIcon(Icons.queue_music), findsNothing);
   });
 
+  testWidgets('a long name takes two lines, its subtitle right below', (tester) async {
+    final Playlist long = playlist.copyWith(title: 'Tous les titres importés depuis longtemps');
+    await pump(tester, const PlaylistSummary(visible: 1), shown: long);
+    final Finder title = find.text(long.title);
+    expect(tester.getSize(title).height, 2 * 20);
+    expect(tester.getTopLeft(find.text('1 titre')).dy, tester.getBottomLeft(title).dy + 2);
+
+    await pump(tester, const PlaylistSummary(visible: 1));
+    expect(tester.getSize(find.text('P')).height, 20);
+    expect(tester.getTopLeft(find.text('1 titre')).dy, tester.getBottomLeft(find.text('P')).dy + 2);
+  });
+
+  // Titres : 16 × 1,25 par ligne ; sous-titre : 12 × 1,35.
+  testWidgets('announced height: two title lines, one subtitle line, two in large text', (tester) async {
+    Future<double> height(double textScale) async {
+      await pump(tester, null, textScale: textScale);
+      return tester.getSize(find.byType(PlaylistCard)).height;
+    }
+
+    expect(await height(1), 152 + 8 + 2 + 2 * 20 + 17);
+    expect(await height(2), 152 + 8 + 2 + 2 * 40 + 2 * 33);
+  });
+
   testWidgets('height follows the text scale: no overflow at 200 %', (tester) async {
     await pump(tester, const PlaylistSummary(visible: 1, missing: 1), textScale: 2);
     expect(tester.takeException(), isNull);

@@ -124,7 +124,7 @@ void main() {
     await tester.runAsync(() => h.ordinary(3));
     await h.pump(tester);
     await h.drag(tester, 'Track 2', -1);
-    await h.tap(tester, find.widgetWithText(OutlinedButton, 'Exporter'));
+    await h.tap(tester, find.widgetWithText(ActionChip, 'Exporter'));
     expect(find.text('Attention, vous n\'avez pas enregistré'), findsOneWidget);
     expect(find.text('Fichier Vibe (.json)'), findsNothing);
     await h.tap(tester, find.widgetWithText(TextButton, choice).last);

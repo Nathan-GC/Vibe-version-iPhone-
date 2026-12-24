@@ -30,6 +30,7 @@ class TrackActionsSheet extends ConsumerWidget {
     this.showChangeCategory = false,
     this.isHidden = false,
     this.onToggleHidden,
+    this.onEnrichAgain,
   });
 
   final Track track;
@@ -56,6 +57,9 @@ class TrackActionsSheet extends ConsumerWidget {
   final bool isHidden;
   final VoidCallback? onToggleHidden;
 
+  /// « Enrichir à nouveau » : la Bibliothèque seule, pour un titre déjà enrichi.
+  final VoidCallback? onEnrichAgain;
+
   static Future<void> show(
     BuildContext context,
     Track track, {
@@ -64,6 +68,7 @@ class TrackActionsSheet extends ConsumerWidget {
     bool showChangeCategory = false,
     bool isHidden = false,
     VoidCallback? onToggleHidden,
+    VoidCallback? onEnrichAgain,
   }) {
     return showModalBottomSheet<void>(
       context: context,
@@ -81,6 +86,7 @@ class TrackActionsSheet extends ConsumerWidget {
         showChangeCategory: showChangeCategory,
         isHidden: isHidden,
         onToggleHidden: onToggleHidden,
+        onEnrichAgain: onEnrichAgain,
       ),
     );
   }
@@ -178,9 +184,18 @@ class TrackActionsSheet extends ConsumerWidget {
           children: [
             ListTile(
               leading: const Icon(Icons.edit_outlined),
-              title: const Text('Modifier les métadonnées'),
+              title: const Text('Modifier les infos'),
               onTap: () => _editMetadata(context),
             ),
+            if (onEnrichAgain != null)
+              ListTile(
+                leading: const Icon(Icons.auto_awesome_outlined),
+                title: const Text('Enrichir à nouveau'),
+                onTap: () {
+                  Navigator.of(context).pop();
+                  onEnrichAgain!();
+                },
+              ),
             if (showChangeCategory)
               ListTile(
                 leading: const Icon(Icons.swap_horiz),
@@ -219,8 +234,10 @@ class TrackActionsSheet extends ConsumerWidget {
               onTap: () => _togglePreview(context, ref),
             ),
             ListTile(
-              leading: const Icon(Icons.delete_outline, color: Colors.redAccent),
-              title: const Text('Supprimer le fichier de l\'appareil', style: TextStyle(color: Colors.redAccent)),
+              leading: const Icon(Icons.delete_outline),
+              title: const Text('Supprimer le fichier de l\'appareil'),
+              iconColor: Theme.of(context).colorScheme.error,
+              textColor: Theme.of(context).colorScheme.error,
               onTap: () => _deleteAudioFile(context, ref),
             ),
           ],

@@ -80,7 +80,7 @@ void main() {
 
   testWidgets('no track: the message, no scrollbar', (tester) async {
     await openSheet(tester, 0);
-    expect(find.text('Aucun morceau trouvé.'), findsOneWidget);
+    expect(find.text('Aucun titre trouvé pour cet album.'), findsOneWidget);
     expect(find.byType(RawScrollbar), findsNothing);
     expect(tester.takeException(), isNull);
   });

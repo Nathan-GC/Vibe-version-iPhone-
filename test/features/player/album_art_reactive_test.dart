@@ -4,7 +4,7 @@ import 'package:playlist_app/features/player/widgets/album_art_reactive.dart';
 
 void main() {
   Widget harness(String? imagePath) => MaterialApp(
-        home: Scaffold(body: AlbumArtReactive(imagePath: imagePath, semanticLabel: 'Pochette de Halo')),
+        home: Scaffold(body: AlbumArtReactive(imagePath: imagePath, size: 280, semanticLabel: 'Pochette de Halo')),
       );
 
   testWidgets('a track without cover exposes a named placeholder to TalkBack', (tester) async {

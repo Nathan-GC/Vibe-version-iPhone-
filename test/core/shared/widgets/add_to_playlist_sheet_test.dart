@@ -1,9 +1,12 @@
 import 'package:drift/drift.dart' show OrderingTerm, Value;
 import 'package:drift/native.dart';
+import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:playlist_app/core/shared/widgets/add_to_playlist_sheet.dart';
+import 'package:playlist_app/core/shared/widgets/playlist_cover_image.dart';
+import 'package:playlist_app/core/shared/widgets/playlist_list_sheet.dart';
 import 'package:playlist_app/core/storage/database/app_database.dart';
 import 'package:playlist_app/core/storage/database/database_provider.dart';
 import 'package:playlist_app/core/storage/database/track_repository.dart';
@@ -153,11 +156,26 @@ void main() {
         tester.widgetList<ListTile>(find.byType(ListTile)).map((tile) => (tile.title! as Text).data!).toList();
     expect(titles(), isNot(contains('Liste 39')));
     await dragThumbToBottom(tester);
-    // La longueur d'une liste paresseuse est estimée : un second coup finit la course.
-    final Rect list = tester.getRect(find.byType(RawScrollbar));
-    await tester.dragFrom(Offset(list.right - 4, list.bottom - 20), Offset(0, list.height));
-    await tester.pumpAndSettle();
     expect(titles(), contains('Liste 39'));
+    await dispose(tester);
+  });
+
+  testWidgets('from 12 playlists on, a search finds the one to add to', (tester) async {
+    await tester.runAsync(() async {
+      for (int i = 0; i < 12; i++) {
+        await db.into(db.playlists).insert(PlaylistsCompanion.insert(id: 'x$i', title: 'Liste $i'));
+      }
+    });
+    await openSheet(tester);
+
+    await tester.enterText(find.byType(TextField), 'mix');
+    await settle(tester);
+    expect(find.byType(PlaylistRow), findsOneWidget);
+    await tester.tap(find.widgetWithText(PlaylistRow, 'Mix'));
+    await settle(tester);
+
+    expect((await rows(tester)).length, 1);
+    expect(find.byType(PlaylistRow), findsNothing);
     await dispose(tester);
   });
 
@@ -200,6 +218,41 @@ void main() {
 
     await dispose(tester);
   });
+
+  testWidgets('each playlist shows its cover and number of titles, under a heading', (tester) async {
+    final SemanticsHandle semantics = tester.ensureSemantics();
+    await tester.runAsync(() => db.into(db.playlistTracks).insert(
+          PlaylistTracksCompanion.insert(playlistId: 'p', trackId: 't1', position: 0),
+        ));
+    await openSheet(tester);
+
+    Finder inMix(Finder what) => find.descendant(of: find.widgetWithText(PlaylistRow, 'Mix'), matching: what);
+    expect(inMix(find.byType(PlaylistCoverImage)), findsOneWidget);
+    expect(inMix(find.text('1 titre')), findsOneWidget);
+    expect(find.byType(CircleAvatar), findsNothing);
+    expect(tester.getSemantics(find.text('Ajouter à...')).flagsCollection.isHeader, isTrue);
+    semantics.dispose();
+    await dispose(tester);
+  });
+
+  for (final double scale in const [1, 2]) {
+    testWidgets('long playlist name, text x$scale on 360 x 640: no overflow', (tester) async {
+      tester.view.physicalSize = const Size(360, 640);
+      tester.view.devicePixelRatio = 1;
+      tester.platformDispatcher.textScaleFactorTestValue = scale;
+      addTearDown(tester.view.reset);
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      await tester.runAsync(() => db.into(db.playlists).insert(
+            PlaylistsCompanion.insert(id: 'long', title: 'Une playlist au nom interminable ' * 4),
+          ));
+      await openSheet(tester);
+      expect(tester.takeException(), isNull);
+      // Deux playlists aux noms proches se distinguent souvent par la fin.
+      final RenderParagraph name = tester.renderObject(find.textContaining('interminable', findRichText: true).last);
+      expect(name.size.height, greaterThan(1.5 * name.getMaxIntrinsicHeight(double.infinity)), reason: 'deux lignes');
+      await dispose(tester);
+    });
+  }
 
   test('truncateTitle keeps short titles and cuts long ones at 30 chars + ellipsis', () {
     expect(truncateTitle('Court'), 'Court');

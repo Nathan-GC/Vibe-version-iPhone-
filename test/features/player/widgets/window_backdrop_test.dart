@@ -51,7 +51,8 @@ void main() {
 
   group('loadWindowBackdrop', () {
     testWidgets('décode l\'image écran, la miniature et ses néons', (tester) async {
-      final File photo = File('${Directory.systemTemp.path}/vibe_window_load_${DateTime.now().microsecondsSinceEpoch}.png');
+      final File photo =
+          File('${Directory.systemTemp.path}/vibe_window_load_${DateTime.now().microsecondsSinceEpoch}.png');
       final WindowBackdrop? backdrop = await tester.runAsync<WindowBackdrop?>(() async {
         // 400×200, nuit sombre et une "enseigne" magenta à gauche.
         final PictureRecorder recorder = PictureRecorder();

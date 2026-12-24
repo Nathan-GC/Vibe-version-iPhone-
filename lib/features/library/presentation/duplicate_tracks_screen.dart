@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/audio_engine/preview_player_controller.dart';
 import '../../../core/shared/widgets/fast_scrollbar.dart';
 import '../../../core/shared/widgets/local_track_file_actions.dart';
+import '../../../core/shared/widgets/state_message.dart';
 import '../../../core/shared/widgets/track_cover.dart';
 import '../../../core/storage/database/app_database.dart';
 import '../../../core/storage/database/duplicate_track_group.dart';
@@ -25,7 +26,12 @@ class DuplicateTracksScreen extends ConsumerWidget {
       appBar: AppBar(title: const Text('Doublons détectés')),
       body: groups.when(
         data: (data) {
-          if (data.isEmpty) return const Center(child: Text('Aucun doublon — chaque morceau est unique.'));
+          if (data.isEmpty) {
+            return const Center(
+              child:
+                  StateMessage(icon: Icons.check_circle_outline, message: 'Aucun doublon : chaque titre est unique.'),
+            );
+          }
           return FastScrollbar(
             child: ListView.builder(
               itemCount: data.length,
@@ -34,7 +40,12 @@ class DuplicateTracksScreen extends ConsumerWidget {
           );
         },
         loading: () => const Center(child: CircularProgressIndicator()),
-        error: (error, _) => Center(child: Text('Erreur : $error')),
+        error: (_, __) => Center(
+          child: StateMessage.error(
+            'Ta bibliothèque n\'a pas pu être lue.',
+            onRetry: () => ref.invalidate(duplicateTrackGroupsProvider),
+          ),
+        ),
       ),
     );
   }
@@ -57,7 +68,7 @@ class _DuplicateGroupCard extends StatelessWidget {
           children: [
             Row(
               children: [
-                const Icon(Icons.warning_amber_outlined, color: Colors.amber, size: 20),
+                Icon(Icons.warning_amber_outlined, color: Theme.of(context).colorScheme.error, size: 20),
                 const SizedBox(width: 8),
                 Expanded(
                   child: Text(
@@ -155,7 +166,7 @@ class _DuplicateTrackRow extends ConsumerWidget {
             TextButton.icon(
               icon: const Icon(Icons.delete_outline, size: 18),
               label: const Text('Supprimer de l\'appareil'),
-              style: TextButton.styleFrom(foregroundColor: Colors.redAccent),
+              style: TextButton.styleFrom(foregroundColor: Theme.of(context).colorScheme.error),
               onPressed: () => _delete(context, ref),
             ),
             TextButton.icon(

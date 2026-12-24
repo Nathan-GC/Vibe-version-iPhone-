@@ -13,7 +13,7 @@ import 'package:playlist_app/features/playlists/domain/playlist_editor_entry.dar
 import 'package:playlist_app/features/playlists/domain/playlist_summary.dart';
 
 /// Copie exacte de ce que les cartes calculaient avant à partir de toutes les
-/// lignes d'une playlist (`playlistCountLabel` et `_CompositeFallback`) : la
+/// lignes d'une playlist (`playlistSummaryLabel` et `_CompositeFallback`) : la
 /// lecture groupée doit donner la même chose.
 PlaylistSummary _oldSummary(List<PlaylistEditorEntry> entries) {
   final Map<String, String> coverOfAlbum = {};

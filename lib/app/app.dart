@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/services.dart' show SystemUiOverlayStyle;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -11,9 +12,8 @@ import '../core/storage/database/database_backup.dart';
 import '../core/storage/database/database_provider.dart';
 import '../core/storage/metadata_extractor/embedded_cover_backfill.dart';
 import '../core/theme/global_theme/global_theme.dart';
+import '../core/theme/global_theme/system_bars.dart';
 import '../features/library/data/library_rescan_providers.dart';
-import '../core/theme/vibe_engine/active_vibe_provider.dart' show defaultVibeFor;
-import '../core/theme/vibe_engine/vibe_engine.dart';
 import '../features/library/data/documents_sync_controller.dart';
 import 'bootstrap.dart';
 import 'router.dart';
@@ -104,22 +104,35 @@ class _PlaylistAppState extends ConsumerState<PlaylistApp> {
   Widget build(BuildContext context) {
     final ThemeMode themeMode = ref.watch(globalThemeModeProvider);
     final Color userAccent = ref.watch(userAccentColorProvider);
-    // Identité visuelle UNIQUE de l'app : mode clair/sombre + couleur principale
-    // des Réglages, jamais la Vibe de la playlist en cours de lecture (celle-ci
-    // ne teinte que le Lecteur et sa file d'attente, voir MasterPlayerScreen).
-    final VibeVisual identity = defaultVibeFor(userAccent);
 
     return MaterialApp.router(
       title: 'Vibe',
       debugShowCheckedModeBanner: false,
       themeMode: themeMode,
-      theme: applyVibe(buildLightTheme(seedColor: userAccent), identity),
-      darkTheme: applyVibe(buildDarkTheme(seedColor: userAccent), identity),
+      // Textes de Flutter (« Copier », « Retour », lecteurs d'écran) : l'app est en
+      // français quelle que soit la langue du téléphone.
+      locale: const Locale('fr'),
+      supportedLocales: const [Locale('fr')],
+      localizationsDelegates: GlobalMaterialLocalizations.delegates,
+      // Identité visuelle UNIQUE de l'app : mode clair/sombre + couleur principale
+      // des Réglages, jamais la Vibe de la playlist en cours de lecture (celle-ci
+      // ne teinte que le Lecteur et sa file d'attente, voir MasterPlayerScreen).
+      theme: applyAccent(buildLightTheme(seedColor: userAccent), userAccent),
+      darkTheme: applyAccent(buildDarkTheme(seedColor: userAccent), userAccent),
       // Fondu lors d'un changement d'identité dans les Réglages (barre de
       // navigation, fond des cartes...). Une seule animation de thème : celle
       // de MaterialApp.
       themeAnimationDuration: const Duration(milliseconds: 800),
       themeAnimationCurve: Curves.easeInOutCubic,
+      // Icônes du système selon le thème de l'app, qui peut différer de celui du
+      // téléphone. Le Lecteur pose les siennes, selon sa Vibe.
+      builder: (context, child) {
+        final Color ground = Theme.of(context).scaffoldBackgroundColor;
+        return AnnotatedRegion<SystemUiOverlayStyle>(
+          value: systemBars(context, top: ground, bottom: ground),
+          child: child!,
+        );
+      },
       routerConfig: appRouter,
     );
   }

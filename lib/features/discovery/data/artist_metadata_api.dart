@@ -105,7 +105,7 @@ class ArtistMetadataApi {
     return _metadataApiClient.fetchCollectionTracks(collectionId, retryOnFailure: false);
   }
 
-  /// En-tête : genre de l'artiste, pochette et label de son album le plus
+  /// En-tête : genre de l'artiste et pochette de son album le plus
   /// pertinent (`musicArtist` n'en donne pas). `null` si iTunes ne connaît pas
   /// ce nom exactement.
   Future<ArtistMetadata?> fetchArtistMetadata(String artistName) async {
@@ -118,12 +118,12 @@ class ArtistMetadataApi {
       final List<OnlineAlbumResult> albums = await _artistAlbums(artistName);
       if (albums.isNotEmpty) album = albums.first;
     } catch (error, stack) {
-      // L'en-tête reste utile sans pochette ni label.
+      // L'en-tête reste utile sans pochette.
       recordError('Catalogue', error, stack);
     }
 
     final artist = await _metadataApiClient.searchArtist(artistName, retryOnFailure: false);
     return _metadataCache[artistName] =
-        artist == null ? null : ArtistMetadata(genre: artist.genre, artworkUrl: album?.artworkUrl, label: album?.label);
+        artist == null ? null : ArtistMetadata(genre: artist.genre, artworkUrl: album?.artworkUrl);
   }
 }

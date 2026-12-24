@@ -3,15 +3,18 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/diagnostics/error_journal.dart';
 import '../../../core/identity/track_search.dart';
+import '../../../core/shared/text/french_count.dart';
 import '../../../core/shared/widgets/fast_scrollbar.dart';
 import '../../../core/shared/widgets/list_search_field.dart';
+import '../../../core/shared/widgets/state_message.dart';
+import '../../../core/shared/widgets/track_cover.dart';
 import '../../../core/storage/database/track_repository.dart';
 import '../../discovery/data/artist_providers.dart';
 import '../../discovery/data/artist_repository.dart';
 import '../../discovery/domain/artist_track_count.dart';
 
 /// Fusion d'artistes — déplacée des Réglages vers la zone d'importation de
-/// la Bibliothèque (bouton sous "Importer des MP3", voir LibraryScreen) :
+/// la Bibliothèque (bouton à côté de "Importer des MP3", voir LibraryScreen) :
 /// c'est juste après un import que les doublons d'artistes apparaissent.
 ///
 /// Deux modes clairement séparés en haut d'écran :
@@ -82,7 +85,7 @@ class _ArtistFusionScreenState extends ConsumerState<ArtistFusionScreen> {
           _selected.retainAll(names);
           ref.invalidate(allArtistsWithTrackCountProvider);
         }
-        return mergedGroups == 0 ? 'Aucun doublon de casse trouvé.' : '$mergedGroups artiste(s) fusionné(s).';
+        return mergedGroups == 0 ? 'Aucun artiste en double.' : '${countOf(mergedGroups, 'artiste fusionné')}.';
       });
 
   Future<void> _rename() async {
@@ -104,7 +107,7 @@ class _ArtistFusionScreenState extends ConsumerState<ArtistFusionScreen> {
           ref.invalidate(allArtistsWithTrackCountProvider);
           _selected.clear();
         }
-        return '"$target" appliqué à ${sources.length} artiste(s).';
+        return '« $target » appliqué à ${countOf(sources.length, 'artiste')}.';
       });
 
   Future<String?> _promptForName({required String initial, required String title}) {
@@ -187,7 +190,7 @@ class _ArtistFusionScreenState extends ConsumerState<ArtistFusionScreen> {
 
     return Scaffold(
       appBar: AppBar(
-        title: Text(manual && selectedCount > 0 ? '$selectedCount sélectionné(s)' : 'Fusion d\'artistes'),
+        title: Text(manual && selectedCount > 0 ? countOf(selectedCount, 'sélectionné') : 'Fusion d\'artistes'),
         actions: [
           if (manual && selectedCount == 1)
             TextButton(onPressed: _busy ? null : _rename, child: const Text('Renommer')),
@@ -231,8 +234,8 @@ class _ArtistFusionScreenState extends ConsumerState<ArtistFusionScreen> {
       padding: const EdgeInsets.all(16),
       children: [
         Text(
-          'Regroupe automatiquement les variantes de casse d\'un même artiste '
-          '(ex. "DAFT PUNK", "daft punk" et "Daft Punk") sous un nom unique.',
+          'Regroupe les écritures d\'un même nom d\'artiste (« DAFT PUNK », « daft punk ») sous une seule : '
+          '« Daft Punk ».',
           style: Theme.of(context).textTheme.bodyMedium,
         ),
         const SizedBox(height: 16),
@@ -243,8 +246,7 @@ class _ArtistFusionScreenState extends ConsumerState<ArtistFusionScreen> {
         ),
         const SizedBox(height: 16),
         Text(
-          'Pour fusionner des noms réellement différents (ex. "Artist & A" et '
-          '"Artist & B"), utilise la Fusion manuelle.',
+          'Pour réunir des noms différents, utilise la fusion manuelle.',
           style: Theme.of(context).textTheme.bodySmall,
         ),
       ],
@@ -265,14 +267,15 @@ class _ArtistFusionScreenState extends ConsumerState<ArtistFusionScreen> {
             onChanged: (_) => setState(() {}),
           ),
         ),
+        // Une seule ligne, qui défile : cocher ne prend pas de place à la liste.
         if (_selected.isNotEmpty)
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-            child: Align(
-              alignment: Alignment.centerLeft,
-              child: Wrap(
-                spacing: 6,
-                runSpacing: 4,
+          Align(
+            alignment: Alignment.centerLeft,
+            child: SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+              child: Row(
+                spacing: 8,
                 children: [
                   for (final String name in (_selected.toList()..sort()))
                     InputChip(label: Text(name), onDeleted: () => _toggle(name)),
@@ -283,10 +286,21 @@ class _ArtistFusionScreenState extends ConsumerState<ArtistFusionScreen> {
         Expanded(
           child: artists.when(
             data: (data) {
-              if (data.isEmpty) return const Center(child: Text('Aucun artiste.'));
+              if (data.isEmpty) {
+                return const Center(
+                  child: StateMessage(
+                    icon: Icons.people_outline,
+                    message: 'Aucun artiste : importe d\'abord des titres.',
+                  ),
+                );
+              }
               final matches = trackSearchMatcher(_searchController.text);
               final List<ArtistTrackCount> filtered = data.where((a) => matches(a.artistName, const [])).toList();
-              if (filtered.isEmpty) return const Center(child: Text('Aucun artiste ne correspond.'));
+              if (filtered.isEmpty) {
+                return const Center(
+                  child: StateMessage(icon: Icons.search_off, message: 'Aucun artiste ne correspond.'),
+                );
+              }
               return FastScrollbar(
                 controller: _scrollController,
                 child: ListView.builder(
@@ -297,9 +311,24 @@ class _ArtistFusionScreenState extends ConsumerState<ArtistFusionScreen> {
                     final bool selected = _selected.contains(artist.artistName);
                     return ListTile(
                       selected: selected,
-                      leading: CircleAvatar(child: Icon(selected ? Icons.check : Icons.person_outline)),
+                      leading: Stack(
+                        children: [
+                          TrackCover(path: artist.coverArtPath),
+                          // Voile sombre : la coche se lit sur toute pochette.
+                          if (selected)
+                            Container(
+                              width: 48,
+                              height: 48,
+                              decoration: BoxDecoration(
+                                color: Colors.black.withValues(alpha: 0.7),
+                                borderRadius: BorderRadius.circular(4),
+                              ),
+                              child: const Icon(Icons.check, color: Colors.white),
+                            ),
+                        ],
+                      ),
                       title: Text(artist.artistName),
-                      subtitle: Text('${artist.trackCount} morceau${artist.trackCount > 1 ? 'x' : ''}'),
+                      subtitle: Text(countOf(artist.trackCount, 'titre')),
                       onTap: _busy ? null : () => _toggle(artist.artistName),
                       onLongPress: _busy ? null : () => _toggle(artist.artistName),
                     );
@@ -308,7 +337,12 @@ class _ArtistFusionScreenState extends ConsumerState<ArtistFusionScreen> {
               );
             },
             loading: () => const Center(child: CircularProgressIndicator()),
-            error: (error, _) => Center(child: Text('Erreur : $error')),
+            error: (_, __) => Center(
+              child: StateMessage.error(
+                'Tes artistes n\'ont pas pu être lus.',
+                onRetry: () => ref.invalidate(allArtistsWithTrackCountProvider),
+              ),
+            ),
           ),
         ),
       ],

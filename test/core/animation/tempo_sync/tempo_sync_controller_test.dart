@@ -4,6 +4,14 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:playlist_app/core/animation/tempo_sync/tempo_sync_controller.dart';
 
 void main() {
+  test('never more than three beats a second: a faster title beats every other time', () {
+    expect(calmBpm(0), 0);
+    expect(calmBpm(174), 174);
+    expect(calmBpm(180), 180);
+    expect(calmBpm(200), 100);
+    expect(calmBpm(400), 100);
+  });
+
   group('bassLevelAt', () {
     // 25 Hz : un octet toutes les 40 ms.
     final Uint8List envelope = Uint8List.fromList([0, 255, 0, 51]);

@@ -8,16 +8,19 @@ import 'package:playlist_app/core/shared/widgets/track_actions_sheet.dart';
 import 'package:playlist_app/core/shared/widgets/track_row.dart';
 import 'package:playlist_app/core/storage/database/app_database.dart';
 import 'package:playlist_app/core/storage/database/track_repository.dart' show kAllImportedPlaylistId;
+import 'package:playlist_app/core/theme/global_theme/global_theme.dart';
 import 'package:playlist_app/features/discovery/data/search_providers.dart';
 import 'package:playlist_app/features/discovery/presentation/discovery_screen.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../support/app_fonts.dart';
 import 'data/fake_itunes.dart';
 import 'discovery_harness.dart';
 
 void main() {
   final DiscoveryHarness h = DiscoveryHarness();
 
+  setUpAll(loadAppFonts);
   setUp(() {
     SharedPreferences.setMockInitialValues({});
     h.open();
@@ -100,10 +103,10 @@ void main() {
     await tester.tap(find.text('Rechercher « xyz »'));
     await h.settle(tester);
     expect(container(tester).read(searchQueryProvider), 'xyz');
-    expect(find.text('Aucun résultat.'), findsOneWidget);
+    expect(find.text('Aucun résultat'), findsOneWidget);
 
     await type(tester, 'xy');
-    expect(find.text('Aucun résultat.'), findsNothing);
+    expect(find.text('Aucun résultat'), findsNothing);
     expect(find.text('Rechercher « xy »'), findsOneWidget);
 
     await h.teardown(tester);
@@ -348,6 +351,55 @@ void main() {
     expect(find.text('Range tes artistes'), findsOneWidget);
 
     await h.teardown(tester);
+  });
+
+  Finder field() => find.byType(TextField);
+  String typed(WidgetTester tester) => tester.widget<TextField>(field()).controller!.text;
+
+  testWidgets('the cross empties the field, brings the carousels back and keeps the keyboard', (tester) async {
+    await tester.runAsync(library);
+    await h.pumpDiscovery(tester);
+    expect(find.byTooltip('Effacer'), findsNothing);
+
+    await tester.showKeyboard(field());
+    await type(tester, 'chanson');
+    await search(tester, 'chanson');
+    await tester.showKeyboard(field());
+    await h.tapAndSettle(tester, find.byTooltip('Effacer'));
+
+    expect(typed(tester), isEmpty);
+    expect(container(tester).read(searchQueryProvider), isEmpty);
+    expect(find.text('Range tes artistes'), findsOneWidget);
+    expect(find.byTooltip('Effacer'), findsNothing);
+    expect(tester.widget<EditableText>(find.byType(EditableText)).focusNode.hasFocus, isTrue);
+
+    await h.teardown(tester);
+  });
+
+  testWidgets('the search field is a 48 dp pill, level with the two buttons', (tester) async {
+    await h.pumpDiscovery(tester, size: const Size(360, 640), theme: buildLightTheme());
+    final Finder box = find.descendant(of: field(), matching: find.byType(InputDecorator));
+    expect(tester.getSize(box).height, 48);
+    final double middle = tester.getCenter(find.byTooltip('Paramètres')).dy;
+    expect(tester.getCenter(box).dy, moreOrLessEquals(middle, epsilon: 1));
+    expect(tester.getCenter(find.byType(EditableText)).dy, moreOrLessEquals(middle, epsilon: 2));
+    expect(find.byTooltip('Importer / Exporter'), findsOneWidget);
+    await h.teardown(tester);
+  });
+
+  testWidgets('the bar fits on both screens at 100 % and 200 %, light and dark', (tester) async {
+    for (final ThemeData theme in [buildLightTheme(), buildDarkTheme()]) {
+      for (final Size size in const [Size(360, 640), Size(412, 915)]) {
+        for (final double textScale in [1, 2]) {
+          await h.pumpDiscovery(tester, size: size, textScale: textScale, theme: theme);
+          await type(tester, 'un titre vraiment très long à chercher');
+          expect(tester.takeException(), isNull, reason: '$size x$textScale');
+          final Finder box = find.descendant(of: field(), matching: find.byType(InputDecorator));
+          expect(tester.getSize(box).height, lessThanOrEqualTo(tester.getSize(find.byType(AppBar)).height));
+          await h.teardown(tester);
+        }
+      }
+    }
   });
 
   testWidgets('results do not overflow at 200 % on a 360 dp screen', (tester) async {

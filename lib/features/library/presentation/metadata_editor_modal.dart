@@ -365,7 +365,7 @@ class _MetadataEditorModalState extends ConsumerState<MetadataEditorModal> {
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
-      title: const Text('Modifier les métadonnées'),
+      title: const Text('Modifier les infos'),
       content: SizedBox(
         width: double.maxFinite,
         child: Column(

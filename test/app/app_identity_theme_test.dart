@@ -153,6 +153,13 @@ void main() {
     }
   });
 
+  testWidgets('what Flutter writes itself is in French, whatever the language of the phone', (tester) async {
+    await pumpApp(tester);
+
+    final MaterialLocalizations texts = MaterialLocalizations.of(tester.element(find.byType(Navigator).first));
+    expect((texts.backButtonTooltip, texts.pasteButtonLabel), ('Retour', 'Coller'));
+  });
+
   // go_router choisit ses pages d'après le `MaterialApp` qu'il reconnaît. Avec
   // celui de `flutter/material.dart` (abandonné au profit de `material_ui`), il
   // n'en trouvait plus : pages sans aucune transition, sans la moindre erreur.

@@ -1,51 +1,56 @@
+import 'dart:math' as math;
+
 import 'package:material_ui/material_ui.dart';
 
-/// Équaliseur 4 barres animé, affiché sur l'item actif de la Queue.
-class WaveformIndicator extends StatelessWidget {
+/// Égaliseur affiché sur le titre en cours de lecture : quatre barres qui
+/// ondulent l'une après l'autre.
+class WaveformIndicator extends StatefulWidget {
   const WaveformIndicator({super.key, required this.color});
 
   final Color color;
 
   @override
-  Widget build(BuildContext context) {
-    return SizedBox(
-      width: 16,
-      height: 16,
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-        children: List.generate(4, (i) => _Bar(delay: i * 100, color: color)),
-      ),
-    );
-  }
+  State<WaveformIndicator> createState() => _WaveformIndicatorState();
 }
 
-class _Bar extends StatefulWidget {
-  const _Bar({required this.delay, required this.color});
-
-  final int delay;
-  final Color color;
+class _WaveformIndicatorState extends State<WaveformIndicator> with SingleTickerProviderStateMixin {
+  late final AnimationController _wave = AnimationController(vsync: this, duration: const Duration(seconds: 1));
 
   @override
-  State<_Bar> createState() => _BarState();
-}
-
-class _BarState extends State<_Bar> with SingleTickerProviderStateMixin {
-  late final AnimationController _controller = AnimationController(
-    vsync: this,
-    duration: const Duration(milliseconds: 500),
-  )..repeat(reverse: true);
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // Réglage « Supprimer les animations » du téléphone : barres immobiles.
+    if (MediaQuery.disableAnimationsOf(context)) {
+      _wave.stop();
+    } else if (!_wave.isAnimating) {
+      _wave.repeat();
+    }
+  }
 
   @override
   void dispose() {
-    _controller.dispose();
+    _wave.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    return AnimatedBuilder(
-      animation: _controller,
-      builder: (context, child) => Container(width: 2, height: 4 + _controller.value * 12, color: widget.color),
+    return SizedBox.square(
+      dimension: 16,
+      child: AnimatedBuilder(
+        animation: _wave,
+        builder: (context, _) => Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            for (int i = 0; i < 4; i++)
+              SizedBox(
+                width: 2,
+                height: 10 + 6 * math.sin(2 * math.pi * (_wave.value - i / 4)),
+                child: ColoredBox(color: widget.color),
+              ),
+          ],
+        ),
+      ),
     );
   }
 }

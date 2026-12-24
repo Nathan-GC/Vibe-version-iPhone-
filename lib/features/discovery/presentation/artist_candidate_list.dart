@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../../core/identity/track_search.dart';
 import '../../../core/shared/widgets/fast_scrollbar.dart';
 import '../../../core/shared/widgets/list_search_field.dart';
+import '../../../core/shared/widgets/state_message.dart';
 import '../domain/playlist_artist_candidate.dart';
 
 /// Sans recherche, un artiste n'est proposé qu'à partir de ce nombre total de
@@ -96,10 +97,10 @@ class _ArtistCandidateListState extends State<ArtistCandidateList> {
               data: (data) {
                 final List<PlaylistArtistCandidate> filtered = _filter(data);
                 if (filtered.isEmpty) {
-                  return Padding(
-                    padding: const EdgeInsets.all(24),
-                    child: Text(
-                        _query.isEmpty && data.isNotEmpty ? widget.noSuggestionLabel : ArtistCandidateList._noMatch),
+                  return StateMessage(
+                    icon: Icons.people_outline,
+                    message:
+                        _query.isEmpty && data.isNotEmpty ? widget.noSuggestionLabel : ArtistCandidateList._noMatch,
                   );
                 }
                 return FastScrollbar(
@@ -114,7 +115,7 @@ class _ArtistCandidateListState extends State<ArtistCandidateList> {
               },
               loading: () =>
                   const Padding(padding: EdgeInsets.all(24), child: Center(child: CircularProgressIndicator())),
-              error: (error, _) => Padding(padding: const EdgeInsets.all(24), child: Text('Erreur : $error')),
+              error: (_, __) => const StateMessage.error('Tes artistes n\'ont pas pu être lus.'),
             ),
           ),
         ],

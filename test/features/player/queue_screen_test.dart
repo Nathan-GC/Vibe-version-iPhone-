@@ -257,7 +257,9 @@ void main() {
           data: MediaQuery.of(context).copyWith(textScaler: TextScaler.linear(textScale)),
           child: child!,
         ),
+        // Comme la coque : la page passe derrière la barre d'onglets.
         home: Scaffold(
+          extendBody: true,
           resizeToAvoidBottomInset: false,
           bottomNavigationBar: bottomBar,
           body: QueueScreen(color: color),

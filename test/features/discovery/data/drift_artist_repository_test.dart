@@ -15,13 +15,26 @@ import 'package:playlist_app/features/discovery/domain/artist_sort.dart';
 import 'package:playlist_app/features/discovery/domain/playlist_artist_candidate.dart';
 import 'package:playlist_app/features/discovery/domain/artist_track_count.dart';
 
+class _Statements extends QueryInterceptor {
+  int count = 0;
+
+  @override
+  Future<List<Map<String, Object?>>> runSelect(QueryExecutor executor, String statement, List<Object?> args) {
+    count++;
+    return executor.runSelect(statement, args);
+  }
+}
+
 void main() {
   late AppDatabase db;
   late TrackRepository trackRepository;
   late DriftArtistRepository artistRepository;
 
+  late _Statements statements;
+
   setUp(() {
-    db = AppDatabase.forTesting(NativeDatabase.memory());
+    statements = _Statements();
+    db = AppDatabase.forTesting(NativeDatabase.memory().interceptWith(statements));
     trackRepository = TrackRepository(db);
     artistRepository = DriftArtistRepository(db);
   });
@@ -90,6 +103,40 @@ void main() {
     await trackRepository.recordPlay('t2');
 
     expect(await openThePage(), ['t2', 't1']);
+  });
+
+  test('each artist gets the cover of their latest added track that has one, in one more query', () async {
+    Future<void> cover(String id, String path, int day) => (db.update(db.tracks)..where((t) => t.id.equals(id)))
+        .write(TracksCompanion(coverArtPath: Value(path), createdAt: Value(DateTime(2026, 1, day))));
+    await addTrack(id: 'old', artists: ['Daft Punk']);
+    await addTrack(id: 'new', artists: ['DAFT PUNK', 'Pharrell']);
+    await addTrack(id: 'bare', artists: ['Daft Punk']);
+    await addTrack(id: 'web', artists: ['Daft Punk']);
+    await addTrack(id: 'none', artists: ['Sans Image']);
+    await cover('old', '/c/old.jpg', 1);
+    await cover('new', '/c/new.jpg', 2);
+    await cover('bare', '', 3);
+    // Pas encore sur l'appareil : jamais affichée, elle cacherait une vraie pochette.
+    await cover('web', 'https://exemple.test/a.jpg', 4);
+    for (int i = 0; i < 20; i++) {
+      await addTrack(id: 'x$i', artists: ['Artiste $i']);
+    }
+
+    statements.count = 0;
+    final List<PlaylistArtistCandidate> candidates = await artistRepository.fetchArtistsForPlaylist();
+    expect(statements.count, 2, reason: 'les crédits, puis les pochettes');
+    Map<String, String> byName = {for (final a in candidates) a.artistName.toLowerCase(): a.coverArtPath};
+    expect(byName['daft punk'], '/c/new.jpg');
+    expect(byName['pharrell'], '/c/new.jpg');
+    expect(byName['sans image'], '');
+
+    statements.count = 0;
+    final List<ArtistTrackCount> all = await artistRepository.fetchAllArtistsWithTrackCount();
+    expect(statements.count, 2);
+    byName = {for (final a in all) a.artistName: a.coverArtPath};
+    expect(byName['Daft Punk'], '/c/old.jpg', reason: 'écran de fusion : chaque écriture à part');
+    expect(byName['DAFT PUNK'], '/c/new.jpg');
+    expect(byName['Sans Image'], '');
   });
 
   test('counts tracks per artist, featurings like primary credits', () async {

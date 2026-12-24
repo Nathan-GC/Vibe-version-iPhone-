@@ -21,12 +21,14 @@ class DiscoveryHarness extends SpaceHarness {
     WidgetTester tester, {
     Size size = const Size(412, 1600),
     double textScale = 1,
+    ThemeData? theme,
     List<Override> overrides = const [],
   }) =>
       pump(
         tester,
         size: size,
         textScale: textScale,
+        theme: theme,
         screen: const DiscoveryScreen(),
         overrides: [
           artistMetadataApiProvider.overrideWithValue(itunes.api()),

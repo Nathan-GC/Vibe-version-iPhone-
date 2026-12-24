@@ -46,7 +46,7 @@ void main() {
 
   testWidgets('same tracks in a new order: dedicated sentence, no columns', (tester) async {
     await show(tester, diff(orderChanged: true));
-    expect(find.text('Mêmes morceaux, dans un nouvel ordre.'), findsOneWidget);
+    expect(find.text('Mêmes titres, dans un nouvel ordre.'), findsOneWidget);
     expect(find.text('+ Ajoutés'), findsNothing);
   });
 
@@ -60,7 +60,7 @@ void main() {
   testWidgets('added/removed without reordering: no order line', (tester) async {
     await show(tester, diff(added: [a]));
     expect(find.text("L'ordre des titres change aussi."), findsNothing);
-    expect(find.text('Mêmes morceaux, dans un nouvel ordre.'), findsNothing);
+    expect(find.text('Mêmes titres, dans un nouvel ordre.'), findsNothing);
   });
 
   testWidgets('each action closes the dialog with its own choice', (tester) async {

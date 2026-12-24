@@ -95,7 +95,7 @@ void main() {
 
   testWidgets('no duplicate: the message, no scrollbar', (tester) async {
     await pumpGroups(tester, const []);
-    expect(find.text('Aucun doublon — chaque morceau est unique.'), findsOneWidget);
+    expect(find.text('Aucun doublon : chaque titre est unique.'), findsOneWidget);
     expect(find.byType(RawScrollbar), findsNothing);
     expect(tester.takeException(), isNull);
   });

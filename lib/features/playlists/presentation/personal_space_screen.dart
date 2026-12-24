@@ -2,8 +2,12 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../../core/shared/text/french_count.dart';
 import '../../../core/shared/widgets/name_dialog.dart';
 import '../../../core/storage/database/app_database.dart';
+import '../../../core/storage/database/database_provider.dart';
+import '../../../core/theme/design_system/app_spacing.dart';
+import '../../../core/theme/design_system/vibe_design_system.dart';
 import '../../../core/theme/vibe_engine/vibe_engine.dart';
 import '../../carousels/data/carousel_providers.dart';
 import '../../carousels/presentation/carousel_board.dart';
@@ -15,8 +19,17 @@ import 'import/playlist_import_flow.dart';
 
 const String _carouselHint = 'Ex. : Pour la route';
 
+/// Nombre de titres de la bibliothèque, compté en base sans les charger.
+final libraryTrackCountProvider = StreamProvider.autoDispose<int>((ref) {
+  final AppDatabase db = ref.watch(appDatabaseProvider);
+  return db
+      .customSelect('SELECT COUNT(*) AS n FROM tracks', readsFrom: {db.tracks})
+      .map((row) => row.read<int>('n'))
+      .watchSingle();
+});
+
 /// Tab 3 : les playlists, rangées dans des carrousels. Accès à la bibliothèque,
-/// au nettoyage et aux paramètres.
+/// au nettoyage (deux tuiles) et aux paramètres.
 class PersonalSpaceScreen extends ConsumerWidget {
   const PersonalSpaceScreen({super.key});
 
@@ -68,16 +81,6 @@ class PersonalSpaceScreen extends ConsumerWidget {
               ),
             ],
           ),
-          IconButton(
-            icon: const Icon(Icons.folder_outlined),
-            tooltip: 'Bibliothèque',
-            onPressed: () => context.push('/space/library'),
-          ),
-          IconButton(
-            icon: const Icon(Icons.cleaning_services_outlined),
-            tooltip: 'Nettoyage du stockage',
-            onPressed: () => context.push('/space/cleanup'),
-          ),
         ],
       ),
       body: const CarouselBoard(
@@ -85,9 +88,124 @@ class PersonalSpaceScreen extends ConsumerWidget {
         entriesOf: _entries,
         onAdd: showPlaylistPickerSheet,
         createHint: _carouselHint,
+        header: _Shortcuts(),
       ),
     );
   }
 }
 
 enum _AddAction { playlist, importFile, carousel }
+
+/// « Bibliothèque » et « Nettoyage », en haut de la page.
+class _Shortcuts extends ConsumerWidget {
+  const _Shortcuts();
+
+  static const double _iconSize = 24;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final int? count = ref.watch(libraryTrackCountProvider).value;
+    final Widget library = _ShortcutTile(
+      icon: Icons.folder_outlined,
+      title: 'Bibliothèque',
+      subtitle: count == null ? '' : countOf(count, 'titre'),
+      onTap: () => context.push('/space/library'),
+    );
+    final Widget cleanup = _ShortcutTile(
+      icon: Icons.cleaning_services_outlined,
+      title: 'Nettoyage',
+      subtitle: 'Titres sans playlist',
+      onTap: () => context.push('/space/cleanup'),
+    );
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(AppSpacing.m, 0, AppSpacing.m, AppSpacing.s),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          // Empilées dès qu'un nom ne tiendrait plus sur la moitié de la page.
+          final double room = (constraints.maxWidth - AppSpacing.s) / 2 - _iconSize - AppSpacing.s * 3;
+          final TextPainter painter = TextPainter(
+            textDirection: TextDirection.ltr,
+            textScaler: MediaQuery.textScalerOf(context),
+          );
+          bool fits(String word) {
+            painter
+              ..text = TextSpan(text: word, style: Theme.of(context).textTheme.titleMedium)
+              ..layout();
+            return painter.width <= room;
+          }
+
+          final bool sideBySide = fits('Bibliothèque') && fits('Nettoyage');
+          painter.dispose();
+          if (!sideBySide) {
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [library, const SizedBox(height: AppSpacing.s), cleanup],
+            );
+          }
+          return IntrinsicHeight(
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Expanded(child: library),
+                const SizedBox(width: AppSpacing.s),
+                Expanded(child: cleanup),
+              ],
+            ),
+          );
+        },
+      ),
+    );
+  }
+}
+
+class _ShortcutTile extends StatelessWidget {
+  const _ShortcutTile({required this.icon, required this.title, required this.subtitle, required this.onTap});
+
+  final IconData icon;
+  final String title;
+
+  /// Vide tant qu'il n'est pas connu : sa ligne reste, la tuile ne bouge pas.
+  final String subtitle;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final ThemeData theme = Theme.of(context);
+    return Semantics(
+      button: true,
+      label: subtitle.isEmpty ? title : '$title, $subtitle',
+      excludeSemantics: true,
+      onTap: onTap,
+      child: Material(
+        color: theme.colorScheme.surfaceContainer,
+        borderRadius: const BorderRadius.all(Radius.circular(AppRadii.card)),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onTap,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: 64),
+            child: Padding(
+              padding: const EdgeInsets.all(AppSpacing.s),
+              child: Row(
+                children: [
+                  Icon(icon, size: _Shortcuts._iconSize),
+                  const SizedBox(width: AppSpacing.s),
+                  Expanded(
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(title, style: theme.textTheme.titleMedium),
+                        Text(subtitle, style: theme.textTheme.bodySmall),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}

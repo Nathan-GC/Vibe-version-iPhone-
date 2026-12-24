@@ -72,6 +72,16 @@ class WindowBackdrop {
 
   (int, int) get decodeSize => (image.width, image.height);
 
+  /// Autre poignée sur les mêmes images, sans copie en mémoire : elles ne sont
+  /// libérées qu'avec la dernière poignée.
+  WindowBackdrop clone() => WindowBackdrop._(
+        path: path,
+        analysis: analysis,
+        sourceWidth: sourceWidth,
+        sourceHeight: sourceHeight,
+        images: [for (final ui.Image image in _images) image.clone()],
+      );
+
   void dispose() {
     for (final ui.Image image in _images) {
       image.dispose();

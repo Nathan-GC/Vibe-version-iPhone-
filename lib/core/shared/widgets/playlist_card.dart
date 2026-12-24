@@ -6,13 +6,13 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../features/carousels/data/artist_playlist_providers.dart';
 import '../../../features/playlists/data/playlist_providers.dart';
 import '../../../features/playlists/data/playlist_repository.dart';
-import '../../../features/playlists/domain/playlist_editor_entry.dart';
 import '../../../features/playlists/domain/playlist_summary.dart';
 import '../../audio_engine/player_controller.dart';
 import '../../navigation/open_player.dart';
 import '../../storage/database/app_database.dart';
 import '../../theme/design_system/app_spacing.dart';
 import '../../theme/design_system/vibe_design_system.dart';
+import '../text/french_count.dart';
 import 'playlist_cover_image.dart';
 
 /// Numéro du dernier lancement demandé : un autre appui pendant la lecture de la
@@ -50,16 +50,8 @@ Future<void> playPlaylistAndNavigate(BuildContext context, WidgetRef ref, Playli
 
 /// Sous-titre d'une playlist : « 12 titres », « 12 titres · 3 introuvables ».
 /// Les titres masqués ne comptent pas, ni l'auteur ni la version n'apparaissent.
-String playlistCountLabel(List<PlaylistEditorEntry> entries) => _countLabel(
-      entries.where((e) => !e.isMissing && !e.hidden).length,
-      entries.where((e) => e.isMissing).length,
-    );
-
-/// Le même sous-titre à partir du résumé d'une carte.
-String playlistSummaryLabel(PlaylistSummary summary) => _countLabel(summary.visible, summary.missing);
-
-String _countLabel(int count, int missing) => '$count titre${count > 1 ? 's' : ''}'
-    '${missing > 0 ? ' · $missing introuvable${missing > 1 ? 's' : ''}' : ''}';
+String playlistSummaryLabel(PlaylistSummary summary) => '${countOf(summary.visible, 'titre')}'
+    '${summary.missing > 0 ? ' · ${countOf(summary.missing, 'introuvable')}' : ''}';
 
 const double _titleHeight = 1.25;
 const double _subtitleHeight = 1.35;
@@ -67,8 +59,8 @@ const double _subtitleHeight = 1.35;
 double _lineHeight(TextScaler scaler, TextStyle style, double height) =>
     (scaler.scale(style.fontSize!) * height).ceilToDouble();
 
-/// En grand texte, un titre ou « · 3 introuvables » ne tient plus sur une ligne.
-int _lines(TextScaler scaler) => scaler.scale(10) > 13 ? 2 : 1;
+/// En grand texte, « · 3 introuvables » ne tient plus sur une ligne.
+int _subtitleLines(TextScaler scaler) => scaler.scale(10) > 13 ? 2 : 1;
 
 /// Carte verticale d'une playlist (Design System, charte Spotify) : pochette
 /// carrée en haut, titre en gras et sous-titre gris en dessous.
@@ -104,21 +96,23 @@ class PlaylistCard extends StatelessWidget {
   static double heightOf(BuildContext context) {
     final TextScaler scaler = MediaQuery.textScalerOf(context);
     final TextTheme theme = Theme.of(context).textTheme;
-    final double text =
-        _lineHeight(scaler, theme.titleMedium!, _titleHeight) + _lineHeight(scaler, theme.bodySmall!, _subtitleHeight);
-    return defaultWidth + AppSpacing.s + 2 + text * _lines(scaler);
+    return defaultWidth +
+        AppSpacing.s +
+        2 +
+        _lineHeight(scaler, theme.titleMedium!, _titleHeight) * 2 +
+        _lineHeight(scaler, theme.bodySmall!, _subtitleHeight) * _subtitleLines(scaler);
   }
 
   @override
   Widget build(BuildContext context) {
     final TextTheme theme = Theme.of(context).textTheme;
-    final int lines = _lines(MediaQuery.textScalerOf(context));
+    final int subtitleLines = _subtitleLines(MediaQuery.textScalerOf(context));
     final TextStyle titleStyle = theme.titleMedium!.copyWith(height: _titleHeight);
     final TextStyle subtitleStyle = theme.bodySmall!.copyWith(height: _subtitleHeight);
 
     // Strut forcé : un emoji ou un caractère d'une police de repli ne doit pas
     // dépasser la hauteur annoncée par [heightOf].
-    Widget text(String value, TextStyle style) => Text(
+    Widget text(String value, TextStyle style, int lines) => Text(
           value,
           maxLines: lines,
           overflow: TextOverflow.ellipsis,
@@ -140,13 +134,17 @@ class PlaylistCard extends StatelessWidget {
               child: PlaylistCoverImage(playlist: playlist),
             ),
             const SizedBox(height: AppSpacing.s),
-            text(playlist.title, titleStyle),
+            text(playlist.title, titleStyle, 2),
             const SizedBox(height: 2),
             Consumer(
               builder: (context, ref, _) {
                 // Flux pas encore chargé : rien, plutôt qu'un « 0 titre » un instant.
                 final PlaylistSummary? summary = subtitle == null ? ref.watch(playlistSummary(playlist.id)) : null;
-                return text(subtitle ?? (summary == null ? '' : playlistSummaryLabel(summary)), subtitleStyle);
+                return text(
+                  subtitle ?? (summary == null ? '' : playlistSummaryLabel(summary)),
+                  subtitleStyle,
+                  subtitleLines,
+                );
               },
             ),
           ],

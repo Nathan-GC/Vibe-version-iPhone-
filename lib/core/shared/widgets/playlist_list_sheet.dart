@@ -10,6 +10,7 @@ import 'fast_scrollbar.dart';
 import 'list_search_field.dart';
 import 'playlist_card.dart';
 import 'playlist_cover_image.dart';
+import 'state_message.dart';
 
 /// Contenu d'une feuille qui liste des playlists : titre, recherche dès que la
 /// liste est longue, barre de défilement à saisir.
@@ -100,10 +101,9 @@ class _PlaylistListSheetState extends State<PlaylistListSheet> {
                   itemBuilder: (context, index) {
                     if (header != null && index == 0) return header;
                     if (nothing) {
-                      return const Padding(
-                        padding: EdgeInsets.all(AppSpacing.l),
-                        child: Text('Aucune playlist trouvée.', textAlign: TextAlign.center),
-                      );
+                      return all.isEmpty
+                          ? const StateMessage(icon: Icons.queue_music, message: 'Tu n\'as pas encore de playlist.')
+                          : const StateMessage(icon: Icons.search_off, message: 'Aucune playlist ne correspond.');
                     }
                     return widget.itemBuilder(shown[index - before]);
                   },
@@ -140,7 +140,7 @@ class PlaylistRow extends ConsumerWidget {
         child: PlaylistCoverImage(playlist: playlist, borderRadius: const BorderRadius.all(Radius.circular(4))),
       ),
     );
-    final Widget title = Text(playlist.title, maxLines: 1, overflow: TextOverflow.ellipsis);
+    final Widget title = Text(playlist.title, maxLines: 2, overflow: TextOverflow.ellipsis);
     final Widget subtitle = Text(
       [if (summary != null) playlistSummaryLabel(summary), if (note != null) note!].join(' · '),
       maxLines: 2,

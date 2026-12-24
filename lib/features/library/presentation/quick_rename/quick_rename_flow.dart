@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../../../core/diagnostics/error_journal.dart';
+import '../../../../core/shared/text/french_count.dart';
 import '../../../../core/storage/database/library_category.dart';
 import '../../../../core/storage/database/track_repository.dart';
 import '../../../../core/storage/storage_manager/picked_file_cache.dart';
@@ -89,7 +90,7 @@ Voici le fichier :''';
       text = await File(path).readAsString();
     } catch (error, stack) {
       recordError('Renommage rapide', error, stack);
-      messenger.showSnackBar(SnackBar(content: Text('Lecture du fichier impossible : $error')));
+      messenger.showSnackBar(const SnackBar(content: Text('Ce fichier n\'a pas pu être lu.')));
       return;
     } finally {
       await clearPickedFileCache();
@@ -110,10 +111,8 @@ Voici le fichier :''';
         );
       case QuickRenameSuccess(:final QuickRenamePlan plan):
         if (plan.items.isEmpty) {
-          final int same = plan.unchangedCount;
           messenger.showSnackBar(
-            SnackBar(
-                content: Text('Aucun changement : $same titre${same > 1 ? 's' : ''} identique${same > 1 ? 's' : ''}.')),
+            SnackBar(content: Text('Aucun changement : ${countOf(plan.unchangedCount, 'titre identique')}.')),
           );
           return;
         }
@@ -122,7 +121,7 @@ Voici le fichier :''';
         );
         if (renamed == null) return; // Aperçu annulé : rien n'a été écrit.
         messenger.showSnackBar(
-          SnackBar(content: Text('$renamed titre${renamed > 1 ? 's' : ''} renommé${renamed > 1 ? 's' : ''}.')),
+          SnackBar(content: Text('${countOf(renamed, 'titre renommé')}.')),
         );
         if (!context.mounted) return;
         await _proposeReenrichment(context, container, router, [for (final QuickRenameItem i in plan.items) i.trackId]);

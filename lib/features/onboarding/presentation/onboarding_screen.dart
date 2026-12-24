@@ -1,14 +1,20 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:permission_handler/permission_handler.dart';
 
 import '../../../core/platform/app_platform.dart';
+import '../../../core/shared/text/french_count.dart';
 import '../../../core/storage/metadata_extractor/embedded_cover_backfill.dart';
 import '../../../core/storage/scanner/full_device_scan_service.dart';
 import '../../library/data/documents_sync_controller.dart';
 import '../../library/data/library_rescan_service.dart';
 import '../../settings/data/auto_enrich_preference.dart';
 import '../data/onboarding_providers.dart';
+
+/// La page de l'app dans les réglages du téléphone ; remplacé dans les tests.
+final Provider<Future<bool> Function()> openAppSettingsProvider =
+    Provider<Future<bool> Function()>((ref) => openAppSettings);
 
 /// Premier lancement, une fois les conditions acceptées (étape 1, écran
 /// affiché avant l'app — voir runLegalConsentGate), dans cet ordre strict :
@@ -40,10 +46,15 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
     final bool audioGranted = await permissions.requestAudio().catchError((Object _) => false);
     if (!mounted) return;
     if (!audioGranted) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-        content: Text(
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: const Text(
           'Permission audio refusée — vous pourrez importer vos morceaux manuellement depuis Espace → Bibliothèque.',
         ),
+        // Lu ici : le message reste après la fermeture de cette page.
+        action: SnackBarAction(label: 'Réglages', onPressed: ref.read(openAppSettingsProvider)),
+        // Avec une action, il resterait sinon jusqu'à ce qu'on le balaie.
+        persist: false,
+        duration: const Duration(seconds: 8),
       ));
       return _withoutImport();
     }
@@ -164,11 +175,11 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
                   LinearProgressIndicator(value: state.total > 0 ? state.processed / state.total : null),
                   const SizedBox(height: 8),
                   if (state.total > 0)
-                    Text('${state.processed}/${state.total} morceaux traités', style: text.bodySmall),
+                    Text('${state.processed} / ${state.total} titres traités', style: text.bodySmall),
                   if (state.skippedIncompleteDownloads > 0) ...[
                     const SizedBox(height: 4),
                     Text(
-                      '${state.skippedIncompleteDownloads} téléchargement(s) incomplet(s) ignoré(s)',
+                      countOf(state.skippedIncompleteDownloads, 'téléchargement incomplet ignoré'),
                       textAlign: TextAlign.center,
                       style: text.bodySmall,
                     ),

@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../../core/playlist_manifest/manifest_track_ref.dart';
+import '../../../core/shared/text/french_count.dart';
 import '../domain/diff_result.dart';
 
 /// Ce que l'utilisateur fait d'un fichier déjà importé ; « Annuler » ne renvoie rien.
@@ -43,7 +44,7 @@ class DiffModal extends StatelessWidget {
                   ],
                 ],
               )
-            : const Text('Mêmes morceaux, dans un nouvel ordre.'),
+            : const Text('Mêmes titres, dans un nouvel ordre.'),
       ),
       actions: [
         TextButton(onPressed: () => Navigator.of(context).pop(), child: const Text('Annuler')),
@@ -91,7 +92,7 @@ class _DiffColumn extends StatelessWidget {
                 ),
               ),
             ),
-        if (more > 0) Text('et $more autre${more > 1 ? 's' : ''}', style: TextStyle(color: color)),
+        if (more > 0) Text('et ${countOf(more, 'autre')}', style: TextStyle(color: color)),
       ],
     );
   }

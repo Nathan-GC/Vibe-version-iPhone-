@@ -4,6 +4,7 @@ import 'package:drift/drift.dart' show Value;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:playlist_app/core/shared/widgets/playlist_list_sheet.dart';
+import 'package:playlist_app/core/shared/widgets/state_message.dart';
 import 'package:playlist_app/core/storage/database/app_database.dart';
 import 'package:playlist_app/core/storage/database/track_repository.dart';
 import 'package:playlist_app/features/playlists/data/playlist_manifest_service.dart';
@@ -92,7 +93,7 @@ void main() {
 
     await h.tap(tester, find.text('Choisir une playlist'));
 
-    expect(find.text('Aucune playlist trouvée.'), findsOneWidget);
+    expect(find.widgetWithText(StateMessage, 'Tu n\'as pas encore de playlist.'), findsOneWidget);
 
     await h.teardown(tester);
   });
@@ -239,7 +240,10 @@ void main() {
     await tester.runAsync(() => h.ordinary(1));
     await h.pump(tester);
 
-    final Finder export = find.widgetWithText(OutlinedButton, 'Exporter');
+    final Finder export = find.widgetWithText(ActionChip, 'Exporter');
+    // La puce est au bout de la ligne d'actions.
+    await tester.ensureVisible(export);
+    await tester.pump();
     await tester.tap(export);
     await tester.tap(export);
     await h.settle(tester);

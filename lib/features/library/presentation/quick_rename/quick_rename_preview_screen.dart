@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../core/diagnostics/error_journal.dart';
+import '../../../../core/shared/text/french_count.dart';
 import '../../../../core/shared/widgets/fast_scrollbar.dart';
 import '../../data/quick_rename_service.dart';
 
@@ -35,7 +36,7 @@ class _QuickRenamePreviewScreenState extends ConsumerState<QuickRenamePreviewScr
       if (mounted) {
         setState(() {
           _applying = false;
-          _error = 'Le renommage a échoué, rien n\'a été modifié : $error';
+          _error = 'Le renommage a échoué : rien n\'a été modifié. Réessaie.';
         });
       }
     }
@@ -61,8 +62,7 @@ class _QuickRenamePreviewScreenState extends ConsumerState<QuickRenamePreviewScr
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    '$renamed titre${renamed > 1 ? 's' : ''} renommé${renamed > 1 ? 's' : ''}'
-                    ' · $unchanged inchangé${unchanged > 1 ? 's' : ''}',
+                    '${countOf(renamed, 'titre renommé')} · ${countOf(unchanged, 'inchangé')}',
                     style: theme.textTheme.titleMedium,
                   ),
                   const SizedBox(height: 8),

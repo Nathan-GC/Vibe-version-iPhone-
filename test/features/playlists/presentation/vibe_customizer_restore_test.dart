@@ -31,11 +31,19 @@ void main() {
   Future<void> pumpScreen(WidgetTester tester) async {
     tester.view.physicalSize = const Size(800, 3000);
     tester.view.devicePixelRatio = 1;
+    // La tuile choisie bougerait sans fin : animations coupées, comme réglage du téléphone.
+    tester.platformDispatcher.accessibilityFeaturesTestValue = const FakeAccessibilityFeatures(disableAnimations: true);
+    addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
     addTearDown(tester.view.reset);
     await tester.pumpWidget(ProviderScope(
       overrides: [appDatabaseProvider.overrideWithValue(db)],
       child: const MaterialApp(home: VibeCustomizerScreen(playlistId: 'p')),
     ));
+    await settle(tester);
+  }
+
+  Future<void> chooseCustom(WidgetTester tester) async {
+    await tester.tap(find.byKey(const ValueKey('vibe-tile-custom')));
     await settle(tester);
   }
 
@@ -76,6 +84,7 @@ void main() {
           customBackgroundVideoPath: const Value('/x/video.mp4'),
         )));
     await pumpScreen(tester);
+    await chooseCustom(tester);
 
     final Playlist saved = await apply(tester);
 
@@ -94,6 +103,7 @@ void main() {
         .into(db.playlists)
         .insert(PlaylistsCompanion.insert(id: 'p', title: 'Test', vibeStyle: const Value(VibePreset.neon))));
     await pumpScreen(tester);
+    await chooseCustom(tester);
 
     final Playlist saved = await apply(tester);
 
@@ -106,20 +116,21 @@ void main() {
     await teardownTree(tester);
   });
 
-  testWidgets('the bottom cover switch follows the one of the active preset', (tester) async {
+  testWidgets('one cover switch, shared by every Vibe, the custom one included', (tester) async {
     await tester.runAsync(() => db
         .into(db.playlists)
         .insert(PlaylistsCompanion.insert(id: 'p', title: 'Test', vibeStyle: const Value(VibePreset.newOled))));
     await pumpScreen(tester);
-    final Finder switches = find.widgetWithText(SwitchListTile, 'Afficher la pochette');
-    expect(switches, findsNWidgets(2));
-    final bool before = tester.widget<SwitchListTile>(switches.last).value;
+    final Finder cover = find.widgetWithText(SwitchListTile, 'Afficher la pochette');
+    expect(cover, findsOneWidget);
+    final bool before = tester.widget<SwitchListTile>(cover).value;
 
-    await tester.tap(switches.first);
+    await tester.tap(cover);
     await settle(tester);
+    await chooseCustom(tester);
 
-    expect(tester.widget<SwitchListTile>(switches.first).value, !before);
-    expect(tester.widget<SwitchListTile>(switches.last).value, !before);
+    expect(cover, findsOneWidget);
+    expect(tester.widget<SwitchListTile>(cover).value, !before);
 
     await teardownTree(tester);
   });

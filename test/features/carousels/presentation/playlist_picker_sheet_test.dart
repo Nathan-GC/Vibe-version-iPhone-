@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:playlist_app/core/shared/widgets/state_message.dart';
 import 'package:playlist_app/core/storage/database/app_database.dart';
 
 import '../../../core/shared/widgets/scrollbar_drag.dart';
@@ -95,7 +96,7 @@ void main() {
 
     await tester.enterText(find.byType(TextField), 'xyz');
     await h.settle(tester);
-    expect(find.text('Aucune playlist trouvée.'), findsOneWidget);
+    expect(find.widgetWithText(StateMessage, 'Aucune playlist ne correspond.'), findsOneWidget);
     await h.teardown(tester);
   });
 
@@ -118,6 +119,12 @@ void main() {
     }
     await h.carousel('c', 'Un carrousel au nom vraiment très long');
     await h.pump(tester, size: const Size(360, 740), textScale: 2);
+    // En grand texte, les tuiles d'Espace repoussent le second carrousel hors de la page.
+    await tester.scrollUntilVisible(
+      find.bySemanticsLabel('Ajouter au carrousel Un carrousel au nom vraiment très long'),
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
     await openSheet(tester, 'Un carrousel au nom vraiment très long');
     expect(tester.takeException(), isNull);
     await h.teardown(tester);

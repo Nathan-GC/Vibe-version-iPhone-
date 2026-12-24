@@ -1,7 +1,9 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../../core/shared/text/french_count.dart';
 import '../../../core/shared/widgets/fast_scrollbar.dart';
+import '../../../core/shared/widgets/track_cover.dart';
 import '../../../core/storage/database/app_database.dart';
 import '../../../core/storage/metadata_extractor/artist_name_normalizer.dart';
 import '../../discovery/data/artist_providers.dart';
@@ -97,7 +99,6 @@ class _ArtistPickerSheetState extends ConsumerState<_ArtistPickerSheet> {
           itemBuilder: (context, candidate) {
             final String key = ArtistNameNormalizer.normalizeForGrouping(candidate.artistName);
             final String? playlistId = playlistIdByKey[key];
-            final int count = candidate.totalTracks;
             return CheckboxListTile(
               key: ValueKey(key),
               value: playlistId != null || _adding.contains(key),
@@ -107,9 +108,9 @@ class _ArtistPickerSheetState extends ConsumerState<_ArtistPickerSheet> {
                       ? _add(candidate.artistName, key)
                       : ref.read(carouselRepositoryProvider).remove(id, playlistId),
               contentPadding: const EdgeInsets.only(left: 16, right: FastScrollbar.gutter),
-              secondary: const CircleAvatar(child: Icon(Icons.person_outline)),
+              secondary: TrackCover(path: candidate.coverArtPath),
               title: Text(candidate.artistName, maxLines: 2, overflow: TextOverflow.ellipsis),
-              subtitle: Text('$count titre${count > 1 ? 's' : ''}'),
+              subtitle: Text(countOf(candidate.totalTracks, 'titre')),
             );
           },
         ),

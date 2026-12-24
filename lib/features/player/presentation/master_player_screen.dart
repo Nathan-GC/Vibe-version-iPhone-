@@ -1,5 +1,5 @@
 import 'dart:async';
-import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/scheduler.dart';
@@ -17,16 +17,17 @@ import '../../../core/navigation/shell_route_visibility.dart';
 import '../../../core/shared/widgets/add_to_playlist_sheet.dart';
 import '../../../core/storage/database/app_database.dart';
 import '../../../core/theme/global_theme/global_theme.dart';
+import '../../../core/theme/global_theme/system_bars.dart';
 import '../../../core/theme/vibe_engine/active_vibe_provider.dart';
 import '../../../core/theme/vibe_engine/animated_vibe_theme.dart';
-import '../../../core/theme/vibe_engine/playlist_vibe_resolver.dart';
 import '../../../core/theme/vibe_engine/vibe_engine.dart';
 import '../../../core/theme/vibe_engine/vibe_haptic_service.dart';
-import '../../playlists/data/playlist_providers.dart';
+import '../../../core/theme/vibe_engine/vibe_readability.dart';
 import '../widgets/album_art_reactive.dart';
 import '../widgets/fluid_background.dart';
 import '../widgets/like_button.dart';
 import '../widgets/progress_slider.dart';
+import '../widgets/vibe_background_image.dart';
 import '../widgets/vibe_video_background.dart';
 import 'queue_screen.dart';
 
@@ -60,10 +61,6 @@ class _MasterPlayerScreenState extends ConsumerState<MasterPlayerScreen> with Si
   // reconstruit pas tout l'écran.
   final ValueNotifier<bool> _onQueue = ValueNotifier<bool>(false);
 
-  // Voir build() : dernière playlist résolue, réutilisée pendant un
-  // rechargement transitoire de `playlistByIdProvider`.
-  Playlist? _lastResolvedPlaylist;
-
   // Position réelle de la pochette pour la nébuleuse Space (voir
   // FluidBackground.coverKey).
   final GlobalKey _coverKey = GlobalKey();
@@ -81,7 +78,7 @@ class _MasterPlayerScreenState extends ConsumerState<MasterPlayerScreen> with Si
     final (ThemeData, Color, ThemeData)? cached = _vibeTheme;
     // Égalité et non identité : `Theme.of` peut rendre une nouvelle copie du même thème.
     if (cached != null && cached.$1 == base && cached.$2 == vibe.accentColor) return cached.$3;
-    final ThemeData theme = applyVibe(base, vibe);
+    final ThemeData theme = applyAccent(base, vibe.accentColor);
     _vibeTheme = (base, vibe.accentColor, theme);
     return theme;
   }
@@ -89,8 +86,8 @@ class _MasterPlayerScreenState extends ConsumerState<MasterPlayerScreen> with Si
   /// Le tempo ne tourne que sous un fond qui le suit : une horloge de trop fait
   /// redessiner tout l'écran à chaque image. Il reprend sans saut.
   void _runTempo(BuildContext context, VibeVisual vibe) {
-    final bool followed = vibe.customBackgroundVideoPath == null &&
-        (vibe.preset == VibePreset.neon ? !MediaQuery.disableAnimationsOf(context) : !isStillBackground(vibe));
+    final bool followed =
+        vibe.customBackgroundVideoPath == null && !isStillBackground(vibe) && !MediaQuery.disableAnimationsOf(context);
     followed ? _tempoController.start() : _tempoController.stop();
   }
 
@@ -141,38 +138,8 @@ class _MasterPlayerScreenState extends ConsumerState<MasterPlayerScreen> with Si
       if (position != null) _syncTempoPosition(position);
     });
 
-    final String? playlistId = player.currentPlaylistId;
-    final AsyncValue<Playlist?> playlistAsync =
-        playlistId == null ? const AsyncValue.data(null) : ref.watch(playlistByIdProvider(playlistId));
-    // Stabilité de la pochette : pendant un rechargement transitoire du
-    // stream (valeur momentanément absente), on garde la dernière playlist
-    // résolue pour le MÊME id plutôt que de retomber une frame sur le repli
-    // neutre — ce qui faisait disparaître la pochette de repli et flasher la
-    // Vibe par défaut.
-    //
-    // Retest QA (61b5cf1) : au passage vers une AUTRE playlist, le stream
-    // `playlistByIdProvider(nouvel id)` démarre à vide — le nouveau morceau
-    // s'affichait d'abord sous la Vibe précédente/neutre. La liste complète
-    // (`allPlaylistsProvider`, déjà chargée pour Mon Espace/Découverte, playlists
-    // d'artiste comprises) contient déjà cette playlist : utilisée comme
-    // résolution immédiate le temps que le stream dédié émette. `select` : ne
-    // reconstruit que si CETTE playlist change, pas à chaque modification d'une
-    // autre.
-    final Playlist? fromList = playlistId == null
-        ? null
-        : ref.watch(allPlaylistsProvider.select(
-            (AsyncValue<List<Playlist>> all) => all.value?.where((p) => p.id == playlistId).firstOrNull,
-          ));
-    Playlist? playlist = playlistAsync.value ?? fromList;
-    if (playlist != null) {
-      _lastResolvedPlaylist = playlist;
-    } else if (playlistAsync.isLoading && _lastResolvedPlaylist?.id == playlistId) {
-      playlist = _lastResolvedPlaylist;
-    }
-    // Repli (playlist non résolue, ex. bref chargement après restauration à
-    // froid, bug critique QA) : `defaultVibeFor` (couleur d'accent choisie par
-    // l'utilisateur en Réglages), pas un noir figé (`black87`) sans rapport.
-    final VibeVisual vibe = playlist?.resolvedVibe ?? defaultVibeFor(ref.watch(userAccentColorProvider));
+    final ThemeData app = Theme.of(context);
+    final VibeVisual vibe = ref.watch(activeVibeProvider) ?? neutralVibe(app.colorScheme);
 
     final Track? track = player.currentTrack;
 
@@ -189,11 +156,11 @@ class _MasterPlayerScreenState extends ConsumerState<MasterPlayerScreen> with Si
     _tempoController.setBassEnvelope(analysis?.envelope);
     _tempoController.updateBpm(
       neonTrack == null
-          ? (track?.bpm ?? 120).toDouble()
+          ? calmBpm(track?.bpm ?? 120)
           : effectiveBpm(neonTrack.bpm, analysis?.estimatedBpm ?? neonTrack.estimatedBpm),
     );
 
-    final String? playlistCoverImagePath = playlist?.coverImagePath;
+    final String? playlistCoverImagePath = ref.watch(playingPlaylistProvider.select((p) => p?.coverImagePath));
     // Section 3.2 : même repli pochette->playlist que MasterPlayerScreen
     // utilise déjà pour AlbumArtReactive, réutilisé ici pour l'extraction de
     // palette (FluidBackground) — un morceau sans pochette dédiée profite
@@ -202,13 +169,14 @@ class _MasterPlayerScreenState extends ConsumerState<MasterPlayerScreen> with Si
         ? track!.coverArtPath
         : ((playlistCoverImagePath?.isNotEmpty ?? false) ? playlistCoverImagePath : null);
 
-    // Icônes de la barre d'état (heure, batterie, réseau) : blanches sur une
-    // Vibe sombre/OLED, sombres sur une Vibe claire — sans ça, le thème clair
-    // de l'app les laissait noires sur le fond noir de Space/OLED (barre
-    // pourtant affichée, mais illisible). Le Player n'a pas d'AppBar pour le
-    // faire à sa place, contrairement aux autres écrans.
+    // Icônes du système (heure et batterie en haut, gestes en bas) : blanches sur
+    // une Vibe sombre, sombres sur une Vibe claire, quel que soit le thème de l'app.
+    final (text: _, veil: pageVeil, listVeil: queueVeil) = playerColors(vibe, app.scaffoldBackgroundColor);
+    final Color topGround = _topGround(vibe, app.scaffoldBackgroundColor);
+    SystemUiOverlayStyle bars(Color top) =>
+        systemBars(context, top: top, bottom: pageVeil.withValues(alpha: 1), scrim: false);
     final Widget screen = AnnotatedRegion<SystemUiOverlayStyle>(
-      value: _statusBarStyleFor(vibe, Theme.of(context).scaffoldBackgroundColor),
+      value: bars(topGround),
       child: Scaffold(
         // Comme la coque : le clavier ne redimensionne pas le fond animé.
         resizeToAvoidBottomInset: false,
@@ -219,6 +187,7 @@ class _MasterPlayerScreenState extends ConsumerState<MasterPlayerScreen> with Si
           vibe: vibe,
           builder: (context, animatedVibe, child) {
             _runTempo(context, animatedVibe);
+            final (:text, :veil, :listVeil) = playerColors(animatedVibe, app.scaffoldBackgroundColor);
             // Section 4.1 : le fond (FluidBackground ou vidéo) englobe désormais
             // tout le PageView (Player + Queue) plutôt que la seule page 1 — la
             // Vibe reste donc visible et animée pendant le swipe vers la Queue
@@ -229,23 +198,35 @@ class _MasterPlayerScreenState extends ConsumerState<MasterPlayerScreen> with Si
             // reteintés ici avec la Vibe définie dans l'Espace perso, pour que
             // leurs widgets Material (curseur, boutons, pistes sélectionnées...)
             // y soient assortis sans déborder sur le reste de l'app.
-            final Widget pageView = Theme(
-              data: _themeFor(Theme.of(context), animatedVibe),
-              child: PageView(
-                key: _pageViewKey,
-                controller: pages,
-                onPageChanged: (page) => _onQueue.value = page == 1,
-                children: [
-                  _PlayerPage(
-                    tempoController: _tempoController,
-                    vibe: animatedVibe,
-                    player: player,
-                    coverKey: _coverKey,
-                    playlistCoverImagePath: playlistCoverImagePath,
+            final Widget pageView = Stack(
+              fit: StackFit.expand,
+              children: [
+                _Veil(pages: pages, page: veil, list: listVeil, coverShown: animatedVibe.showCoverImage),
+                Theme(
+                  data: _themeFor(app, animatedVibe),
+                  child: PageView(
+                    key: _pageViewKey,
+                    controller: pages,
+                    onPageChanged: (page) => _onQueue.value = page == 1,
+                    children: [
+                      _PlayerPage(
+                        tempoController: _tempoController,
+                        vibe: animatedVibe,
+                        color: text,
+                        veil: veil,
+                        player: player,
+                        coverKey: _coverKey,
+                        playlistCoverImagePath: playlistCoverImagePath,
+                      ),
+                      // Le voile y monte jusqu'à l'heure, qu'il peut faire changer de couleur.
+                      AnnotatedRegion<SystemUiOverlayStyle>(
+                        value: bars(Color.alphaBlend(queueVeil, topGround)),
+                        child: QueueScreen(color: text),
+                      ),
+                    ],
                   ),
-                  QueueScreen(color: animatedVibe.accentColor),
-                ],
-              ),
+                ),
+              ],
             );
 
             // Section 4.3 : une vidéo de fond personnalisée remplace
@@ -265,7 +246,7 @@ class _MasterPlayerScreenState extends ConsumerState<MasterPlayerScreen> with Si
               vibe: animatedVibe,
               coverArtPath: effectiveCoverArtPath,
               coverKey: _coverKey,
-              child: _VibeBackgroundImageLayer(backgroundImagePath: animatedVibe.backgroundImagePath, child: pageView),
+              child: VibeBackgroundImage(backgroundImagePath: animatedVibe.backgroundImagePath, child: pageView),
             );
           },
         ),
@@ -279,9 +260,7 @@ class _MasterPlayerScreenState extends ConsumerState<MasterPlayerScreen> with Si
       builder: (context, onQueue, child) => PopScope(
         canPop: !onQueue,
         onPopInvokedWithResult: (didPop, _) {
-          if (!didPop && onQueue) {
-            pages.animateToPage(0, duration: const Duration(milliseconds: 250), curve: Curves.easeInOut);
-          }
+          if (!didPop && onQueue) closeQueue(pages);
         },
         child: child!,
       ),
@@ -296,94 +275,74 @@ bool _appInForeground() {
   return state == null || state == AppLifecycleState.resumed || state == AppLifecycleState.inactive;
 }
 
-/// Partie "barre d'état" de [SystemUiOverlayStyle.light] / `.dark`
-/// uniquement. Les champs de la barre de navigation sont laissés à `null`
-/// (inchangés) : le style complet `.light` impose aussi une barre de
-/// navigation noire à icônes claires, alors qu'ici le bas de l'écran est la
-/// NavigationBar claire de la coque — la barre gestuelle y deviendrait
-/// invisible.
-const SystemUiOverlayStyle _kLightStatusBarIcons = SystemUiOverlayStyle(
-  statusBarColor: Colors.transparent,
-  statusBarIconBrightness: Brightness.light, // Android : icônes blanches
-  statusBarBrightness: Brightness.dark, // iOS : même effet, sémantique inverse
-);
-
-const SystemUiOverlayStyle _kDarkStatusBarIcons = SystemUiOverlayStyle(
-  statusBarColor: Colors.transparent,
-  statusBarIconBrightness: Brightness.dark,
-  statusBarBrightness: Brightness.light,
-);
-
-/// Space/New OLED (noir pur) et Behind the window (image nocturne) sont toujours sombres ;
-/// les autres Vibes sont jugées sur la moyenne de leurs couleurs de fond,
-/// composées sur [underlay] (le fond du Scaffold, visible sous les couleurs
-/// semi-transparentes d'une Vibe personnalisée par exemple).
-SystemUiOverlayStyle _statusBarStyleFor(VibeVisual vibe, Color underlay) {
-  final bool darkBackground = switch (vibe.preset) {
-    VibePreset.oled || VibePreset.newOled || VibePreset.neon => true,
-    _ =>
-      ThemeData.estimateBrightnessForColor(_averageBackgroundColor(vibe.gradientColors, underlay)) == Brightness.dark,
-  };
-  return darkBackground ? _kLightStatusBarIcons : _kDarkStatusBarIcons;
-}
-
-Color _averageBackgroundColor(List<Color> colors, Color underlay) {
-  if (colors.isEmpty) return underlay;
+/// Couleur derrière l'heure et la batterie. Behind the window est une nuit ; les
+/// autres Vibes sont jugées sur la moyenne de leurs couleurs, posées sur [surface].
+Color _topGround(VibeVisual vibe, Color surface) {
+  if (vibe.preset == VibePreset.neon) return Colors.black;
+  final List<Color> grounds = vibeGrounds(vibe, surface);
   double r = 0, g = 0, b = 0;
-  for (final Color color in colors) {
-    final Color opaque = Color.alphaBlend(color, underlay);
-    r += opaque.r;
-    g += opaque.g;
-    b += opaque.b;
+  for (final Color color in grounds) {
+    r += color.r;
+    g += color.g;
+    b += color.b;
   }
-  final int n = colors.length;
+  final int n = grounds.length;
   return Color.from(alpha: 1, red: r / n, green: g / n, blue: b / n);
 }
 
-/// Image de fond personnalisée (Vibe Creator, `VibePreset.custom`) posée
-/// sous [child] en semi-transparence — extrait de l'ancien corps de
-/// `_PlayerPage` pour s'appliquer à tout le PageView (voir Section 4.1)
-/// plutôt qu'à sa seule page 1.
-class _VibeBackgroundImageLayer extends StatelessWidget {
-  const _VibeBackgroundImageLayer({required this.backgroundImagePath, required this.child});
+/// Entre la Vibe et ce qui s'écrit dessus, juste de quoi le lire (voir
+/// [playerColors]). Sur la page du Lecteur, le voile commence derrière la pochette et
+/// est complet dès le titre, qui remonte quand elle est cachée ; sur la liste de
+/// lecture, il monte avec le glissement et couvre tout. En Focus, la Vibe reste seule.
+class _Veil extends ConsumerWidget {
+  const _Veil({required this.pages, required this.page, required this.list, required this.coverShown});
 
-  final String? backgroundImagePath;
-  final Widget child;
+  final PageController pages;
+  final Color page;
+  final Color list;
+  final bool coverShown;
 
   @override
-  Widget build(BuildContext context) {
-    final String? path = backgroundImagePath;
-    if (path == null) return child;
-    return Stack(
-      fit: StackFit.expand,
-      children: [
-        Opacity(
-          opacity: 0.35,
-          // `errorBuilder` : même garde que PlaylistCoverImage/AlbumArtReactive
-          // — un chemin d'image de fond personnalisée supprimé/déplacé/corrompu
-          // hors de l'app ne doit pas casser tout l'écran (bug réel reproduit :
-          // `Image.file` sans errorBuilder fait planter le rendu du Viewport
-          // parent avec "RenderViewport expected a child of type RenderSliver
-          // but received a child of type RenderErrorBox").
-          // Décodée à la hauteur de l'écran (Lot 1.1) plutôt qu'à celle de la
-          // photo importée (12 Mpx ≈ 48 Mo décodés).
-          child: Image.file(
-            File(path),
-            cacheHeight: (MediaQuery.sizeOf(context).longestSide * MediaQuery.devicePixelRatioOf(context)).round(),
-            fit: BoxFit.cover,
-            errorBuilder: (context, error, stackTrace) => const SizedBox.shrink(),
-          ),
-        ),
-        child,
-      ],
+  Widget build(BuildContext context, WidgetRef ref) {
+    // Celui de la liste est au moins aussi fort que l'autre.
+    if (list.a == 0) return const SizedBox.shrink();
+    return TweenAnimationBuilder<double>(
+      tween: Tween(end: ref.watch(playerImmersiveModeProvider) ? 0 : 1),
+      duration: kImmersiveTransitionDuration,
+      curve: Curves.easeInOut,
+      builder: (context, shown, _) => AnimatedBuilder(
+        animation: pages,
+        builder: (context, _) {
+          final double toList = pages.hasClients ? (pages.page ?? 0).clamp(0, 1).toDouble() : 0;
+          Color shade(double alpha) => list.withValues(alpha: alpha * shown);
+          return DecoratedBox(
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                stops: coverShown ? const [0.25, 0.48] : const [0.1, 0.32],
+                colors: [shade(list.a * toList), shade(page.a + (list.a - page.a) * toList)],
+              ),
+            ),
+          );
+        },
+      ),
     );
   }
 }
+
+/// Côté de la pochette d'après la place laissée dans la page : grande sur un
+/// grand écran sans cacher la Vibe autour, réduite pour que tout tienne sans
+/// défiler sur un petit.
+double playerCoverSize({required double width, required double height, required double textScale}) =>
+    math.min(0.78 * width, height - 300 * textScale).clamp(160, 360).toDouble();
 
 class _PlayerPage extends ConsumerStatefulWidget {
   const _PlayerPage(
       {required this.tempoController,
       required this.vibe,
+      required this.color,
+      required this.veil,
       required this.player,
       required this.coverKey,
       this.playlistCoverImagePath});
@@ -392,6 +351,10 @@ class _PlayerPage extends ConsumerStatefulWidget {
   // Posée sur la pochette : FluidBackground y centre la nébuleuse Space.
   final GlobalKey coverKey;
   final VibeVisual vibe;
+
+  /// Textes et boutons : l'accent de la Vibe, ou sa nuance lisible.
+  final Color color;
+  final Color veil;
   final PlayerSnapshot player;
   // Section 3.2 : pochette de repli quand le morceau en cours n'a pas de
   // pochette dédiée (`coverArtPath` vide) — celle de la playlist en cours de
@@ -450,6 +413,11 @@ class _PlayerPageState extends ConsumerState<_PlayerPage> with SingleTickerProvi
   bool _appInForeground = true;
   bool _armedByUser = false;
   GoRouter? _router;
+
+  // Plus grande marge système (haut et bas) vue sur cet écran : en Focus les
+  // barres se replient, et la pochette ne doit pas grandir avec la place rendue.
+  double _bars = 0;
+  Size? _screen;
 
   late final AnimationController _floatController = AnimationController(
     vsync: this,
@@ -544,7 +512,7 @@ class _PlayerPageState extends ConsumerState<_PlayerPage> with SingleTickerProvi
       _floatController.stop();
     } else if (!_floatController.isAnimating) {
       _floatController.value = 0.5;
-      _floatController.repeat(reverse: true);
+      if (!MediaQuery.disableAnimationsOf(context)) _floatController.repeat(reverse: true);
     }
   }
 
@@ -627,6 +595,10 @@ class _PlayerPageState extends ConsumerState<_PlayerPage> with SingleTickerProvi
     final Track? track = widget.player.currentTrack;
     final bool isPlaying = widget.player.status == PlaybackStatus.playing;
     final VibeVisual vibe = widget.vibe;
+    final Color color = widget.color;
+    // Le titre peut tomber sur une enseigne ou un visage, et en Focus il n'a plus de voile.
+    final List<Shadow> halo =
+        widget.veil.a == 0 ? const [] : [Shadow(color: widget.veil.withValues(alpha: 0.8), blurRadius: 12)];
     // Pochette masquable sur toutes les Vibes (voir VibeCustomizerScreen)
     // — quand masquée, le reste du contenu se recentre
     // naturellement dans la Column (mainAxisAlignment.center ci-dessous) sans
@@ -650,29 +622,42 @@ class _PlayerPageState extends ConsumerState<_PlayerPage> with SingleTickerProvi
         ? track!.coverArtPath
         : ((widget.playlistCoverImagePath?.isNotEmpty ?? false) ? widget.playlistCoverImagePath : null);
 
-    final Widget albumArt = AnimatedBuilder(
-      animation: _floatAnimation,
-      builder: (context, child) {
-        final double floatOffset = immersive ? (_floatAnimation.value - 0.5) * 16 : 0;
-        return Transform.translate(offset: Offset(0, floatOffset), child: child);
-      },
-      child: AnimatedScale(
-        scale: immersive ? 1.12 : 1.0,
-        duration: _fadeDuration,
-        curve: Curves.easeInOut,
-        child: GestureDetector(
-          onLongPress: _enterImmersive,
-          child: KeyedSubtree(
-            key: widget.coverKey,
-            child: AlbumArtReactive(
-              imagePath: albumArtPath,
-              isPlaying: isPlaying,
-              semanticLabel: track == null ? null : 'Pochette de ${track.title}',
+    final Size screen = MediaQuery.sizeOf(context);
+    final double bars = MediaQuery.paddingOf(context).vertical;
+    if (screen != _screen) {
+      _screen = screen;
+      _bars = 0;
+    }
+    _bars = math.max(_bars, bars);
+    final double textScale = MediaQuery.textScalerOf(context).scale(14) / 14;
+
+    Widget albumArt(double size) => AnimatedBuilder(
+          animation: _floatAnimation,
+          builder: (context, child) {
+            final double floatOffset = immersive ? (_floatAnimation.value - 0.5) * 16 : 0;
+            return Transform.translate(offset: Offset(0, floatOffset), child: child);
+          },
+          child: AnimatedScale(
+            scale: immersive ? 1.12 : 1.0,
+            duration: _fadeDuration,
+            curve: Curves.easeInOut,
+            child: Semantics(
+              onLongPressHint: 'passer en mode Focus',
+              child: GestureDetector(
+                onLongPress: _enterImmersive,
+                child: KeyedSubtree(
+                  key: widget.coverKey,
+                  child: AlbumArtReactive(
+                    imagePath: albumArtPath,
+                    size: size,
+                    isPlaying: isPlaying,
+                    semanticLabel: track == null ? null : 'Pochette de ${track.title}',
+                  ),
+                ),
+              ),
             ),
           ),
-        ),
-      ),
-    );
+        );
 
     final Widget content = SafeArea(
       child: Listener(
@@ -699,6 +684,11 @@ class _PlayerPageState extends ConsumerState<_PlayerPage> with SingleTickerProvi
                 // déborder, tout en restant centré quand il tient dans l'écran.
                 child: LayoutBuilder(
                   builder: (context, constraints) {
+                    final double coverSize = playerCoverSize(
+                      width: constraints.maxWidth,
+                      height: constraints.maxHeight + bars - _bars,
+                      textScale: textScale,
+                    );
                     return SingleChildScrollView(
                       physics: immersive ? const NeverScrollableScrollPhysics() : null,
                       child: ConstrainedBox(
@@ -710,7 +700,7 @@ class _PlayerPageState extends ConsumerState<_PlayerPage> with SingleTickerProvi
                           mainAxisAlignment: MainAxisAlignment.center,
                           children: [
                             if (showCover) ...[
-                              albumArt,
+                              albumArt(coverSize),
                               const SizedBox(height: 24),
                             ],
                             // Titre/Artiste + Contrôles regroupés dans une SEULE
@@ -743,29 +733,28 @@ class _PlayerPageState extends ConsumerState<_PlayerPage> with SingleTickerProvi
                                     ignoring: immersive && !isNewOledFocus,
                                     child: Column(
                                       children: [
-                                        // QA Section 2.B/2.C : teintés à
-                                        // `vibe.accentColor` (illisibles sur les
-                                        // Vibes sombres avec le style ambiant
-                                        // par défaut) et tronqués sur une ligne
-                                        // (comme QueueScreen/PersonalSpaceScreen)
-                                        // plutôt que de déborder sur un
-                                        // titre/artiste long.
                                         Text(
                                           track?.title ?? 'Aucune lecture',
-                                          style:
-                                              Theme.of(context).textTheme.titleLarge?.copyWith(color: vibe.accentColor),
+                                          style: Theme.of(context)
+                                              .textTheme
+                                              .titleLarge
+                                              ?.copyWith(color: color, shadows: halo),
                                           textAlign: TextAlign.center,
                                           maxLines: 1,
                                           overflow: TextOverflow.ellipsis,
                                         ),
                                         const SizedBox(height: 4),
                                         Text(
-                                          track?.artists.join(', ') ?? '',
-                                          style:
-                                              Theme.of(context).textTheme.bodyMedium?.copyWith(color: vibe.accentColor),
+                                          track?.artists.join(', ') ??
+                                              'Choisis une playlist dans Découverte ou Espace.',
+                                          style: Theme.of(context)
+                                              .textTheme
+                                              .bodyMedium
+                                              ?.copyWith(color: color, shadows: halo),
                                           textAlign: TextAlign.center,
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
+                                          // Sans titre, la phrase passe à la ligne au lieu d'être coupée.
+                                          maxLines: track == null ? null : 1,
+                                          overflow: track == null ? null : TextOverflow.ellipsis,
                                         ),
                                       ],
                                     ),
@@ -787,12 +776,12 @@ class _PlayerPageState extends ConsumerState<_PlayerPage> with SingleTickerProvi
                                           const SizedBox(height: 16),
                                           ProgressSlider(
                                             fallbackDuration: track?.effectivePlaybackDuration ?? Duration.zero,
-                                            color: vibe.accentColor,
+                                            color: color,
                                           ),
                                           const SizedBox(height: 8),
-                                          _PlaybackControls(vibe: vibe, isPlaying: isPlaying),
+                                          _PlaybackControls(color: color, isPlaying: isPlaying),
                                           const SizedBox(height: 8),
-                                          if (track != null) _TrackActions(trackId: track.id, vibe: vibe),
+                                          if (track != null) _TrackActions(trackId: track.id, color: color),
                                         ],
                                       ),
                                     ),
@@ -819,7 +808,8 @@ class _PlayerPageState extends ConsumerState<_PlayerPage> with SingleTickerProvi
                   ignoring: immersive,
                   child: _OverlayIconButton(
                     icon: Icons.settings_outlined,
-                    color: vibe.accentColor,
+                    color: color,
+                    disc: widget.veil,
                     tooltip: 'Paramètres',
                     // Annulation explicite AVANT la navigation, en plus de
                     // la détection de visibilité (didChangeDependencies) :
@@ -847,7 +837,7 @@ class _PlayerPageState extends ConsumerState<_PlayerPage> with SingleTickerProvi
                   opacity: (immersive && !isNewOledFocus) ? 1 : 0,
                   duration: _fadeDuration,
                   curve: Curves.easeInOut,
-                  child: _ImmersiveCaption(track: track, accentColor: vibe.accentColor),
+                  child: _ImmersiveCaption(track: track, accentColor: color, halo: halo),
                 ),
               ),
             ),
@@ -896,10 +886,11 @@ class _LongPressShield extends StatelessWidget {
 /// Titre/artiste/année en bas d'écran, seul repère laissé visible en mode
 /// Canvas immersif.
 class _ImmersiveCaption extends StatelessWidget {
-  const _ImmersiveCaption({required this.track, required this.accentColor});
+  const _ImmersiveCaption({required this.track, required this.accentColor, required this.halo});
 
   final Track? track;
   final Color accentColor;
+  final List<Shadow> halo;
 
   @override
   Widget build(BuildContext context) {
@@ -916,33 +907,37 @@ class _ImmersiveCaption extends StatelessWidget {
         Text(
           track!.title,
           textAlign: TextAlign.center,
-          style: Theme.of(context).textTheme.titleMedium?.copyWith(color: accentColor, letterSpacing: 0.5),
+          style:
+              Theme.of(context).textTheme.titleMedium?.copyWith(color: accentColor, letterSpacing: 0.5, shadows: halo),
         ),
         const SizedBox(height: 4),
         Text(
           subtitle,
           textAlign: TextAlign.center,
-          style: Theme.of(context).textTheme.bodySmall?.copyWith(color: accentColor.withValues(alpha: 0.8)),
+          style:
+              Theme.of(context).textTheme.bodySmall?.copyWith(color: accentColor.withValues(alpha: 0.8), shadows: halo),
         ),
       ],
     );
   }
 }
 
-/// Bouton en overlay translucide : garde l'écran immersif lisible sur un
-/// preset sombre (OLED) comme sur un dégradé clair (Vibe personnalisée), sans AppBar.
+/// Bouton posé sur la Vibe, sans AppBar : un disque translucide, sombre ou clair
+/// comme le voile, le garde lisible là où il n'y en a pas.
 class _OverlayIconButton extends StatelessWidget {
-  const _OverlayIconButton({required this.icon, required this.color, required this.tooltip, required this.onPressed});
+  const _OverlayIconButton(
+      {required this.icon, required this.color, required this.disc, required this.tooltip, required this.onPressed});
 
   final IconData icon;
   final Color color;
+  final Color disc;
   final String tooltip;
   final VoidCallback onPressed;
 
   @override
   Widget build(BuildContext context) {
     return Material(
-      color: Colors.black.withValues(alpha: 0.25),
+      color: disc.withValues(alpha: 0.25),
       shape: const CircleBorder(),
       child: IconButton(icon: Icon(icon, color: color), tooltip: tooltip, onPressed: onPressed),
     );
@@ -950,9 +945,9 @@ class _OverlayIconButton extends StatelessWidget {
 }
 
 class _PlaybackControls extends ConsumerWidget {
-  const _PlaybackControls({required this.vibe, required this.isPlaying});
+  const _PlaybackControls({required this.color, required this.isPlaying});
 
-  final VibeVisual vibe;
+  final Color color;
   final bool isPlaying;
 
   @override
@@ -963,16 +958,16 @@ class _PlaybackControls extends ConsumerWidget {
     return Row(
       mainAxisAlignment: MainAxisAlignment.spaceEvenly,
       children: [
-        _RepeatModeButton(mode: repeatMode, color: vibe.accentColor, onPressed: controller.cycleRepeatMode),
+        _RepeatModeButton(mode: repeatMode, color: color, onPressed: controller.cycleRepeatMode),
         IconButton(
           iconSize: 36,
-          color: vibe.accentColor,
-          icon: const Icon(Icons.skip_previous, semanticLabel: 'Morceau précédent'),
+          color: color,
+          icon: const Icon(Icons.skip_previous, semanticLabel: 'Titre précédent'),
           onPressed: controller.previous,
         ),
         IconButton(
           iconSize: 64,
-          color: vibe.accentColor,
+          color: color,
           icon: Icon(
             isPlaying ? Icons.pause_circle_filled : Icons.play_circle_filled,
             semanticLabel: isPlaying ? 'Pause' : 'Lecture',
@@ -981,14 +976,21 @@ class _PlaybackControls extends ConsumerWidget {
         ),
         IconButton(
           iconSize: 36,
-          color: vibe.accentColor,
-          icon: const Icon(Icons.skip_next, semanticLabel: 'Morceau suivant'),
+          color: color,
+          icon: const Icon(Icons.skip_next, semanticLabel: 'Titre suivant'),
           onPressed: controller.next,
         ),
-        // Espace muet de la même largeur que le bouton de mode — garde les
-        // boutons précédent/lecture/suivant centrés plutôt que décalés vers
-        // la droite par le bouton de mode isolé à gauche.
-        const SizedBox(width: 36),
+        // Même taille que le bouton de mode, à l'autre bout : précédent, lecture
+        // et suivant restent centrés.
+        IconButton(
+          iconSize: 22,
+          color: color,
+          icon: const Icon(Icons.queue_music),
+          tooltip: 'Liste de lecture',
+          onPressed: () => ref
+              .read(playerPageControllerProvider)
+              .animateToPage(1, duration: const Duration(milliseconds: 250), curve: Curves.easeInOut),
+        ),
       ],
     );
   }
@@ -1010,15 +1012,31 @@ class _RepeatModeButton extends StatelessWidget {
       PlayerRepeatMode.shuffle => (Icons.shuffle, 'Lecture aléatoire — appuyer pour répéter le titre'),
       PlayerRepeatMode.repeatOne => (Icons.repeat_one, 'Répétition du titre — appuyer pour revenir à l\'ordre normal'),
     };
-    // Mode "ordre de la playlist" = repli neutre, atténué ; les deux modes
-    // actifs (aléatoire/répétition) restent pleinement colorés pour rester
-    // visibles d'un coup d'œil.
+    // Les modes actifs (aléatoire, répétition) sont en pleine couleur, avec un
+    // point : la couleur ne porte pas seule l'information.
     final bool isActiveMode = mode != PlayerRepeatMode.playlistOrder;
+    final Color shade = isActiveMode ? color : color.withValues(alpha: 0.7);
 
     return IconButton(
       iconSize: 22,
-      color: isActiveMode ? color : color.withValues(alpha: 0.5),
-      icon: Icon(icon),
+      color: shade,
+      // Le point déborde sous l'icône sans la déplacer.
+      icon: Stack(
+        clipBehavior: Clip.none,
+        alignment: Alignment.center,
+        children: [
+          Icon(icon),
+          if (isActiveMode)
+            Positioned(
+              bottom: -6,
+              child: SizedBox.square(
+                key: const Key('mode-dot'),
+                dimension: 4,
+                child: DecoratedBox(decoration: BoxDecoration(color: color, shape: BoxShape.circle)),
+              ),
+            ),
+        ],
+      ),
       tooltip: tooltip,
       onPressed: onPressed,
     );
@@ -1028,21 +1046,21 @@ class _RepeatModeButton extends StatelessWidget {
 /// "J'aime" + "Ajouter à une playlist" (Étape 3) — couleurs alignées sur la
 /// Vibe active, comme le reste des contrôles.
 class _TrackActions extends StatelessWidget {
-  const _TrackActions({required this.trackId, required this.vibe});
+  const _TrackActions({required this.trackId, required this.color});
 
   final String trackId;
-  final VibeVisual vibe;
+  final Color color;
 
   @override
   Widget build(BuildContext context) {
     return Row(
       mainAxisAlignment: MainAxisAlignment.center,
       children: [
-        LikeButton(trackId: trackId, color: vibe.accentColor),
+        LikeButton(trackId: trackId, color: color),
         const SizedBox(width: 16),
         IconButton(
           iconSize: 28,
-          icon: Icon(Icons.playlist_add, color: vibe.accentColor),
+          icon: Icon(Icons.playlist_add, color: color),
           tooltip: 'Ajouter à une playlist',
           onPressed: () => AddToPlaylistSheet.show(context, trackId),
         ),

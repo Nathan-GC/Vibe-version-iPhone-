@@ -6,6 +6,7 @@ import '../../identity/track_search.dart';
 import '../../storage/database/app_database.dart';
 import 'fast_scrollbar.dart';
 import 'list_search_field.dart';
+import 'state_message.dart';
 import 'track_cover.dart';
 import 'track_row.dart';
 
@@ -113,7 +114,11 @@ class _LocalTrackPickerSheetState extends ConsumerState<LocalTrackPickerSheet> {
               child: library.when(
                 data: (tracks) {
                   final List<Track> results = _filter(tracks);
-                  if (results.isEmpty) return const Center(child: Text('Aucun morceau ne correspond.'));
+                  if (results.isEmpty) {
+                    return const Center(
+                      child: StateMessage(icon: Icons.search_off, message: 'Aucun titre ne correspond.'),
+                    );
+                  }
                   return FastScrollbar(
                     controller: _scrollController,
                     child: ListView.builder(
@@ -136,7 +141,12 @@ class _LocalTrackPickerSheetState extends ConsumerState<LocalTrackPickerSheet> {
                   );
                 },
                 loading: () => const Center(child: CircularProgressIndicator()),
-                error: (error, _) => Center(child: Text('Erreur : $error')),
+                error: (_, __) => Center(
+                  child: StateMessage.error(
+                    'Ta bibliothèque n\'a pas pu être lue.',
+                    onRetry: () => ref.invalidate(libraryTracksProvider),
+                  ),
+                ),
               ),
             ),
           ],

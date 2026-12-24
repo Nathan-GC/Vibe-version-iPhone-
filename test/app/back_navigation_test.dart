@@ -1,4 +1,5 @@
 import 'package:drift/drift.dart' show OrderingTerm, Value;
+import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -17,6 +18,7 @@ import 'package:playlist_app/core/storage/database/app_database.dart';
 import 'package:playlist_app/core/storage/database/database_provider.dart';
 import 'package:playlist_app/core/storage/metadata_extractor/embedded_cover_backfill.dart';
 import 'package:playlist_app/core/system/focus_keep_screen_on.dart';
+import 'package:playlist_app/core/theme/vibe_engine/vibe_engine.dart';
 import 'package:playlist_app/features/discovery/data/artist_providers.dart';
 import 'package:playlist_app/features/discovery/data/autocomplete_providers.dart';
 import 'package:playlist_app/features/discovery/data/autocomplete_repository.dart';
@@ -51,6 +53,8 @@ class _Player extends RecordingPlayer {
   PlayerSnapshot build() => PlayerSnapshot(status: PlaybackStatus.paused, currentTrack: fakeTrack());
 
   void setStatus(PlaybackStatus status) => state = state.copyWith(status: status);
+
+  void playlist(String id) => state = state.copyWith(currentPlaylistId: id);
 
   @override
   Stream<Duration> get positionStream => const Stream.empty();
@@ -363,7 +367,7 @@ void main() {
     await tester.enterText(find.byType(TextField), 'queen');
     await tester.testTextInput.receiveAction(TextInputAction.search);
     await settle(tester);
-    expect(find.text('Aucun résultat.'), findsOneWidget);
+    expect(find.text('Aucun résultat'), findsOneWidget);
     await back(tester);
     expect(field(), '');
     expect(carousels, findsOneWidget);
@@ -633,6 +637,144 @@ void main() {
     expect(find.byType(AlertDialog), findsNothing);
     expect(find.byType(PlaylistEditorScreen), findsNothing);
     expect(tab(tester), _player);
+
+    await h.teardown(tester);
+  });
+
+  // --- Lecteur plein écran --------------------------------------------------
+
+  void systemBar(WidgetTester tester) {
+    tester.view.padding = const FakeViewPadding(top: 24, bottom: 48);
+    tester.view.viewPadding = const FakeViewPadding(top: 24, bottom: 48);
+  }
+
+  Material tabBarGround(WidgetTester tester) =>
+      tester.widget(find.descendant(of: find.byType(NavigationBar), matching: find.byType(Material)).first);
+  Color? tabLabel(WidgetTester tester, String text) => tester
+      .renderObject<RenderParagraph>(find.descendant(of: find.byType(NavigationBar), matching: find.text(text)))
+      .text
+      .style!
+      .color;
+
+  testWidgets('the player goes behind the tab bar, its controls and the other tabs stay above it', (tester) async {
+    await pumpApp(tester);
+    systemBar(tester);
+    await settle(tester);
+    expect(tester.getRect(find.byType(NavigationBar)).top, 900 - 48 - 80);
+    expect(tester.getRect(find.byType(MasterPlayerScreen)).bottom, 900);
+    expect(tester.getRect(find.byTooltip('Ajouter à une playlist')).bottom, lessThanOrEqualTo(900 - 48 - 80));
+
+    await openQueue(tester);
+    expect(tester.getRect(find.byType(QueueScreen)).bottom, 900);
+
+    for (final (int index, Type page) in [(_discovery, DiscoveryScreen), (_space, PersonalSpaceScreen)]) {
+      await choose(tester, index);
+      expect(tester.getRect(find.byType(page)).bottom, tester.getRect(mini).top, reason: '$page');
+      expect(MediaQuery.paddingOf(tester.element(find.byType(page))).bottom, 0, reason: '$page');
+    }
+
+    await h.teardown(tester);
+  });
+
+  testWidgets('a hidden tab is not laid out again while the bar folds for Focus', (tester) async {
+    final ProviderContainer container = await pumpApp(tester);
+    systemBar(tester);
+    await choose(tester, _space);
+    final Finder space = find.byType(PersonalSpaceScreen, skipOffstage: false);
+    final Size shown = tester.getSize(space);
+    await choose(tester, _player);
+    expect(tester.getSize(space), shown);
+    container.read(playerImmersiveModeProvider.notifier).set(true);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 700));
+    expect(tester.getSize(space), shown);
+
+    await h.teardown(tester);
+  });
+
+  testWidgets('over the player the bar shows the vibe and wears its colour, elsewhere those of the theme',
+      (tester) async {
+    await tester.runAsync(() async {
+      await h.playlist('p1', 'Rock', tracks: 2);
+      await h.db.update(h.db.playlists).write(const PlaylistsCompanion(vibeStyle: Value(VibePreset.organic)));
+    });
+    await pumpApp(tester);
+    (h.player as _Player).playlist('p1');
+    await settle(tester);
+    expect(tabBarGround(tester).color!.a, 0);
+    expect(tabLabel(tester, 'Lecteur'), VibePreset.organic.accentColor);
+    expect(tabLabel(tester, 'Espace'), VibePreset.organic.accentColor);
+
+    await choose(tester, _space);
+    final ColorScheme scheme = Theme.of(tester.element(find.byType(PersonalSpaceScreen))).colorScheme;
+    expect(tabBarGround(tester).color, scheme.surfaceContainer);
+    expect(tabLabel(tester, 'Espace'), scheme.onSurface);
+
+    await h.teardown(tester);
+  });
+
+  testWidgets('the sheet opened from the player covers the tab bar', (tester) async {
+    await tester.runAsync(() => h.playlist('p1', 'Rock', tracks: 2));
+    await pumpApp(tester);
+    systemBar(tester);
+    await settle(tester);
+    final Offset space = tester.getCenter(find.text('Espace'));
+
+    await tester.tap(find.byTooltip('Ajouter à une playlist'));
+    await settle(tester);
+    expect(tester.getRect(find.byType(BottomSheet)).bottom, 900);
+    // Toucher où est la barre : la feuille, pas l'onglet du dessous.
+    await tester.tapAt(space);
+    await settle(tester);
+    expect(tab(tester), _player);
+
+    await h.teardown(tester);
+  });
+
+  testWidgets('from the queue, tapping the tab of the player brings the player back', (tester) async {
+    await pumpApp(tester);
+    await openQueue(tester);
+
+    await choose(tester, _player);
+    expect(find.byType(QueueScreen), findsNothing);
+    expect(tab(tester), _player);
+    expect(quits, 0);
+
+    await h.teardown(tester);
+  });
+
+  testWidgets('in Focus the bar leaves by the bottom, and a tap where it was only ends Focus', (tester) async {
+    final ProviderContainer container = await pumpApp(tester);
+    systemBar(tester);
+    await settle(tester);
+    final Offset space = tester.getCenter(find.text('Espace'));
+
+    container.read(playerImmersiveModeProvider.notifier).set(true);
+    await settle(tester);
+    await settle(tester);
+    expect(tester.getRect(find.byType(NavigationBar)).top, greaterThanOrEqualTo(900));
+    await tester.tapAt(space);
+    await settle(tester);
+    expect(container.read(playerImmersiveModeProvider), isFalse);
+    expect(tab(tester), _player);
+
+    await h.teardown(tester);
+  });
+
+  testWidgets('the icons of the system bars read on what is behind them', (tester) async {
+    await tester.runAsync(() => h.playlist('p1', 'Rock', tracks: 2));
+    await pumpApp(tester);
+    systemBar(tester);
+    (h.player as _Player).playlist('p1');
+    await settle(tester);
+    // OLED : noir en haut comme en bas, sur le thème clair.
+    expect(SystemChrome.latestStyle!.statusBarIconBrightness, Brightness.light);
+    expect(SystemChrome.latestStyle!.systemNavigationBarIconBrightness, Brightness.light);
+    expect(SystemChrome.latestStyle!.systemNavigationBarColor, Colors.transparent);
+
+    await choose(tester, _space);
+    expect(SystemChrome.latestStyle!.statusBarIconBrightness, Brightness.dark);
+    expect(SystemChrome.latestStyle!.systemNavigationBarIconBrightness, Brightness.dark);
 
     await h.teardown(tester);
   });

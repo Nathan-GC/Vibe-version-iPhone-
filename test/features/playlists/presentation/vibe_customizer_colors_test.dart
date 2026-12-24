@@ -3,9 +3,11 @@ import 'package:flutter/gestures.dart' show kLongPressTimeout;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:playlist_app/core/shared/widgets/color_choice.dart';
 import 'package:playlist_app/core/storage/database/app_database.dart';
 import 'package:playlist_app/core/storage/database/database_provider.dart';
 import 'package:playlist_app/core/theme/vibe_engine/vibe_engine.dart';
+import 'package:playlist_app/features/player/widgets/fluid_background.dart';
 import 'package:playlist_app/features/playlists/presentation/vibe_customizer/vibe_customizer_screen.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -14,11 +16,14 @@ void main() {
 
   setUp(() async {
     SharedPreferences.setMockInitialValues({});
-    db =AppDatabase.forTesting(NativeDatabase.memory());
+    db = AppDatabase.forTesting(NativeDatabase.memory());
     await db.into(db.playlists).insert(PlaylistsCompanion.insert(id: 'p', title: 'Test'));
   });
 
   tearDown(() => db.close());
+
+  Finder swatches([Color? color]) =>
+      find.byWidgetPredicate((widget) => widget is ColorChoice && (color == null || widget.color == color));
 
   Future<void> settle(WidgetTester tester) async {
     await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 80)));
@@ -28,11 +33,16 @@ void main() {
   Future<void> pumpScreen(WidgetTester tester) async {
     tester.view.physicalSize = const Size(800, 3000);
     tester.view.devicePixelRatio = 1;
+    // La tuile choisie bougerait sans fin : animations coupées, comme réglage du téléphone.
+    tester.platformDispatcher.accessibilityFeaturesTestValue = const FakeAccessibilityFeatures(disableAnimations: true);
+    addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
     addTearDown(tester.view.reset);
     await tester.pumpWidget(ProviderScope(
       overrides: [appDatabaseProvider.overrideWithValue(db)],
       child: const MaterialApp(home: VibeCustomizerScreen(playlistId: 'p')),
     ));
+    await settle(tester);
+    await tester.tap(find.byKey(const ValueKey('vibe-tile-custom')));
     await settle(tester);
   }
 
@@ -68,11 +78,7 @@ void main() {
 
     await tester.tap(find.text('Aucune couleur'));
     await tester.pump();
-    await tester.tap(find.byWidgetPredicate((widget) {
-      if (widget is! Container) return false;
-      final Decoration? decoration = widget.decoration;
-      return decoration is BoxDecoration && decoration.color == const Color(0xFFFF3D68);
-    }).first);
+    await tester.tap(swatches(const Color(0xFFFF3D68)).first);
     await tester.pump();
 
     final Playlist saved = await savedPlaylist(tester);
@@ -104,14 +110,6 @@ void main() {
     await teardownTree(tester);
   });
 
-  // Pastilles des nuanciers (32 px) ; les pastilles sélectionnées de l'ordre du
-  // dégradé font 36 px et sont donc exclues.
-  Finder swatches([Color? color]) => find.byWidgetPredicate((widget) {
-        if (widget is! Container || widget.constraints?.maxWidth != 32) return false;
-        final Decoration? decoration = widget.decoration;
-        return decoration is BoxDecoration && (color == null || decoration.color == color);
-      });
-
   testWidgets('the fixed palette has 9 swatches in each of the two palettes', (tester) async {
     await pumpScreen(tester);
     expect(swatches(), findsNWidgets(18));
@@ -136,17 +134,13 @@ void main() {
   testWidgets('the preview gradient follows the reorder before saving', (tester) async {
     await pumpScreen(tester);
 
-    LinearGradient previewGradient() {
-      final Iterable<Container> boxes = tester.widgetList<Container>(find.byType(Container));
-      return boxes
-          .map((c) => c.decoration)
-          .whereType<BoxDecoration>()
-          .map((d) => d.gradient)
-          .whereType<LinearGradient>()
-          .firstWhere((g) => g.colors.contains(const Color(0xFF00F0FF)));
-    }
+    List<Color> previewGradient() => tester
+        .widget<FluidBackground>(find.descendant(
+            of: find.byKey(const Key('vibe-preview')), matching: find.byType(FluidBackground), matchRoot: true))
+        .vibe
+        .gradientColors;
 
-    final List<Color> before = previewGradient().colors;
+    final List<Color> before = previewGradient();
     final Finder items = find.bySemanticsLabel(RegExp('Couleur . sur 2'));
     final Offset first = tester.getCenter(items.at(0));
     final Offset second = tester.getCenter(items.at(1));
@@ -159,7 +153,7 @@ void main() {
     await gesture.up();
     await tester.pumpAndSettle();
 
-    final List<Color> after = previewGradient().colors;
+    final List<Color> after = previewGradient();
     expect(after, before.reversed.toList());
     expect(identical(after, before), isFalse);
 

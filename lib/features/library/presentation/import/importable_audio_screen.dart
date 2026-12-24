@@ -5,6 +5,7 @@ import '../../../../core/diagnostics/error_journal.dart';
 import '../../../../core/identity/track_match_key.dart' show foldDiacritics;
 import '../../../../core/shared/widgets/fast_scrollbar.dart';
 import '../../../../core/shared/widgets/list_search_field.dart';
+import '../../../../core/shared/widgets/state_message.dart';
 import '../../../../core/storage/scanner/importable_audio_finder.dart';
 
 /// Résultat renvoyé (Navigator.pop) par [ImportableAudioScreen] ; `null` =
@@ -42,7 +43,7 @@ class _ImportableAudioScreenState extends ConsumerState<ImportableAudioScreen> {
   // Noms repliés (minuscules, sans accents) calculés une fois au chargement :
   // la liste peut compter des milliers de fichiers, refiltrée à chaque frappe.
   List<String> _foldedNames = const [];
-  Object? _error;
+  bool _failed = false;
   final TextEditingController _searchController = TextEditingController();
   final ScrollController _scrollController = ScrollController();
   // Par chemin, hors de la liste filtrée : la sélection survit à la recherche.
@@ -71,7 +72,7 @@ class _ImportableAudioScreenState extends ConsumerState<ImportableAudioScreen> {
       });
     } catch (error, stack) {
       recordError('Import', error, stack);
-      if (mounted) setState(() => _error = error);
+      if (mounted) setState(() => _failed = true);
     }
   }
 
@@ -109,18 +110,13 @@ class _ImportableAudioScreenState extends ConsumerState<ImportableAudioScreen> {
   }
 
   Widget _buildBody(List<ImportableAudioFile>? files) {
-    if (_error != null) {
+    if (_failed) {
       return Center(
-        child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text('Recherche impossible : $_error', textAlign: TextAlign.center),
-              const SizedBox(height: 16),
-              OutlinedButton(onPressed: _browse, child: const Text('Parcourir les dossiers…')),
-            ],
-          ),
+        child: StateMessage(
+          icon: Icons.error_outline,
+          message: 'Les fichiers audio du téléphone n\'ont pas pu être cherchés.',
+          actionLabel: 'Parcourir les dossiers…',
+          onAction: _browse,
         ),
       );
     }
@@ -138,16 +134,11 @@ class _ImportableAudioScreenState extends ConsumerState<ImportableAudioScreen> {
     }
     if (files.isEmpty) {
       return Center(
-        child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const Text('Aucun nouveau fichier audio sur le téléphone.', textAlign: TextAlign.center),
-              const SizedBox(height: 16),
-              OutlinedButton(onPressed: _browse, child: const Text('Parcourir les dossiers…')),
-            ],
-          ),
+        child: StateMessage(
+          icon: Icons.audio_file_outlined,
+          message: 'Aucun nouveau fichier audio sur le téléphone.',
+          actionLabel: 'Parcourir les dossiers…',
+          onAction: _browse,
         ),
       );
     }
@@ -171,7 +162,7 @@ class _ImportableAudioScreenState extends ConsumerState<ImportableAudioScreen> {
         ),
         Expanded(
           child: visible.isEmpty
-              ? const Center(child: Text('Aucun fichier ne correspond.'))
+              ? const Center(child: StateMessage(icon: Icons.search_off, message: 'Aucun fichier ne correspond.'))
               : FastScrollbar(
                   controller: _scrollController,
                   child: ListView.builder(

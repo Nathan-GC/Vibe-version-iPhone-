@@ -7,8 +7,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/audio_engine/player_controller.dart';
 import '../../../core/diagnostics/error_journal.dart';
 import '../../../core/identity/track_search.dart';
+import '../../../core/shared/text/french_count.dart';
 import '../../../core/shared/widgets/fast_scrollbar.dart';
 import '../../../core/shared/widgets/list_search_field.dart';
+import '../../../core/shared/widgets/state_message.dart';
 import '../../../core/shared/widgets/track_row.dart';
 import '../../../core/storage/database/app_database.dart';
 import '../../../core/storage/database/blacklist_repository.dart';
@@ -106,9 +108,13 @@ class _ImportedTracksTabState extends ConsumerState<ImportedTracksTab> with Auto
             final List<Track> tracks =
                 _filter == ImportedTracksFilter.recent ? all.where((t) => t.createdAt.isAfter(since)).toList() : all;
             if (tracks.isEmpty) {
-              return message(Text(_filter == ImportedTracksFilter.recent
-                  ? 'Aucun titre importé ces 7 derniers jours.'
-                  : 'Aucun titre importé.'));
+              return message(_filter == ImportedTracksFilter.recent
+                  ? const StateMessage(icon: Icons.schedule, message: 'Aucun titre importé ces 7 derniers jours.')
+                  : const StateMessage(
+                      icon: Icons.library_music_outlined,
+                      title: 'Aucun titre importé',
+                      message: 'Importe des fichiers audio depuis Espace → Bibliothèque.',
+                    ));
             }
             final bool searchable = tracks.length >= kSearchFieldMinTracks;
             final String query = searchable ? _query : '';
@@ -143,9 +149,9 @@ class _ImportedTracksTabState extends ConsumerState<ImportedTracksTab> with Auto
                         ),
                         if (shown.isEmpty)
                           const SliverToBoxAdapter(
-                            child: Padding(
-                              padding: EdgeInsets.all(32),
-                              child: Text('Aucun titre ne correspond à cette recherche.', textAlign: TextAlign.center),
+                            child: StateMessage(
+                              icon: Icons.search_off,
+                              message: 'Aucun titre ne correspond à cette recherche.',
                             ),
                           )
                         else
@@ -183,8 +189,7 @@ class _ImportedTracksTabState extends ConsumerState<ImportedTracksTab> with Auto
                           spacing: 8,
                           runSpacing: 4,
                           children: [
-                            Text(
-                                '${_selected.length} titre${_selected.length > 1 ? 's' : ''} sélectionné${_selected.length > 1 ? 's' : ''}'),
+                            Text(countOf(_selected.length, 'titre sélectionné')),
                             FilledButton.icon(
                               icon: const Icon(Icons.visibility_off_outlined),
                               label: const Text('Masquer'),
@@ -200,7 +205,10 @@ class _ImportedTracksTabState extends ConsumerState<ImportedTracksTab> with Auto
             );
           },
           loading: () => message(const CircularProgressIndicator()),
-          error: (error, _) => message(Text('Erreur : $error')),
+          error: (_, __) => message(StateMessage.error(
+            'Ta bibliothèque n\'a pas pu être lue.',
+            onRetry: () => ref.invalidate(libraryTracksProvider),
+          )),
         );
   }
 
@@ -229,13 +237,11 @@ class _ImportedTracksTabState extends ConsumerState<ImportedTracksTab> with Auto
           data: (entries) {
             if (entries.isEmpty) {
               return const Center(
-                child: Padding(
-                  padding: EdgeInsets.symmetric(horizontal: 32),
-                  child: Text(
-                    'Liste noire vide. Les titres masqués ici, ou dont le système refuse la suppression du '
-                    'fichier, y apparaissent et peuvent être restaurés.',
-                    textAlign: TextAlign.center,
-                  ),
+                child: StateMessage(
+                  icon: Icons.visibility_off_outlined,
+                  title: 'Liste noire vide',
+                  message: 'Les titres masqués ici, ou dont le système refuse la suppression du fichier, y '
+                      'apparaissent et peuvent être restaurés.',
                 ),
               );
             }
@@ -268,7 +274,12 @@ class _ImportedTracksTabState extends ConsumerState<ImportedTracksTab> with Auto
             );
           },
           loading: () => const Center(child: CircularProgressIndicator()),
-          error: (error, _) => Center(child: Text('Erreur : $error')),
+          error: (_, __) => Center(
+            child: StateMessage.error(
+              'La liste noire n\'a pas pu être lue.',
+              onRetry: () => ref.invalidate(blacklistedTracksProvider),
+            ),
+          ),
         );
   }
 
@@ -282,7 +293,7 @@ class _ImportedTracksTabState extends ConsumerState<ImportedTracksTab> with Auto
     final bool? confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: Text('Masquer $count titre${count > 1 ? 's' : ''} ?'),
+        title: Text('Masquer ${countOf(count, 'titre')} ?'),
         content: const Text(
           'Ils sont retirés de Vibe (bibliothèque, recherche, playlists, file de lecture) et ne seront plus '
           'réimportés. Les fichiers restent sur l\'appareil ; restauration possible depuis « Liste noire ».',
@@ -301,7 +312,7 @@ class _ImportedTracksTabState extends ConsumerState<ImportedTracksTab> with Auto
       await player.removeTracks({for (final Track track in tracks) track.id});
       if (mounted) setState(_selected.clear);
       messenger.showSnackBar(
-        SnackBar(content: Text('$count titre${count > 1 ? 's' : ''} ajouté${count > 1 ? 's' : ''} à la liste noire.')),
+        SnackBar(content: Text('${countOf(count, 'titre ajouté')} à la liste noire.')),
       );
     } catch (error, stack) {
       recordError('Liste noire', error, stack);
@@ -350,8 +361,8 @@ class _ImportedTracksTabState extends ConsumerState<ImportedTracksTab> with Auto
     messenger.showSnackBar(SnackBar(
       content: Text(count == 0
           ? 'Aucun fichier audio exploitable à masquer.'
-          : '$count fichier${count > 1 ? 's' : ''} ajouté${count > 1 ? 's' : ''} à la liste noire'
-              '${removed.isEmpty ? '' : ', dont ${removed.length} retiré${removed.length > 1 ? 's' : ''} de la bibliothèque'}.'),
+          : '${countOf(count, 'fichier ajouté')} à la liste noire'
+              '${removed.isEmpty ? '' : ', dont ${countOf(removed.length, 'retiré')} de la bibliothèque'}.'),
     ));
   }
 

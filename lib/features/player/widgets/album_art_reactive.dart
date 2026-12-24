@@ -16,11 +16,20 @@ import '../../../core/shared/widgets/local_cover_image.dart';
 ///    ou d'ombre au play/pause ne la repeint pas ;
 ///  - décodée à sa taille affichée (Lot 1.1), pas à celle du fichier : une
 ///    pochette HD (1000 px via iTunes, jusqu'à 3000 px intégrée au fichier)
-///    pèse 4 à 36 Mo décodée, pour 280 dp à l'écran.
+///    pèse 4 à 36 Mo décodée, pour quelques centaines de dp à l'écran.
 class AlbumArtReactive extends StatefulWidget {
-  const AlbumArtReactive({super.key, required this.imagePath, this.isPlaying = false, this.semanticLabel});
+  const AlbumArtReactive({
+    super.key,
+    required this.imagePath,
+    required this.size,
+    this.isPlaying = false,
+    this.semanticLabel,
+  });
 
   final String? imagePath;
+
+  /// Côté du carré, en dp (voir `playerCoverSize`).
+  final double size;
 
   /// Lu par les lecteurs d'écran (TalkBack), ex. « Pochette de Halo ».
   final String? semanticLabel;
@@ -31,8 +40,6 @@ class AlbumArtReactive extends StatefulWidget {
 }
 
 class _AlbumArtReactiveState extends State<AlbumArtReactive> {
-  static const double _size = 280;
-
   String? _cachedPath;
   int? _cachedWidth;
   ImageProvider? _cachedImage;
@@ -48,7 +55,8 @@ class _AlbumArtReactiveState extends State<AlbumArtReactive> {
 
   @override
   Widget build(BuildContext context) {
-    final ImageProvider? image = _imageFor(widget.imagePath, (_size * MediaQuery.devicePixelRatioOf(context)).round());
+    final ImageProvider? image =
+        _imageFor(widget.imagePath, (widget.size * MediaQuery.devicePixelRatioOf(context)).round());
     final bool isPlaying = widget.isPlaying;
     final ColorScheme colors = Theme.of(context).colorScheme;
     // Pas de pochette, ou échec de chargement (hors-ligne, fichier absent) :
@@ -75,8 +83,8 @@ class _AlbumArtReactiveState extends State<AlbumArtReactive> {
           borderRadius: BorderRadius.circular(16),
           child: RepaintBoundary(
             child: Container(
-              width: _size,
-              height: _size,
+              width: widget.size,
+              height: widget.size,
               color: colors.surfaceContainerHighest,
               child: image == null
                   ? placeholder

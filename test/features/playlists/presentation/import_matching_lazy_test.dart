@@ -18,4 +18,15 @@ void main() {
     await tester.scrollUntilVisible(find.text('Titre 12'), 400);
     expect(find.text('Titre 12'), findsOneWidget);
   });
+
+  testWidgets('the summary and the titles share the same width', (tester) async {
+    final plan = ImportTrackMatcher(const []).plan([const ManifestTrackRef(title: 'Titre', artist: 'A')]);
+    await tester.pumpWidget(ProviderScope(
+      child: MaterialApp(home: ImportMatchingScreen(playlistTitle: 'Mix', plan: plan)),
+    ));
+
+    Rect card(int i) =>
+        tester.getRect(find.descendant(of: find.byType(Card).at(i), matching: find.byType(Material)).first);
+    expect((card(0).left, card(0).right), (card(1).left, card(1).right));
+  });
 }

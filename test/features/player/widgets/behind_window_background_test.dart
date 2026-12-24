@@ -93,8 +93,8 @@ void main() {
     expect(tester.takeException(), isNull);
   }
 
-  Future<Uint8List> pixels(WidgetTester tester) async {
-    final RenderRepaintBoundary boundary = tester.renderObject(find.byType(RepaintBoundary).last);
+  Future<Uint8List> pixels(WidgetTester tester, {Finder? of}) async {
+    final RenderRepaintBoundary boundary = tester.renderObject(of ?? find.byType(RepaintBoundary).last);
     return (await tester.runAsync(() async {
       final ui.Image image = await boundary.toImage();
       final ByteData? data = await image.toByteData();
@@ -109,10 +109,10 @@ void main() {
   }
 
   /// Attend que le milieu de l'écran, donc l'enseigne, remplisse [condition].
-  Future<Color> waitForCentre(WidgetTester tester, bool Function(Color) condition) async {
+  Future<Color> waitForCentre(WidgetTester tester, bool Function(Color) condition, {Finder? of}) async {
     for (int i = 0; i < 120; i++) {
       await load(tester);
-      final Color centre = at(await pixels(tester), width ~/ 2, height ~/ 2);
+      final Color centre = at(await pixels(tester, of: of), width ~/ 2, height ~/ 2);
       if (condition(centre)) return centre;
     }
     fail('image jamais affichée');
@@ -208,5 +208,58 @@ void main() {
     // Et l'autre se charge bien quand on y retourne.
     await show(tester, blueSign, tempo: tempo);
     await waitForCentre(tester, (c) => c.b > c.r && c != kWindowNight);
+  });
+
+  /// Le Lecteur, qui reste derrière la page Vibe, et la vignette de cette page.
+  Future<void> showTwo(WidgetTester tester, TempoSyncController tempo, {String? player, String? tile}) =>
+      tester.pumpWidget(MediaQuery(
+        data: const MediaQueryData(),
+        child: Column(
+          children: [
+            for (final (String key, String? path) in [('lecteur', player), ('vignette', tile)])
+              if (path != null)
+                RepaintBoundary(
+                  key: ValueKey(key),
+                  child: SizedBox(
+                    width: width.toDouble(),
+                    height: height.toDouble(),
+                    child: BehindWindowBackground(
+                      tempo: tempo,
+                      imagePath: path,
+                      animation: WindowAnimation.neon,
+                      rain: false,
+                    ),
+                  ),
+                ),
+          ],
+        ),
+      ));
+  final Finder player = find.byKey(const ValueKey('lecteur'));
+  final Finder tile = find.byKey(const ValueKey('vignette'));
+
+  testWidgets('the Vibe page of another playlist never puts out the player behind it', (tester) async {
+    final TempoSyncController tempo = TempoSyncController(vsync: const TestVSync())..start();
+    addTearDown(tempo.dispose);
+    await showTwo(tester, tempo, player: pinkSign);
+    await waitForCentre(tester, (c) => c.r > c.b, of: player);
+
+    await showTwo(tester, tempo, player: pinkSign, tile: blueSign);
+    await waitForCentre(tester, (c) => c.b > c.r && c != kWindowNight, of: tile);
+    await waitForCentre(tester, (c) => c.r > c.b, of: player);
+
+    await showTwo(tester, tempo, player: pinkSign);
+    await tester.pump(const Duration(milliseconds: 16));
+    final Color back = at(await pixels(tester, of: player), width ~/ 2, height ~/ 2);
+    expect(back.r, greaterThan(back.b));
+  });
+
+  testWidgets('the player and the tile of the same playlist both show the picture being decoded', (tester) async {
+    final TempoSyncController tempo = TempoSyncController(vsync: const TestVSync())..start();
+    addTearDown(tempo.dispose);
+    // Une copie : aucune autre instance ne l'a déjà décodée.
+    final String fresh = File(pinkSign).copySync('${dir.path}/neuve.png').path;
+    await showTwo(tester, tempo, player: fresh, tile: fresh);
+    await waitForCentre(tester, (c) => c.r > c.b, of: player);
+    await waitForCentre(tester, (c) => c.r > c.b, of: tile);
   });
 }

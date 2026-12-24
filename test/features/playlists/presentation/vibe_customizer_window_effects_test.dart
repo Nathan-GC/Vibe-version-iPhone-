@@ -19,9 +19,8 @@ void main() {
 
   tearDown(() => db.close());
 
-  Future<void> insertPlaylist({VibePreset style = VibePreset.neon}) => db
-      .into(db.playlists)
-      .insert(PlaylistsCompanion.insert(id: 'p', title: 'Test', vibeStyle: Value(style)));
+  Future<void> insertPlaylist({VibePreset style = VibePreset.neon}) =>
+      db.into(db.playlists).insert(PlaylistsCompanion.insert(id: 'p', title: 'Test', vibeStyle: Value(style)));
 
   Future<void> settle(WidgetTester tester) async {
     await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 80)));
@@ -32,6 +31,9 @@ void main() {
     tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1;
     tester.platformDispatcher.textScaleFactorTestValue = textScale;
+    // La tuile choisie bougerait sans fin : animations coupées, comme réglage du téléphone.
+    tester.platformDispatcher.accessibilityFeaturesTestValue = const FakeAccessibilityFeatures(disableAnimations: true);
+    addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
     addTearDown(tester.view.reset);
     addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
     await tester.pumpWidget(ProviderScope(
@@ -134,9 +136,9 @@ void main() {
     await tapAndSettle(tester, chip('Night City'));
     await tapAndSettle(tester, rainSwitch());
 
-    await tapAndSettle(tester, find.text(VibePreset.newOled.label));
+    await tapAndSettle(tester, find.byKey(const ValueKey('vibe-tile-newOled')));
     expect(rainSwitch(), findsNothing);
-    await tapAndSettle(tester, find.text(VibePreset.neon.label));
+    await tapAndSettle(tester, find.byKey(const ValueKey('vibe-tile-neon')));
 
     expect(isSelected(tester, 'Night City'), isTrue);
     expect(tester.widget<SwitchListTile>(rainSwitch()).value, isFalse);
@@ -152,13 +154,15 @@ void main() {
     await teardownTree(tester);
   });
 
-  testWidgets('the check mark of the OLED card stands out from a light card', (tester) async {
+  testWidgets('the check mark of the chosen tile stands out from its disc', (tester) async {
     await insertPlaylist(style: VibePreset.newOled);
     await pumpScreen(tester);
 
-    final Color check = tester.widget<Icon>(find.byIcon(Icons.check).first).color!;
-    final Color surface = Theme.of(tester.element(find.byType(ListView).first)).colorScheme.surface;
-    expect((check.computeLuminance() - surface.computeLuminance()).abs(), greaterThan(0.4));
+    final ColorScheme scheme = Theme.of(tester.element(find.byType(Scaffold))).colorScheme;
+    final Finder check = find.byIcon(Icons.check);
+    expect(check, findsOneWidget);
+    expect(tester.widget<Icon>(check).color, scheme.onPrimary);
+    expect((scheme.onPrimary.computeLuminance() - scheme.primary.computeLuminance()).abs(), greaterThan(0.4));
     await teardownTree(tester);
   });
 }

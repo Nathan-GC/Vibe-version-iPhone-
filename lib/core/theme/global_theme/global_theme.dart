@@ -4,12 +4,11 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../design_system/vibe_design_system.dart';
-import '../vibe_engine/vibe_engine.dart';
 import 'theme_preferences_storage.dart';
 
 /// Palette de couleurs principales proposée dans Réglages (carrousel
 /// horizontal façon Spotify) — teinte de base (`ColorScheme.fromSeed`) de
-/// l'identité visuelle de toute l'app (voir [applyVibe]).
+/// l'identité visuelle de toute l'app (voir [applyAccent]).
 const List<Color> kAccentColorChoices = [
   Color(0xFF1DB954), // vert Spotify — repli par défaut, familier de l'UX visée.
   Color(0xFF9B51E0),
@@ -161,6 +160,7 @@ ThemeData _applyDesignSystemShapes(ThemeData base) {
     chipTheme: base.chipTheme.copyWith(shape: AppShapes.pill),
     bottomSheetTheme: base.bottomSheetTheme.copyWith(shape: AppShapes.modalTop),
     dialogTheme: base.dialogTheme.copyWith(shape: AppShapes.card),
+    snackBarTheme: base.snackBarTheme.copyWith(behavior: SnackBarBehavior.floating, shape: AppShapes.message),
   );
 }
 
@@ -173,34 +173,44 @@ ThemeData buildLightTheme({Color seedColor = const Color(0xFF1DB954)}) {
   return _applyDesignSystemShapes(base);
 }
 
-/// Fond `#121212` façon Spotify (voir `kSpotifyDarkBackground`) plutôt que le
-/// gris Material 3 par défaut — [applyVibe] blend ensuite l'accent de la Vibe
-/// par-dessus, exactement comme pour le thème clair.
 ThemeData buildDarkTheme({Color seedColor = const Color(0xFF1DB954)}) {
   final ThemeData base = ThemeData(
     brightness: Brightness.dark,
     useMaterial3: true,
     colorSchemeSeed: seedColor,
-    scaffoldBackgroundColor: kSpotifyDarkBackground,
   );
-  return _applyDesignSystemShapes(base).copyWith(
-    colorScheme: base.colorScheme.copyWith(surface: kSpotifyDarkBackground),
-  );
+  return _applyDesignSystemShapes(base);
 }
 
-/// Reteinte [base] avec l'accent de [vibe] — l'identité des Réglages pour le
-/// thème de l'app (voir `PlaylistApp`), la Vibe de la playlist pour le Lecteur
-/// (voir `MasterPlayerScreen`) :
+/// Reteinte [base] avec [accent] — la couleur des Réglages pour le thème de l'app
+/// (voir `PlaylistApp`), celle de la Vibe pour le Lecteur (voir
+/// `MasterPlayerScreen`) :
 /// `ColorScheme.fromSeed` dérive une palette harmonieuse et suffisamment
 /// contrastée à partir de l'accent choisi, qui irrigue automatiquement AppBar,
 /// Card, NavigationBar, boutons... (comportement par défaut de Material 3,
-/// aucune sous-config à dupliquer). Le fond reçoit en plus une légère teinte
-/// de la même couleur pour que l'ensemble de l'écran se ressente comme habillé
-/// par cet accent.
-ThemeData applyVibe(ThemeData base, VibeVisual vibe) {
-  final ColorScheme scheme = ColorScheme.fromSeed(seedColor: vibe.accentColor, brightness: base.brightness);
+/// aucune sous-config à dupliquer).
+///
+/// Un seul fond : toutes les surfaces neutres reçoivent la même légère teinte de
+/// l'accent. Posée sur la page seule, elle la détachait des barres du haut et du
+/// bas, restées grises ou crème.
+ThemeData applyAccent(ThemeData base, Color accent) {
+  final ColorScheme seeded = ColorScheme.fromSeed(seedColor: accent, brightness: base.brightness);
+  Color tinted(Color surface) => Color.alphaBlend(accent.withValues(alpha: 0.05), surface);
+  final ColorScheme scheme = seeded.copyWith(
+    surface: tinted(seeded.surface),
+    surfaceDim: tinted(seeded.surfaceDim),
+    surfaceBright: tinted(seeded.surfaceBright),
+    surfaceContainerLowest: tinted(seeded.surfaceContainerLowest),
+    surfaceContainerLow: tinted(seeded.surfaceContainerLow),
+    surfaceContainer: tinted(seeded.surfaceContainer),
+    surfaceContainerHigh: tinted(seeded.surfaceContainerHigh),
+    surfaceContainerHighest: tinted(seeded.surfaceContainerHighest),
+  );
   return base.copyWith(
     colorScheme: scheme,
-    scaffoldBackgroundColor: Color.alphaBlend(vibe.accentColor.withValues(alpha: 0.05), scheme.surface),
+    scaffoldBackgroundColor: scheme.surface,
+    canvasColor: scheme.surface,
+    // Sinon, au défilement, Material ajoute l'accent par-dessus `surfaceContainer`.
+    appBarTheme: base.appBarTheme.copyWith(surfaceTintColor: Colors.transparent),
   );
 }

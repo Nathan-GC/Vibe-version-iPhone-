@@ -2,6 +2,7 @@ import 'package:drift/native.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:playlist_app/core/shared/widgets/track_cover.dart';
 import 'package:playlist_app/core/storage/database/app_database.dart';
 import 'package:playlist_app/core/storage/database/database_provider.dart';
 import 'package:playlist_app/features/carousels/presentation/artist_picker_sheet.dart';
@@ -59,6 +60,24 @@ void main() {
     await dragThumbToBottom(tester);
     expect(find.text('Artiste 59'), findsOneWidget);
     expectClearOfThumb(tester, find.byType(Checkbox).last);
+    await teardownTree(tester);
+  });
+
+  testWidgets('each artist shows a cover instead of a silhouette', (tester) async {
+    await openSheet(tester);
+    expect(find.byType(TrackCover), findsWidgets);
+    expect(find.byType(CircleAvatar), findsNothing);
+    await teardownTree(tester);
+  });
+
+  testWidgets('text x2 on 360 x 640: no overflow', (tester) async {
+    tester.view.physicalSize = const Size(360, 640);
+    tester.view.devicePixelRatio = 1;
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.view.reset);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    await openSheet(tester);
+    expect(tester.takeException(), isNull);
     await teardownTree(tester);
   });
 

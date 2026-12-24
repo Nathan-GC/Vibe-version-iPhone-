@@ -95,11 +95,17 @@ class _FluidBackgroundState extends State<FluidBackground> with SingleTickerProv
   @override
   void initState() {
     super.initState();
-    _syncDrift();
     if (_usesCoverPalette(widget.vibe)) _maybeExtractPalette();
     if (_hasParticles) _loadShader();
     if (widget.vibe.preset == VibePreset.oled) _loadNebulaShader();
     if (_isCustomFluid) _loadTurbulenceShader();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // Premier affichage, puis réglage « Supprimer les animations » du téléphone.
+    _syncDrift();
   }
 
   @override
@@ -123,7 +129,9 @@ class _FluidBackgroundState extends State<FluidBackground> with SingleTickerProv
   // La dérive ne sert qu'aux fonds peints ici et qui bougent. `repeat` reprend
   // là où `stop` s'est arrêtée : pas de saut.
   void _syncDrift() {
-    if (widget.vibe.preset == VibePreset.neon || isStillBackground(widget.vibe)) {
+    if (widget.vibe.preset == VibePreset.neon ||
+        isStillBackground(widget.vibe) ||
+        MediaQuery.disableAnimationsOf(context)) {
       _driftController.stop();
     } else if (!_driftController.isAnimating) {
       _driftController.repeat();

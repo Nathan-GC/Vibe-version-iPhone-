@@ -5,8 +5,14 @@
 	<!-- Vibe Player (iOS) — voir docs/PARTIES.md, Partie 1 « Socle & Plateforme ». -->
 	<key>CADisableMinimumFrameDurationOnPhone</key>
 	<true/>
+	<!-- L'app n'existe qu'en français : sans cette déclaration, les fenêtres du
+	     système (photos, fichiers, Copier/Coller) s'ouvriraient en anglais. -->
 	<key>CFBundleDevelopmentRegion</key>
-	<string>$(DEVELOPMENT_LANGUAGE)</string>
+	<string>fr</string>
+	<key>CFBundleLocalizations</key>
+	<array>
+		<string>fr</string>
+	</array>
 	<key>CFBundleDisplayName</key>
 	<string>Vibe</string>
 	<key>CFBundleExecutable</key>

@@ -34,6 +34,17 @@ double smoothBassLevel(double previous, double target, double dtSeconds) {
   return previous + (target - previous) * (1 - math.exp(-dtSeconds / tau));
 }
 
+/// Une pulsation sur deux tant que le tempo en donnerait plus de trois par seconde,
+/// limite au-delà de laquelle un fond qui bat peut gêner les personnes
+/// photosensibles. « Behind the window » limite déjà les siennes.
+double calmBpm(num bpm) {
+  double calm = bpm.toDouble();
+  while (calm > 180) {
+    calm /= 2;
+  }
+  return calm;
+}
+
 /// Couche C de l'état global : ticker 60fps dérivé du BPM de la piste courante.
 /// Volontairement isolée de Riverpod — s'abonne uniquement au `Stream<Duration>`
 /// de position du PlayerController + au BPM déjà chargé en mémoire, pour ne

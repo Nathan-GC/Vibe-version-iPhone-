@@ -7,8 +7,10 @@ import '../../../core/purge/orphan_detector_service.dart';
 import '../../../core/purge/orphan_purge_service.dart';
 import '../../../core/purge/orphan_track.dart';
 import '../../../core/purge/purge_providers.dart';
+import '../../../core/shared/text/french_count.dart';
 import '../../../core/shared/widgets/fast_scrollbar.dart';
 import '../../../core/shared/widgets/local_track_file_actions.dart';
+import '../../../core/shared/widgets/state_message.dart';
 import '../../../core/shared/widgets/track_cover.dart';
 import '../../../core/shared/widgets/track_row.dart';
 import '../../../core/storage/database/app_database.dart';
@@ -34,7 +36,7 @@ class _OrphanCleanupScreenState extends ConsumerState<OrphanCleanupScreen> {
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Nettoyage du stockage'),
+        title: const Text('Nettoyage'),
         actions: [
           orphans.maybeWhen(
             data: (data) {
@@ -61,18 +63,49 @@ class _OrphanCleanupScreenState extends ConsumerState<OrphanCleanupScreen> {
       body: orphans.when(
         data: (data) {
           if (data.isEmpty) {
-            return const Center(child: Text('Aucun fichier orphelin — tout est utilisé dans une playlist.'));
+            return const Center(
+              child: StateMessage(
+                icon: Icons.check_circle_outline,
+                title: 'Rien à nettoyer',
+                message: 'Tous tes titres sont dans une de tes playlists.',
+              ),
+            );
           }
           return FastScrollbar(
-            child: ListView.builder(
-              itemExtent: TrackRow.extentOf(context),
-              itemCount: data.length,
-              itemBuilder: (context, index) => _OrphanTile(orphan: data[index]),
+            child: CustomScrollView(
+              slivers: [
+                SliverToBoxAdapter(
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 12, FastScrollbar.gutter, 8),
+                    child: Text(
+                      'Ces titres ne sont dans aucune playlist, à part « Tous les titres importés » et celles des '
+                      'artistes.',
+                      style: Theme.of(context)
+                          .textTheme
+                          .bodyLarge
+                          ?.copyWith(color: Theme.of(context).colorScheme.onSurfaceVariant),
+                    ),
+                  ),
+                ),
+                SliverSafeArea(
+                  top: false,
+                  sliver: SliverFixedExtentList.builder(
+                    itemExtent: TrackRow.extentOf(context),
+                    itemCount: data.length,
+                    itemBuilder: (context, index) => _OrphanTile(orphan: data[index]),
+                  ),
+                ),
+              ],
             ),
           );
         },
         loading: () => const Center(child: CircularProgressIndicator()),
-        error: (error, _) => Center(child: Text('Erreur : $error')),
+        error: (_, __) => Center(
+          child: StateMessage.error(
+            'Ta bibliothèque n\'a pas pu être lue.',
+            onRetry: () => ref.invalidate(orphanTracksProvider),
+          ),
+        ),
       ),
       bottomNavigationBar: selected.isEmpty
           ? null
@@ -80,9 +113,9 @@ class _OrphanCleanupScreenState extends ConsumerState<OrphanCleanupScreen> {
               child: Padding(
                 padding: const EdgeInsets.all(12),
                 child: FilledButton.icon(
-                  style: FilledButton.styleFrom(backgroundColor: Colors.red),
+                  style: _destructive(context),
                   icon: const Icon(Icons.delete_outline),
-                  label: Text('Supprimer ${selected.length} morceau(x)'),
+                  label: Text('Supprimer ${countOf(selected.length, 'titre')}'),
                   onPressed: _busy ? null : () => _confirmAndDelete(orphans.value ?? const [], selected),
                 ),
               ),
@@ -106,13 +139,13 @@ class _OrphanCleanupScreenState extends ConsumerState<OrphanCleanupScreen> {
       builder: (context) => AlertDialog(
         title: const Text('Supprimer définitivement ?'),
         content: Text(
-          '${toDelete.length} morceau(x) seront supprimés du stockage et de la bibliothèque '
-          '(${totalMb.toStringAsFixed(1)} Mo libérés). Cette action est irréversible.',
+          '${countOf(toDelete.length, 'titre')} ${toDelete.length > 1 ? 'seront supprimés' : 'sera supprimé'} '
+          'du téléphone et de la bibliothèque (${_megabytes(totalMb)} libérés). Cette action est irréversible.',
         ),
         actions: [
           TextButton(onPressed: () => Navigator.of(context).pop(false), child: const Text('Annuler')),
           FilledButton(
-            style: FilledButton.styleFrom(backgroundColor: Colors.red),
+            style: _destructive(context),
             onPressed: () => Navigator.of(context).pop(true),
             child: const Text('Supprimer'),
           ),
@@ -133,7 +166,7 @@ class _OrphanCleanupScreenState extends ConsumerState<OrphanCleanupScreen> {
       final int kept = wanted.length - still.length;
       if (kept > 0) {
         messenger.showSnackBar(
-          SnackBar(content: Text('$kept titre(s) gardé(s) : ils sont maintenant dans une playlist.')),
+          SnackBar(content: Text('${countOf(kept, 'titre gardé')} : maintenant dans une playlist.')),
         );
       }
       // Fichiers protégés par le système : retirés quand même, en liste noire.
@@ -162,6 +195,13 @@ class _OrphanCleanupScreenState extends ConsumerState<OrphanCleanupScreen> {
   }
 }
 
+ButtonStyle _destructive(BuildContext context) {
+  final ColorScheme scheme = Theme.of(context).colorScheme;
+  return FilledButton.styleFrom(backgroundColor: scheme.error, foregroundColor: scheme.onError);
+}
+
+String _megabytes(double mb) => '${mb.toStringAsFixed(1).replaceAll('.', ',')} Mo';
+
 class _OrphanTile extends ConsumerWidget {
   const _OrphanTile({required this.orphan});
 
@@ -181,7 +221,7 @@ class _OrphanTile extends ConsumerWidget {
 
     return TrackRow(
       title: track.title,
-      subtitle: '${track.artists.join(', ')} · ${orphan.fileSizeMb.toStringAsFixed(1)} Mo · '
+      subtitle: '${track.artists.join(', ')} · ${_megabytes(orphan.fileSizeMb)} · '
           '${_lastPlayedLabel(track.lastPlayedAt)}',
       cover: TrackCover(path: track.coverArtPath),
       leading: Checkbox(

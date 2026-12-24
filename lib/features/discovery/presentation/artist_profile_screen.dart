@@ -9,6 +9,7 @@ import '../../../core/shared/widgets/fast_scrollbar.dart';
 import '../../../core/shared/widgets/mini_player.dart';
 import '../../../core/shared/widgets/online_track_row.dart';
 import '../../../core/shared/widgets/skeleton_loader.dart';
+import '../../../core/shared/widgets/state_message.dart';
 import '../../../core/shared/widgets/track_cover.dart';
 import '../../../core/storage/database/app_database.dart';
 import '../../carousels/data/artist_playlist_providers.dart';
@@ -99,7 +100,7 @@ class _ArtistProfileViewState extends ConsumerState<ArtistProfileView> {
 
   List<Widget> _libraryRows(List<Track> tracks) {
     if (_filter != ArtistFilter.albums) {
-      if (tracks.isEmpty) return const [Padding(padding: _inset, child: Text('Aucun morceau.'))];
+      if (tracks.isEmpty) return const [Padding(padding: _inset, child: Text('Aucun titre.'))];
       return [for (final Track track in tracks) _row(track, order: tracks)];
     }
     final List<AlbumGroup> groups = groupTracksByAlbum(tracks);
@@ -168,7 +169,12 @@ class _ArtistProfileViewState extends ConsumerState<ArtistProfileView> {
           ...tracks.when(
             data: _libraryRows,
             loading: () => [for (int i = 0; i < 6; i++) const Padding(padding: _inset, child: SkeletonLoader())],
-            error: (error, _) => [Padding(padding: _inset, child: Text('Erreur de chargement : $error'))],
+            error: (_, __) => [
+              StateMessage.error(
+                'Tes titres n\'ont pas pu être lus.',
+                onRetry: () => ref.invalidate(artistTracksProvider),
+              ),
+            ],
           ),
         ],
       ),
@@ -193,23 +199,7 @@ class _ArtistHeader extends StatelessWidget {
               TrackCover.online(url: data.artworkUrl, size: 64),
               const SizedBox(width: 12),
             ],
-            Expanded(
-              child: Wrap(
-                spacing: 8,
-                runSpacing: 4,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                children: [
-                  if (data.genre != null) Chip(label: Text(data.genre!)),
-                  if (data.label != null)
-                    Text(
-                      data.label!,
-                      style: Theme.of(context).textTheme.bodySmall,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                ],
-              ),
-            ),
+            if (data.genre != null) Flexible(child: Chip(label: Text(data.genre!))),
           ],
         );
       },

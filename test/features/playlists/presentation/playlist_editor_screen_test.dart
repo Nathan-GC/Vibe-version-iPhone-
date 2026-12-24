@@ -114,7 +114,7 @@ void main() {
     expect((await h.rows(tester)).map((r) => r.hidden), [false, true, false]);
     expect(find.text('Titres masqués (1)'), findsOneWidget);
     expect(h.shown(tester), ['Track 1', 'Track 3', 'Track 2']);
-    expect(find.text('2 titres · 1 masqué'), findsOneWidget);
+    expect(find.text('2 titres · 6 min · 1 masqué'), findsOneWidget);
     expect(h.player.removed, [
       {'t2'}
     ]);
@@ -310,7 +310,7 @@ void main() {
       await h.playlist(kAllImportedPlaylistId, 'Tous les titres importés');
     });
     await h.pump(tester);
-    expect(find.textContaining('utilise « Ajouter par artiste »'), findsOneWidget);
+    expect(find.textContaining('avec « Ajouter par artiste »'), findsOneWidget);
     await h.teardown(tester);
 
     await h.pump(tester, playlistId: kAllImportedPlaylistId);

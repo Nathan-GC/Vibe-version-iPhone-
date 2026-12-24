@@ -10,6 +10,7 @@ import '../../../core/audio_engine/queue_controller.dart';
 import '../../../core/identity/track_search.dart';
 import '../../../core/shared/widgets/fast_scrollbar.dart';
 import '../../../core/shared/widgets/list_search_field.dart';
+import '../../../core/shared/widgets/state_message.dart';
 import '../../../core/shared/widgets/track_row.dart';
 import '../../../core/storage/database/app_database.dart';
 import '../widgets/waveform_indicator.dart';
@@ -54,70 +55,65 @@ class _QueueScreenState extends ConsumerState<QueueScreen> {
     // Champ caché (file raccourcie) : son texte ne doit plus filtrer.
     final String query = searchable ? _search.text.trim() : '';
 
-    // Au-dessus du SafeArea : la hauteur mesurée est celle de la page entière.
-    return LayoutBuilder(
-      builder: (context, page) => DefaultTextStyle.merge(
-        style: TextStyle(color: color),
-        child: SafeArea(
-          child: _KeyboardSpace(
-            pageHeight: page.maxHeight,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
-                  child: Semantics(
-                    header: true,
-                    child: Text(
-                      'Liste de lecture',
-                      style: Theme.of(context).textTheme.titleLarge?.copyWith(color: color),
-                    ),
-                  ),
+    return DefaultTextStyle.merge(
+      style: TextStyle(color: color),
+      child: _AboveKeyboard(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+              child: Semantics(
+                header: true,
+                child: Text(
+                  'Liste de lecture',
+                  style: Theme.of(context).textTheme.titleLarge?.copyWith(color: color),
                 ),
-                if (searchable)
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-                    child: ListSearchField(
-                      controller: _search,
-                      onChanged: (_) => setState(() {}),
-                      hintText: 'Rechercher un titre',
-                      color: color,
-                    ),
-                  ),
-                Expanded(
-                  child: tracks.isEmpty
-                      ? const Center(child: Text("File d'attente vide."))
-                      // Une liste neuve par recherche : elle démarre en haut, et
-                      // revient sur le titre en cours, sans animation, une fois vidée.
-                      : _QueueList(key: ValueKey(query), tracks: tracks, query: query, color: color),
-                ),
-              ],
+              ),
             ),
-          ),
+            if (searchable)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                child: ListSearchField(
+                  controller: _search,
+                  onChanged: (_) => setState(() {}),
+                  hintText: 'Rechercher un titre',
+                  color: color,
+                ),
+              ),
+            Expanded(
+              child: tracks.isEmpty
+                  ? Center(
+                      child: StateMessage(
+                        icon: Icons.queue_music,
+                        title: 'Rien à suivre',
+                        message: 'Lance une playlist : ses titres s\'afficheront ici.',
+                        color: color,
+                      ),
+                    )
+                  // Une liste neuve par recherche : elle démarre en haut, et
+                  // revient sur le titre en cours, sans animation, une fois vidée.
+                  : _QueueList(key: ValueKey(query), tracks: tracks, query: query, color: color),
+            ),
+          ],
         ),
       ),
     );
   }
 }
 
-/// Réserve la place du clavier sous la liste : l'onglet Lecteur n'est pas
-/// redimensionné, pour que le fond animé ne saute pas. Widget à part : seul lui
-/// se reconstruit pendant que le clavier monte, pas la liste filtrée.
-class _KeyboardSpace extends StatelessWidget {
-  const _KeyboardSpace({required this.pageHeight, required this.child});
+/// Garde la liste au-dessus de la barre d'onglets, derrière laquelle passe la page,
+/// ou du clavier s'il monte plus haut : l'onglet Lecteur n'est pas redimensionné,
+/// pour que le fond animé ne saute pas. Widget à part : seul lui se reconstruit
+/// pendant que le clavier monte, pas la liste filtrée.
+class _AboveKeyboard extends StatelessWidget {
+  const _AboveKeyboard({required this.child});
 
-  final double pageHeight;
   final Widget child;
 
   @override
-  Widget build(BuildContext context) {
-    // Ce qui est déjà sous la page (la barre d'onglets) n'est pas à réserver.
-    final double below = MediaQuery.sizeOf(context).height - pageHeight;
-    return Padding(
-      padding: EdgeInsets.only(bottom: math.max(0, MediaQuery.viewInsetsOf(context).bottom - below)),
-      child: child,
-    );
-  }
+  Widget build(BuildContext context) =>
+      SafeArea(minimum: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom), child: child);
 }
 
 /// Liste des titres. Montée seulement avec des titres : son contrôleur démarre

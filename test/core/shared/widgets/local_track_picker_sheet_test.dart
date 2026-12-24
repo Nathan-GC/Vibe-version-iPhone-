@@ -54,7 +54,7 @@ void main() {
 
     await tester.enterText(find.byType(TextField), 'zzz');
     await tester.pumpAndSettle();
-    expect(find.text('Aucun morceau ne correspond.'), findsOneWidget);
+    expect(find.text('Aucun titre ne correspond.'), findsOneWidget);
   });
 
   testWidgets('an unavailable track shows its label and cannot be picked', (tester) async {

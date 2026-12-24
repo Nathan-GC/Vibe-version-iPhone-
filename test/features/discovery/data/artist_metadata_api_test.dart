@@ -83,7 +83,6 @@ void main() {
 
       expect(header.genre, 'Rock');
       expect(header.artworkUrl, contains('1000x1000'));
-      expect(header.label, isNotNull);
       expect(albums.single.album, 'A Night at the Opera');
       expect(itunes.requests.map((u) => u.queryParameters['entity']), ['album', 'musicArtist']);
     });

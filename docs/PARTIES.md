@@ -63,7 +63,10 @@ mode Focus (écran maintenu allumé), pont natif, projet Xcode.
   (voir Partie 4, `SandboxPathRelocator`) ; un échec est noté au journal, l'app s'ouvre.
 - `app.dart` : pas de `Permission.audio` sur iOS ; synchronisation du dossier Fichiers
   au lancement et au retour au premier plan.
-- `router.dart` : la barre d'onglets se prolonge sous l'indicateur d'accueil (iOS).
+- `router.dart` : la barre d'onglets, transparente sur le Lecteur, se prolonge sous l'indicateur
+  d'accueil (`maintainBottomViewPadding`) : même code que sur Android depuis l'étape 7.
+- `Info.plist` : langue déclarée `fr` (`CFBundleLocalizations`), pour que les fenêtres du système
+  (choix d'une photo, d'un fichier, menu Copier/Coller) soient en français comme l'app.
 
 ## Partie 2 — Lecteur
 
@@ -77,7 +80,7 @@ mode Focus (écran maintenu allumé), pont natif, projet Xcode.
 | `lib/core/audio_engine/audio_interruption_policy.dart` | Appel, Siri, alarme, autre app : quoi faire (règle commune aux deux plateformes) |
 | `lib/core/audio_engine/` (queue, preview, état persistant, mode immersif) | Logique de lecture |
 | `lib/features/player/` | `MasterPlayerScreen`, `FluidBackground`, `VibeVideoBackground`, widgets |
-| `lib/core/animation/`, `lib/core/theme/vibe_engine/` | Tempo, presets de Vibe, haptique |
+| `lib/core/animation/`, `lib/core/theme/vibe_engine/` | Tempo, presets de Vibe, haptique, couleurs lisibles sur chaque Vibe (`vibe_readability.dart`) |
 | `assets/shaders/*.frag` | Particules audio-réactives, nébuleuse Space |
 
 **Adaptations iOS**
@@ -188,7 +191,8 @@ différences entre versions.
   « Fichiers › Sur mon iPhone › Vibe › exports » et le message le dit. Android annonce
   « Export impossible » : son dossier interne n'est visible nulle part.
 - Feuilles « Ajouter par artiste » et « album » bornées à la zone sûre.
-- Pochettes / fonds image via `pickGalleryImage` (PHPicker).
+- Pochettes / fonds image via `pickGalleryImage` (PHPicker) : page Vibe comprise
+  (`vibe_customizer_screen.dart` et `custom_vibe_editor.dart`).
 
 ## Partie 7 — Réglages & Thème
 

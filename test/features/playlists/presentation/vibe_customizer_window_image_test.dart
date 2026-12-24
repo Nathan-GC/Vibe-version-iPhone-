@@ -39,20 +39,27 @@ void main() {
       db.into(db.playlists).insert(PlaylistsCompanion.insert(
           id: 'p', title: 'Test', vibeStyle: Value(style), windowBackgroundImagePath: Value(windowPath)));
 
+  /// La tuile « Behind the window » lit l'image : plusieurs tours, pour que le
+  /// fichier soit refermé avant qu'on veuille le supprimer (Windows le garde).
   Future<void> settle(WidgetTester tester) async {
-    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 80)));
-    await tester.pumpAndSettle();
+    for (int i = 0; i < 10; i++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+      await tester.pumpAndSettle();
+    }
   }
 
   Future<void> pumpScreen(WidgetTester tester, {Future<String?> Function()? pick}) async {
     tester.view.physicalSize = const Size(800, 3000);
     tester.view.devicePixelRatio = 1;
+    // La tuile choisie bougerait sans fin : animations coupées, comme réglage du téléphone.
+    tester.platformDispatcher.accessibilityFeaturesTestValue = const FakeAccessibilityFeatures(disableAnimations: true);
+    addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
     addTearDown(tester.view.reset);
     await tester.pumpWidget(ProviderScope(
       overrides: [
         appDatabaseProvider.overrideWithValue(db),
-        storageManagerServiceProvider.overrideWithValue(
-            StorageManagerService(diskSpace: _FakeDisk(), appFolderResolver: () async => root)),
+        storageManagerServiceProvider
+            .overrideWithValue(StorageManagerService(diskSpace: _FakeDisk(), appFolderResolver: () async => root)),
       ],
       child: MaterialApp(home: VibeCustomizerScreen(playlistId: 'p', pickWindowImage: pick)),
     ));
@@ -128,8 +135,7 @@ void main() {
   });
 
   testWidgets('"Retirer" clears the path and deletes the owned file only', (tester) async {
-    final File owned = File(p.join(root.path, 'window_backgrounds', 'p_1.jpg'))
-      ..createSync(recursive: true);
+    final File owned = File(p.join(root.path, 'window_backgrounds', 'p_1.jpg'))..createSync(recursive: true);
     await insertPlaylist(windowPath: owned.path);
     await pumpScreen(tester);
 

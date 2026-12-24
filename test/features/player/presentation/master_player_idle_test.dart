@@ -268,6 +268,25 @@ void main() {
     });
   });
 
+  // Réglage du téléphone « Supprimer les animations ».
+  group('with the animations of the phone off, no Vibe moves', () {
+    for (final String id in ['retro', 'organic', 'space', 'window', 'fluid', 'gradient', 'radiation']) {
+      testWidgets(id, (tester) async {
+        tester.platformDispatcher.accessibilityFeaturesTestValue =
+            const FakeAccessibilityFeatures(disableAnimations: true);
+        addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
+        final ProviderContainer container = await pumpPlayer(tester, _snapshot(id, status: PlaybackStatus.playing));
+        _expectIdle(tester);
+
+        // La pochette ne flotte pas non plus en Focus.
+        container.read(playerImmersiveModeProvider.notifier).set(true);
+        await _settle(tester);
+        _expectIdle(tester);
+        await unmount(tester);
+      });
+    }
+  });
+
   // La coque et ses onglets compris : rien d'autre ne doit tourner autour du Lecteur.
   testWidgets('in the whole app, the paused OLED player schedules no frame', (tester) async {
     SharedPreferences.setMockInitialValues({

@@ -18,7 +18,7 @@ class VibeHapticService {
   const VibeHapticService._();
 
   static void trigger(BuildContext context, VibeInteraction interaction) {
-    final VibePreset? preset = ProviderScope.containerOf(context, listen: false).read(activeVibeProvider).preset;
+    final VibePreset? preset = ProviderScope.containerOf(context, listen: false).read(activeVibeProvider)?.preset;
     _play(preset, interaction);
   }
 

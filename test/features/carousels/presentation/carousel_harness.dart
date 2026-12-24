@@ -79,6 +79,7 @@ class SpaceHarness {
     Size size = const Size(412, 1600),
     double textScale = 1,
     Widget screen = const PersonalSpaceScreen(),
+    ThemeData? theme,
     List<Override> overrides = const [],
   }) async {
     tester.view.physicalSize = size;
@@ -102,6 +103,7 @@ class SpaceHarness {
         ),
         GoRoute(path: '/discovery/import', builder: (_, __) => const Scaffold(body: Text('IMPORT'))),
         GoRoute(path: '/space/library', builder: (_, __) => const Scaffold(body: Text('BIBLIOTHEQUE'))),
+        GoRoute(path: '/space/cleanup', builder: (_, __) => const Scaffold(body: Text('NETTOYAGE'))),
         GoRoute(
           path: '/discovery/artist/:name',
           builder: (_, state) => Scaffold(body: Text('FICHE ${state.pathParameters['name']}')),
@@ -119,7 +121,7 @@ class SpaceHarness {
         playerControllerProvider.overrideWith(() => player),
         ...overrides,
       ],
-      child: MaterialApp.router(routerConfig: router),
+      child: MaterialApp.router(routerConfig: router, theme: theme),
     ));
     await settle(tester);
   }

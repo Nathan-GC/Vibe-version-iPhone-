@@ -1,6 +1,7 @@
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../../../core/shared/text/french_count.dart';
 import '../../../../core/shared/widgets/fast_scrollbar.dart';
 import '../../../../core/shared/widgets/track_row.dart';
 import '../../../../core/theme/design_system/app_spacing.dart';
@@ -87,9 +88,7 @@ class EditorSmartReorder extends StatelessWidget {
                 spacing: AppSpacing.s,
                 runSpacing: AppSpacing.xs,
                 children: [
-                  Text(count == 0
-                      ? 'Aucun titre sélectionné'
-                      : '$count titre${count > 1 ? 's' : ''} sélectionné${count > 1 ? 's' : ''}'),
+                  Text(count == 0 ? 'Aucun titre sélectionné' : countOf(count, 'titre sélectionné')),
                   FilledButton.icon(
                     icon: const Icon(Icons.low_priority),
                     label: const Text('Déplacer…'),
@@ -142,7 +141,7 @@ class _MoveBlockDialogState extends State<_MoveBlockDialog> {
     final int count = widget.count;
     return AlertDialog(
       scrollable: true,
-      title: Text('Déplacer $count titre${count > 1 ? 's' : ''}'),
+      title: Text('Déplacer ${countOf(count, 'titre')}'),
       content: TextField(
         controller: _controller,
         autofocus: true,

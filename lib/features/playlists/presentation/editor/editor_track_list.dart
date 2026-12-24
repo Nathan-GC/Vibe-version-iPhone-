@@ -3,6 +3,7 @@ import 'package:flutter/semantics.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../../core/shared/widgets/fast_scrollbar.dart';
+import '../../../../core/shared/widgets/state_message.dart';
 import '../../../../core/shared/widgets/track_row.dart';
 import '../../../../core/theme/design_system/app_spacing.dart';
 import '../../domain/playlist_editor_entry.dart';
@@ -111,12 +112,7 @@ class EditorTrackList extends StatelessWidget {
               ),
             ),
           if (visible.isEmpty && hidden.isEmpty)
-            SliverToBoxAdapter(
-              child: Padding(
-                padding: const EdgeInsets.all(AppSpacing.xl),
-                child: Text(emptyMessage, textAlign: TextAlign.center),
-              ),
-            )
+            SliverToBoxAdapter(child: StateMessage(message: emptyMessage))
           else if (reorderable)
             SliverReorderableList(
               itemCount: visible.length,

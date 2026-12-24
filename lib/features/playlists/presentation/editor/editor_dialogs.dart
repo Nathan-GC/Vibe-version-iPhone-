@@ -77,7 +77,7 @@ Future<MissingAction?> askMissingAction(BuildContext context, PlaylistMissingTra
               const Divider(height: 1),
               ListTile(
                 leading: const Icon(Icons.link),
-                title: const Text('Associer à un morceau de ma bibliothèque'),
+                title: const Text('Associer à un titre de ma bibliothèque'),
                 onTap: () => Navigator.of(context).pop(MissingAction.link),
               ),
               ListTile(

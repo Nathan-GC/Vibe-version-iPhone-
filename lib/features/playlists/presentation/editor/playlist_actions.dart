@@ -33,7 +33,7 @@ Future<bool> confirmAndDeletePlaylist(BuildContext context, WidgetRef ref, Playl
     context: context,
     builder: (context) => AlertDialog(
       title: const Text('Supprimer la playlist ?'),
-      content: Text('"${playlist.title}" sera définitivement supprimée. Les morceaux restent dans ta bibliothèque.'),
+      content: Text('"${playlist.title}" sera définitivement supprimée. Les titres restent dans ta bibliothèque.'),
       actions: [
         TextButton(onPressed: () => Navigator.of(context).pop(false), child: const Text('Annuler')),
         TextButton(onPressed: () => Navigator.of(context).pop(true), child: const Text('Supprimer')),

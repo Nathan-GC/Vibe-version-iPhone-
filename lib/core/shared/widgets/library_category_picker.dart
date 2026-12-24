@@ -13,10 +13,10 @@ extension LibraryCategoryStyle on LibraryCategory {
         LibraryCategory.done => Icons.check_circle_outline,
       };
 
-  Color? get iconColor => switch (this) {
-        LibraryCategory.toRename => Colors.amber,
+  Color? iconColor(ColorScheme scheme) => switch (this) {
+        LibraryCategory.toRename => scheme.error,
         LibraryCategory.toEnrich => null,
-        LibraryCategory.done => Colors.green,
+        LibraryCategory.done => scheme.primary,
       };
 
   String get pickerHint => switch (this) {
@@ -46,7 +46,7 @@ Future<LibraryCategory?> showLibraryCategoryPicker(
       children: [
         for (final category in LibraryCategory.values)
           ListTile(
-            leading: Icon(category.icon, color: category.iconColor),
+            leading: Icon(category.icon, color: category.iconColor(Theme.of(context).colorScheme)),
             title: Text(category.label),
             subtitle: Text(
               autoEnrichFailed && category == LibraryCategory.toEnrich

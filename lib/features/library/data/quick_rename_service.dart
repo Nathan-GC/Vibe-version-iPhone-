@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/playlist_manifest/manifest_track_ref.dart';
+import '../../../core/shared/text/french_count.dart';
 import '../../../core/storage/database/app_database.dart';
 import '../../../core/storage/database/database_provider.dart';
 import '../../../core/storage/database/quick_rename_change.dart';
@@ -182,7 +183,7 @@ class QuickRenameService {
       }
       if (entries.length != reference.length) {
         return QuickRenameFailure(
-            'Le fichier contient ${entries.length} titre(s) mais « Tous les titres importés » en compte ${reference.length}. '
+            'Le fichier contient ${countOf(entries.length, 'titre')} mais « Tous les titres importés » en compte ${reference.length}. '
             'Sans « id », le nombre de titres doit être identique : réexporte la liste puis recommence.');
       }
       for (int i = 0; i < entries.length; i++) {

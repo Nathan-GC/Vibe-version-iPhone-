@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../../../core/diagnostics/error_journal.dart';
 import '../../../../core/playlist_manifest/playlist_file_reader.dart';
 import '../../../../core/playlist_manifest/playlist_manifest.dart';
+import '../../../../core/shared/text/french_count.dart';
 import '../../../../core/storage/database/app_database.dart';
 import '../../../../core/storage/storage_manager/picked_file_cache.dart';
 import '../../../diff/domain/diff_result.dart';
@@ -33,8 +34,6 @@ const _Outcome _abandoned = (kind: _Kind.abandoned, playlist: null, linked: 0, m
 const _Outcome _failed = (kind: _Kind.failed, playlist: null, linked: 0, missing: 0);
 
 const String _importImpossible = 'Import impossible, réessaie.';
-
-String _count(int n, String noun) => '$n $noun${n > 1 ? 's' : ''}';
 
 /// Parcours d'import d'un fichier de titres, partagé par la page Import / Export et le « + » de Mon espace :
 ///  1. lecture du fichier, quel que soit son format ;
@@ -121,8 +120,8 @@ class PlaylistImportFlow {
     switch (outcome.kind) {
       case _Kind.added:
         _show(
-          '« ${playlist!.title} » ajoutée à Mes playlists — ${_count(outcome.linked, 'titre')}'
-          '${outcome.missing > 0 ? ', ${_count(outcome.missing, 'grisé')}' : ''}.',
+          '« ${playlist!.title} » ajoutée à Mes playlists — ${countOf(outcome.linked, 'titre')}'
+          '${outcome.missing > 0 ? ', ${countOf(outcome.missing, 'grisé')}' : ''}.',
           open: playlist,
         );
       case _Kind.updated:
@@ -175,10 +174,10 @@ class PlaylistImportFlow {
     // Le mot « playlist » n'est écrit qu'une fois, dans la première phrase.
     void sentence(_Kind kind, String one, String many) {
       final int n = of(kind).length;
-      if (n > 0) parts.add('${parts.isEmpty ? _count(n, 'playlist') : n} ${n > 1 ? many : one}.');
+      if (n > 0) parts.add('${parts.isEmpty ? countOf(n, 'playlist') : n} ${n > 1 ? many : one}.');
     }
 
-    final String titles = '${_count(linked, 'titre')}${missing > 0 ? ', ${_count(missing, 'grisé')}' : ''}';
+    final String titles = '${countOf(linked, 'titre')}${missing > 0 ? ', ${countOf(missing, 'grisé')}' : ''}';
     sentence(_Kind.added, 'ajoutée — $titles', 'ajoutées — $titles');
     sentence(_Kind.updated, 'mise à jour', 'mises à jour');
     sentence(_Kind.upToDate, 'déjà à jour', 'déjà à jour');
@@ -263,7 +262,7 @@ class _PlaylistPickDialogState extends State<_PlaylistPickDialog> {
               contentPadding: EdgeInsets.zero,
               controlAffinity: ListTileControlAffinity.leading,
               title: Text(manifest.title),
-              subtitle: Text(_count(manifest.tracks.length, 'titre')),
+              subtitle: Text(countOf(manifest.tracks.length, 'titre')),
               value: _checked.contains(manifest),
               onChanged: (value) => setState(() => value == true ? _checked.add(manifest) : _checked.remove(manifest)),
             ),

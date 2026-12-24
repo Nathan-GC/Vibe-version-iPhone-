@@ -7,16 +7,19 @@ import 'package:material_ui/material_ui.dart';
 import '../../../core/audio_engine/player_controller.dart';
 import '../../../core/navigation/active_tab_provider.dart';
 import '../../../core/navigation/open_player.dart';
+import '../../../core/shared/text/french_count.dart';
 import '../../../core/shared/widgets/fast_scrollbar.dart';
 import '../../../core/shared/widgets/list_search_field.dart';
 import '../../../core/shared/widgets/online_track_row.dart';
 import '../../../core/shared/widgets/playlist_card.dart';
 import '../../../core/shared/widgets/playlist_cover_image.dart';
 import '../../../core/shared/widgets/skeleton_loader.dart';
+import '../../../core/shared/widgets/state_message.dart';
 import '../../../core/shared/widgets/track_row.dart';
 import '../../../core/storage/database/app_database.dart';
 import '../../../core/storage/database/track_repository.dart' show kAllImportedPlaylistId;
 import '../../../core/theme/design_system/app_spacing.dart';
+import '../../../core/theme/design_system/vibe_design_system.dart';
 import '../../carousels/data/artist_playlist_providers.dart';
 import '../../carousels/presentation/artist_picker_sheet.dart';
 import '../../carousels/presentation/carousel_board.dart';
@@ -86,10 +89,10 @@ class _DiscoveryScreenState extends ConsumerState<DiscoveryScreen> {
 
   /// Remet la recherche à zéro : champ, clavier, requête soumise (résultats) et
   /// requêtes d'autocomplétion — on retrouve ainsi les carrousels au retour sur
-  /// l'onglet.
-  void _resetSearch() {
+  /// l'onglet. [keepKeyboard] : la croix du champ, pour retaper aussitôt.
+  void _resetSearch({bool keepKeyboard = false}) {
     _debounceTimer?.cancel();
-    leaveTextField();
+    if (!keepKeyboard) leaveTextField();
     _controller.clear();
     ref.read(liveQueryProvider.notifier).set('');
     ref.read(debouncedAutocompleteQueryProvider.notifier).set('');
@@ -113,19 +116,33 @@ class _DiscoveryScreenState extends ConsumerState<DiscoveryScreen> {
           tooltip: 'Paramètres',
           onPressed: () => context.push('/settings'),
         ),
+        titleSpacing: AppSpacing.xs,
         title: TextField(
           controller: _controller,
           textInputAction: TextInputAction.search,
+          textAlignVertical: TextAlignVertical.center,
           onChanged: _onChanged,
           onSubmitted: (_) => _submit(),
           onTapOutside: (_) => leaveTextField(),
           decoration: InputDecoration(
             hintText: 'Titre, artiste, playlist...',
-            border: InputBorder.none,
-            suffixIcon: IconButton(
-              icon: const Icon(Icons.search, semanticLabel: 'Rechercher'),
-              onPressed: () => _submit(),
+            filled: true,
+            fillColor: Theme.of(context).colorScheme.surfaceContainerHigh,
+            border: const OutlineInputBorder(
+              borderRadius: BorderRadius.all(Radius.circular(AppRadii.pill)),
+              borderSide: BorderSide.none,
             ),
+            isDense: true,
+            // En grand texte, le champ grandit sans dépasser la barre.
+            contentPadding: const EdgeInsets.symmetric(vertical: AppSpacing.s),
+            prefixIcon: const Icon(Icons.search),
+            suffixIcon: _controller.text.isEmpty
+                ? null
+                : IconButton(
+                    icon: const Icon(Icons.close),
+                    tooltip: 'Effacer',
+                    onPressed: () => _resetSearch(keepKeyboard: true),
+                  ),
           ),
         ),
         actions: [
@@ -150,7 +167,13 @@ class _DiscoveryScreenState extends ConsumerState<DiscoveryScreen> {
                   // Après « Réessayer » : les squelettes, pas le message d'avant.
                   skipLoadingOnRefresh: !results.hasError,
                   data: (data) => data.isEmpty
-                      ? const Center(child: Text('Aucun résultat.'))
+                      ? const Center(
+                          child: StateMessage(
+                            icon: Icons.search_off,
+                            title: 'Aucun résultat',
+                            message: 'Vérifie l\'orthographe, ou cherche seulement l\'artiste.',
+                          ),
+                        )
                       : _SearchResults(key: ValueKey(activeQuery), results: data),
                   loading: () => ListView(children: List.generate(6, (_) => const SkeletonLoader())),
                   error: (_, __) => Center(child: CatalogError(onRetry: () => ref.invalidate(searchResultsProvider))),
@@ -254,7 +277,7 @@ AsyncValue<List<CarouselEntry>> _artistEntries(WidgetRef ref, String carouselId,
         (cards) => [
           for (final ArtistCard card in cards)
             if (card.trackCount > 0)
-              (playlist: card.playlist, subtitle: '${card.visibleCount} titre${card.visibleCount > 1 ? 's' : ''}')
+              (playlist: card.playlist, subtitle: countOf(card.visibleCount, 'titre'))
             else if (editing)
               (playlist: card.playlist, subtitle: 'Aucun titre'),
         ],

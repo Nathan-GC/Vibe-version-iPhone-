@@ -1,8 +1,11 @@
+import 'dart:ui' show Tristate;
+
 import 'package:drift/native.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:playlist_app/core/shared/widgets/list_search_field.dart';
+import 'package:playlist_app/core/shared/widgets/track_cover.dart';
 import 'package:playlist_app/core/storage/database/app_database.dart';
 import 'package:playlist_app/core/storage/database/database_provider.dart';
 import 'package:playlist_app/core/storage/database/track_repository.dart';
@@ -51,9 +54,65 @@ void main() {
     expect(find.byType(ListTile), findsNWidgets(3));
   });
 
+  testWidgets('each artist shows a cover, and a checked one is announced as selected', (tester) async {
+    final SemanticsHandle semantics = tester.ensureSemantics();
+    await pumpScreen(tester, ['Queen']);
+    expect(find.byType(TrackCover), findsOneWidget);
+    expect(find.byType(CircleAvatar), findsNothing);
+    bool selected() => tester.getSemantics(find.byType(ListTile)).flagsCollection.isSelected == Tristate.isTrue;
+    // Celle de la ligne : le sélecteur de mode a sa propre coche.
+    final Finder mark = find.descendant(of: find.byType(ListTile), matching: find.byIcon(Icons.check));
+    expect(selected(), isFalse);
+    expect(mark, findsNothing);
+
+    await tester.tap(find.byType(ListTile));
+    await tester.pumpAndSettle();
+
+    expect(selected(), isTrue);
+    expect(mark, findsOneWidget);
+    semantics.dispose();
+  });
+
+  for (final double scale in const [1, 2]) {
+    testWidgets('long names, one selected, text x$scale on 360 x 640: no overflow', (tester) async {
+      tester.view.physicalSize = const Size(360, 640);
+      tester.view.devicePixelRatio = 1;
+      tester.platformDispatcher.textScaleFactorTestValue = scale;
+      addTearDown(tester.view.reset);
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      final List<String> names = ['Un artiste interminable ' * 4, 'Un autre artiste interminable ' * 4];
+      await pumpScreen(tester, names);
+      expect(tester.takeException(), isNull);
+      // Une ligne géante dépasse de l'écran : on touche son haut.
+      await tester.tapAt(tester.getTopLeft(find.byType(ListTile).first) + const Offset(40, 24));
+      await tester.pumpAndSettle();
+      expect(find.text('1 sélectionné'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  testWidgets('checking more artists does not take room from the list', (tester) async {
+    tester.view.physicalSize = const Size(360, 640);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await pumpScreen(tester, [for (int i = 0; i < 6; i++) 'Un artiste numéro $i']);
+    double listHeight() => tester.getSize(find.byType(ListView)).height;
+
+    await tester.tap(find.byType(ListTile).at(0));
+    await tester.pumpAndSettle();
+    final double withOne = listHeight();
+    for (int i = 1; i < 4; i++) {
+      await tester.tap(find.byType(ListTile).at(i));
+    }
+    await tester.pumpAndSettle();
+
+    expect(find.byType(InputChip), findsNWidgets(4));
+    expect(listHeight(), withOne);
+  });
+
   testWidgets('nothing to list: the message, no scrollbar', (tester) async {
     await pumpScreen(tester, const []);
-    expect(find.text('Aucun artiste.'), findsOneWidget);
+    expect(find.textContaining('Aucun artiste'), findsOneWidget);
     expect(find.byType(RawScrollbar), findsNothing);
     expect(tester.takeException(), isNull);
   });
@@ -108,7 +167,7 @@ void main() {
         await tester.tap(find.widgetWithText(ListTile, name));
         await tester.pump();
       }
-      expect(find.text('3 sélectionné(s)'), findsOneWidget);
+      expect(find.text('3 sélectionnés'), findsOneWidget);
 
       await tester.tap(find.text('Fusion automatique'));
       await tester.pumpAndSettle();
@@ -117,7 +176,7 @@ void main() {
       await tester.tap(find.text('Fusion manuelle'));
       await settle(tester);
 
-      expect(find.text('2 sélectionné(s)'), findsOneWidget);
+      expect(find.text('2 sélectionnés'), findsOneWidget);
       await unmount(tester);
     });
 

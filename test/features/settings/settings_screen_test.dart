@@ -51,6 +51,13 @@ void main() {
     expect((await SharedPreferences.getInstance()).getInt('player.previous_restart_seconds'), 0);
   });
 
+  testWidgets('a chosen theme chip keeps its icon', (tester) async {
+    await pump(tester);
+    for (final String label in ['Système', 'Clair', 'Sombre']) {
+      expect(tester.widget<ChoiceChip>(find.widgetWithText(ChoiceChip, label)).showCheckmark, isFalse);
+    }
+  });
+
   testWidgets('the mini player can be turned off', (tester) async {
     await pump(tester);
 

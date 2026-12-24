@@ -46,7 +46,7 @@ void main() {
       await tester.tap(find.widgetWithText(TextButton, document));
       await tester.pumpAndSettle();
       expect(find.byType(SelectableText), findsOneWidget, reason: '$document should open expanded');
-      await tester.pageBack();
+      await tester.tap(find.byTooltip('Retour'));
       await tester.pumpAndSettle();
     }
     expect(gate.done(), isFalse);

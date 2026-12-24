@@ -3,7 +3,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../core/diagnostics/error_journal.dart';
 import '../../../../core/platform/app_platform.dart';
+import '../../../../core/shared/text/french_count.dart';
 import '../../../../core/shared/widgets/fast_scrollbar.dart';
+import '../../../../core/shared/widgets/track_cover.dart';
 import '../../../../core/storage/database/app_database.dart';
 import '../../../discovery/data/artist_providers.dart';
 import '../../../discovery/data/artist_repository.dart';
@@ -67,8 +69,8 @@ class AddByArtistSheet extends ConsumerWidget {
       // l'inverse : la discographie dans son ordre de parution.
       final int added = await playlistTracks.addTracks(playlistId, [for (final Track t in tracks.reversed) t.id]);
       message = added == 0
-          ? 'Tous les morceaux de $artistName sont déjà dans la playlist.'
-          : '$added morceau(x) de $artistName ajouté(s).';
+          ? 'Tous les titres de $artistName sont déjà dans la playlist.'
+          : '$artistName : ${countOf(added, 'titre ajouté')}.';
     } on Object catch (error, stack) {
       recordError('Playlist', error, stack);
       message = 'Ajout impossible, réessaie.';
@@ -89,12 +91,10 @@ class AddByArtistSheet extends ConsumerWidget {
         final bool allAdded = candidate.missingTracks == 0;
         return ListTile(
           contentPadding: const EdgeInsets.only(left: 16, right: FastScrollbar.gutter),
-          leading: const CircleAvatar(child: Icon(Icons.person_outline)),
+          leading: TrackCover(path: candidate.coverArtPath),
           title: Text(artistName),
           subtitle: Text(
-            allAdded
-                ? 'Déjà dans la playlist'
-                : '${candidate.missingTracks} titre${candidate.missingTracks > 1 ? 's' : ''} à ajouter',
+            allAdded ? 'Déjà dans la playlist' : '${countOf(candidate.missingTracks, 'titre')} à ajouter',
             style: allAdded ? TextStyle(color: Theme.of(context).disabledColor) : null,
           ),
           onTap: () => _addArtist(context, ref, artistName),

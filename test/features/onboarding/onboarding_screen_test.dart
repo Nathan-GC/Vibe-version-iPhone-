@@ -131,7 +131,12 @@ void main() {
 
   /// Onboarding tel qu'ouvert après l'écran de consentement (voir
   /// runLegalConsentGate, testé à part) : il démarre seul à l'étape 2.
-  Future<void> open(WidgetTester tester, {bool audioGranted = true, bool failing = false}) async {
+  Future<void> open(
+    WidgetTester tester, {
+    bool audioGranted = true,
+    bool failing = false,
+    Future<bool> Function()? openSettings,
+  }) async {
     final GoRouter router = GoRouter(
       initialLocation: '/onboarding',
       routes: [
@@ -148,6 +153,7 @@ void main() {
           _FakePermissions(audioGranted: audioGranted, failing: failing),
         ),
         keepScreenOnPlatformProvider.overrideWithValue(_FakeScreen()),
+        if (openSettings != null) openAppSettingsProvider.overrideWithValue(openSettings),
       ],
       child: MaterialApp.router(routerConfig: router),
     ));
@@ -236,6 +242,38 @@ void main() {
     // Installation neuve : le nouveau scan post-mise-à-jour est marqué fait (rien à rescanner).
     expect((await prefs()).getInt('library.rescan_done_version'), 1);
     expect((await prefs()).getBool('privacy.auto_enrich_on_import'), isFalse);
+  });
+
+  testWidgets('audio denied: « Réglages » opens the phone settings, and the message leaves by itself', (tester) async {
+    int opened = 0;
+    await open(tester, audioGranted: false, openSettings: () async {
+      opened++;
+      return true;
+    });
+
+    await tester.tap(find.text('Réglages'));
+    await tester.pumpAndSettle();
+    expect(opened, 1);
+  });
+
+  testWidgets('audio denied: the message stays 8 seconds then closes', (tester) async {
+    await open(tester, audioGranted: false);
+    await tester.pump(const Duration(seconds: 6));
+    expect(find.text('Réglages'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 3));
+    await tester.pumpAndSettle();
+    expect(find.text('Réglages'), findsNothing);
+  });
+
+  testWidgets('audio denied, text x2 on 360 x 640: no overflow', (tester) async {
+    tester.view.physicalSize = const Size(360, 640);
+    tester.view.devicePixelRatio = 1;
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.view.reset);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    await open(tester, audioGranted: false);
+    expect(find.text('Réglages'), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('requests that fail count as refused instead of leaving an empty page', (tester) async {

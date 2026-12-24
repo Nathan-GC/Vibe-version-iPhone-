@@ -5,8 +5,11 @@ import 'package:go_router/go_router.dart';
 import 'package:open_filex/open_filex.dart';
 
 import '../../../core/audio_engine/player_controller.dart';
+import '../../../core/diagnostics/error_journal.dart';
 import '../../../core/platform/app_platform.dart';
 import '../../../core/shared/constants/app_constants.dart';
+import '../../../core/shared/text/french_count.dart';
+import '../../../core/shared/widgets/color_choice.dart';
 import '../../../core/shared/widgets/mini_player.dart';
 import '../../../core/theme/design_system/app_spacing.dart';
 import '../../../core/theme/global_theme/global_theme.dart';
@@ -56,6 +59,8 @@ class SettingsScreen extends ConsumerWidget {
                 return ChoiceChip(
                   label: Text(_themeModeLabel(mode)),
                   avatar: Icon(_themeModeIcon(mode), size: 18),
+                  // La coche recouvrirait l'icône.
+                  showCheckmark: false,
                   selected: themeMode == mode,
                   onSelected: (_) => ref.read(globalThemeModeProvider.notifier).setThemeMode(mode),
                 );
@@ -69,34 +74,19 @@ class SettingsScreen extends ConsumerWidget {
           ),
           const SizedBox(height: AppSpacing.s),
           SizedBox(
-            height: 56,
-            child: ListView.separated(
-              padding: const EdgeInsets.symmetric(horizontal: AppSpacing.m),
+            height: 48,
+            child: ListView(
+              // La pastille est au milieu d'une cible plus large qu'elle.
+              padding: const EdgeInsets.symmetric(horizontal: AppSpacing.m - 4),
               scrollDirection: Axis.horizontal,
-              itemCount: kAccentColorChoices.length,
-              separatorBuilder: (context, index) => const SizedBox(width: AppSpacing.s),
-              itemBuilder: (context, index) {
-                final Color color = kAccentColorChoices[index];
-                final bool selected = color.toARGB32() == accentColor.toARGB32();
-                return GestureDetector(
-                  onTap: () => ref.read(userAccentColorProvider.notifier).setAccentColor(color),
-                  child: Container(
-                    width: 44,
-                    height: 44,
-                    decoration: BoxDecoration(
-                      color: color,
-                      shape: BoxShape.circle,
-                      border: Border.all(
-                        color: selected ? Theme.of(context).colorScheme.onSurface : Colors.transparent,
-                        width: 2,
-                      ),
-                    ),
-                    child: selected
-                        ? Icon(Icons.check, color: color.computeLuminance() > 0.5 ? Colors.black : Colors.white)
-                        : null,
+              children: [
+                for (final Color color in kAccentColorChoices)
+                  ColorChoice(
+                    color: color,
+                    selected: color.toARGB32() == accentColor.toARGB32(),
+                    onTap: () => ref.read(userAccentColorProvider.notifier).setAccentColor(color),
                   ),
-                );
-              },
+              ],
             ),
           ),
           const SizedBox(height: AppSpacing.l),
@@ -149,9 +139,8 @@ class SettingsScreen extends ConsumerWidget {
             secondary: const Icon(Icons.cloud_sync_outlined),
             title: const Text('Enrichissement automatique à l\'importation'),
             subtitle: const Text(
-              'Après un import, recherche pochette et infos sur iTunes puis MusicBrainz ; '
-              'les pochettes trouvées sont enregistrées sur l\'appareil. '
-              'Désactivé : aucune connexion automatique, import et affichage 100 % hors-ligne.',
+              'Après un import, cherche la pochette et les infos sur iTunes, puis MusicBrainz. '
+              'Désactivé : aucune connexion automatique.',
             ),
             value: ref.watch(autoEnrichOnImportProvider),
             onChanged: (value) => ref.read(autoEnrichOnImportProvider.notifier).set(value),
@@ -167,7 +156,7 @@ class SettingsScreen extends ConsumerWidget {
               leading: Icon(Icons.folder_open_outlined),
               title: Text('Tes fichiers audio'),
               subtitle: Text(
-                'Fichiers › Sur mon iPhone › Vibe (ou Finder sur Mac) : dépose-y tes morceaux, '
+                'Fichiers › Sur mon iPhone › Vibe (ou Finder sur Mac) : dépose-y tes titres, '
                 'ils sont ajoutés à la Bibliothèque automatiquement.',
               ),
             ),
@@ -189,12 +178,7 @@ class SettingsScreen extends ConsumerWidget {
           ListTile(
             leading: const Icon(Icons.bug_report_outlined),
             title: const Text('Journal des erreurs'),
-            subtitle: Text(switch (errors) {
-              null => '…',
-              0 => 'Aucune',
-              1 => '1 erreur',
-              _ => '$errors erreurs',
-            }),
+            subtitle: Text(switch (errors) { null => '…', 0 => 'Aucune', _ => countOf(errors, 'erreur') }),
             onTap: () {
               ref.invalidate(errorJournalEntriesProvider);
               context.push('/settings/journal');
@@ -209,7 +193,7 @@ class SettingsScreen extends ConsumerWidget {
           const ListTile(
             leading: Icon(Icons.info_outline),
             title: Text('À propos'),
-            subtitle: Text('Vibe — lecteur local-first'),
+            subtitle: Text('Vibe, lecteur de musique hors ligne'),
           ),
         ],
       ),
@@ -232,8 +216,9 @@ class SettingsScreen extends ConsumerWidget {
 
     final OpenResult result = await OpenFilex.open(path);
     if (!context.mounted || result.type == ResultType.done) return;
+    recordError('Application', 'Installation de l\'APK : ${result.message}');
     ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text('Installation impossible : ${result.message}')),
+      const SnackBar(content: Text('Installation impossible : Android n\'a pas pu ouvrir ce fichier.')),
     );
   }
 

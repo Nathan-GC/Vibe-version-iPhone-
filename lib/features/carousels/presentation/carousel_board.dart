@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../core/shared/widgets/name_dialog.dart';
 import '../../../core/shared/widgets/playlist_card.dart';
+import '../../../core/shared/widgets/state_message.dart';
 import '../../../core/storage/database/app_database.dart';
 import '../../../core/theme/design_system/app_spacing.dart';
 import '../../../core/theme/design_system/vibe_design_system.dart';
@@ -57,6 +58,7 @@ class CarouselBoard extends ConsumerStatefulWidget {
     required this.onAdd,
     required this.createHint,
     this.emptyState,
+    this.header,
   });
 
   final CarouselKind kind;
@@ -74,6 +76,10 @@ class CarouselBoard extends ConsumerStatefulWidget {
   /// Affiché quand aucun carrousel de cette nature n'existe. Il porte alors son
   /// propre bouton de création : celui du bas disparaît.
   final Widget? emptyState;
+
+  /// Avant les carrousels, et qui défile avec eux. Il reste là quand ils ne sont
+  /// pas lus : ce qu'il ouvre ne dépend pas d'eux.
+  final Widget? header;
 
   @override
   ConsumerState<CarouselBoard> createState() => _CarouselBoardState();
@@ -100,9 +106,22 @@ class _CarouselBoardState extends ConsumerState<CarouselBoard> {
     final String? asked = ref.watch(editingCarouselProvider(widget.kind));
     final List<Carousel>? list = carousels.value;
     if (list == null) {
-      return carousels.hasError
-          ? Center(child: Text('Erreur : ${carousels.error}'))
-          : const Center(child: CircularProgressIndicator());
+      final Widget state = Center(
+        child: carousels.hasError
+            ? StateMessage.error(
+                'Tes carrousels n\'ont pas pu être lus.',
+                onRetry: () => ref.invalidate(carouselsProvider(widget.kind)),
+              )
+            : const CircularProgressIndicator(),
+      );
+      if (widget.header == null) return state;
+      return Column(
+        children: [
+          const SizedBox(height: AppSpacing.s),
+          widget.header!,
+          Expanded(child: state),
+        ],
+      );
     }
     _revealIfAsked(list);
     // Carrousel supprimé : plus rien n'est en modification.
@@ -120,6 +139,7 @@ class _CarouselBoardState extends ConsumerState<CarouselBoard> {
         padding: const EdgeInsets.only(top: AppSpacing.s, bottom: AppSpacing.l),
         scrollCacheExtent: editing == null ? null : const ScrollCacheExtent.pixels(1e6),
         children: [
+          if (widget.header != null) widget.header!,
           if (list.isEmpty && widget.emptyState != null) widget.emptyState!,
           for (int i = 0; i < list.length; i++)
             KeyedSubtree(

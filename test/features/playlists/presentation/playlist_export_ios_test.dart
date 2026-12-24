@@ -18,7 +18,13 @@ void main() {
   testWidgets('iOS: a refused save goes to the Files app folder, and the message says where', (tester) async {
     debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
     final Directory documents = Directory.systemTemp.createTempSync('vibe_export_ios');
-    addTearDown(() => documents.deleteSync(recursive: true));
+    addTearDown(() {
+      try {
+        documents.deleteSync(recursive: true);
+      } on FileSystemException {
+        // Antivirus encore sur le fichier tout juste écrit (Windows) : dossier temporaire.
+      }
+    });
     const MethodChannel paths = MethodChannel('plugins.flutter.io/path_provider');
     tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(paths, (_) async => documents.path);
     addTearDown(() => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(paths, null));

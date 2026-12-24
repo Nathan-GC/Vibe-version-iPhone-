@@ -6,7 +6,7 @@ import '../../../../core/storage/database/app_database.dart';
 import '../../../player/widgets/waveform_indicator.dart';
 import '../../domain/playlist_editor_entry.dart';
 
-/// Une ligne de la page d'édition, morceau ou titre introuvable : contour ambre
+/// Une ligne de la page d'édition, titre présent ou introuvable : contour coloré
 /// tant que sa place n'est pas enregistrée, égaliseur pendant sa lecture.
 class EditorTrackRow extends StatelessWidget {
   const EditorTrackRow({
@@ -59,7 +59,7 @@ class EditorTrackRow extends StatelessWidget {
     return DecoratedBox(
       position: DecorationPosition.foreground,
       decoration: BoxDecoration(
-        border: Border.all(color: Colors.amber, width: 2),
+        border: Border.all(color: Theme.of(context).colorScheme.tertiary, width: 2),
         borderRadius: BorderRadius.circular(8),
       ),
       child: row,

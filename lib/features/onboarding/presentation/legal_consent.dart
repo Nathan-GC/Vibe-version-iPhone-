@@ -5,8 +5,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/shared/onboarding_storage.dart';
 import '../../../core/theme/global_theme/global_theme.dart';
-import '../../../core/theme/vibe_engine/active_vibe_provider.dart' show defaultVibeFor;
-import '../../../core/theme/vibe_engine/vibe_engine.dart';
 import '../../settings/presentation/legal_screen.dart';
 
 /// Appelé par main.dart avant tout le reste de l'app : tant que les textes en
@@ -45,13 +43,15 @@ class _LegalConsentApp extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final Color accent = ref.watch(userAccentColorProvider);
-    final VibeVisual vibe = defaultVibeFor(accent);
     return MaterialApp(
       title: 'Vibe',
       debugShowCheckedModeBanner: false,
+      locale: const Locale('fr'),
+      supportedLocales: const [Locale('fr')],
+      localizationsDelegates: GlobalMaterialLocalizations.delegates,
       themeMode: ref.watch(globalThemeModeProvider),
-      theme: applyVibe(buildLightTheme(seedColor: accent), vibe),
-      darkTheme: applyVibe(buildDarkTheme(seedColor: accent), vibe),
+      theme: applyAccent(buildLightTheme(seedColor: accent), accent),
+      darkTheme: applyAccent(buildDarkTheme(seedColor: accent), accent),
       home: Scaffold(
         body: SafeArea(child: Center(child: _LegalConsentBody(title: title, onAccept: onAccept))),
       ),

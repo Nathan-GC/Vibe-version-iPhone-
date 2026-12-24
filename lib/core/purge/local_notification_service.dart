@@ -1,6 +1,6 @@
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 
-/// Notification locale "Storage Cleanup" (Étape 7.2). Le callback de tap
+/// Notification locale « Nettoyage » (Étape 7.2). Le callback de tap
 /// n'est câblé que côté app au premier plan (un isolate d'arrière-plan n'a
 /// pas de UI vers laquelle naviguer) — voir app/app.dart.
 class LocalNotificationService {
@@ -14,7 +14,7 @@ class LocalNotificationService {
   /// [requestIOSPermission] — permission_handler n'y est pas utilisé (son
   /// groupe "notification" n'est pas compilé côté iOS).
   Future<void> initialize({void Function()? onNotificationTap, bool requestIOSPermission = false}) async {
-    const AndroidInitializationSettings androidSettings = AndroidInitializationSettings('@mipmap/ic_launcher');
+    const AndroidInitializationSettings androidSettings = AndroidInitializationSettings('ic_stat_vibe');
     final DarwinInitializationSettings iosSettings = DarwinInitializationSettings(
       requestAlertPermission: requestIOSPermission,
       requestBadgePermission: requestIOSPermission,
@@ -30,17 +30,21 @@ class LocalNotificationService {
   Future<void> showOrphanCleanupNotification(int orphanCount) async {
     const AndroidNotificationDetails androidDetails = AndroidNotificationDetails(
       'storage_cleanup',
-      'Storage Cleanup',
-      channelDescription: 'Alerte de fichiers audio orphelins détectés localement',
+      'Nettoyage',
+      channelDescription: 'Titres qui ne sont dans aucune de tes playlists',
       importance: Importance.defaultImportance,
     );
     const NotificationDetails details = NotificationDetails(android: androidDetails, iOS: DarwinNotificationDetails());
 
     await _plugin.show(
       id: 0,
-      title: 'Storage Cleanup',
-      body: '$orphanCount unused tracks found',
+      title: 'Nettoyage',
+      body: orphanCleanupText(orphanCount),
       notificationDetails: details,
     );
   }
 }
+
+String orphanCleanupText(int count) => count == 1
+    ? '1 titre n\'est dans aucune de tes playlists. Touche pour le voir.'
+    : '$count titres ne sont dans aucune de tes playlists. Touche pour les voir.';
