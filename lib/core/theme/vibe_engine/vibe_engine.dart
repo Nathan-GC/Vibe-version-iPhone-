@@ -190,6 +190,19 @@ class VibeVisual {
   // vidéo/l'image de fond, ou le fond par défaut de l'app (Scaffold).
   bool get hasNoBackgroundColor => gradientColors.isNotEmpty && gradientColors.every((color) => color.a == 0);
 
+  /// La même sans sa vidéo, quand le téléphone ne sait pas la lire.
+  VibeVisual withoutVideo() => VibeVisual(
+        gradientColors: gradientColors,
+        accentColor: accentColor,
+        backgroundImagePath: backgroundImagePath,
+        preset: preset,
+        effect: effect,
+        showCoverImage: showCoverImage,
+        windowImagePath: windowImagePath,
+        windowAnimation: windowAnimation,
+        windowRain: windowRain,
+      );
+
   // Égalité par valeur (bug QA "pochette qui clignote") : `resolvedVibe`
   // construit une nouvelle instance à chaque appel, donc sans `==`
   // `AnimatedVibeTheme` (ImplicitlyAnimatedWidget) voyait une "nouvelle"

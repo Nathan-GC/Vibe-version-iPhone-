@@ -15,11 +15,15 @@ class VibeVideoBackground extends StatefulWidget {
     super.key,
     required this.videoPath,
     required this.child,
+    this.onUnreadable,
     this.backgroundColor = Colors.black,
   });
 
   final String videoPath;
   final Widget child;
+
+  /// Appelé une fois quand la vidéo ne se lit pas, malgré plusieurs essais.
+  final VoidCallback? onUnreadable;
 
   /// Couleur posée sous la vidéo (visible avant la première image seulement).
   /// `Colors.transparent` pour la Vibe "Aucune couleur" : le fond par défaut
@@ -52,9 +56,22 @@ class _VibeVideoBackgroundState extends State<VibeVideoBackground> {
   /// charge.
   bool _visible = true;
 
+  /// Pannes depuis que la vidéo est à l'écran. Un décodeur se perd quand une autre
+  /// app (appareil photo, jeu) en a besoin : on le redemande. Au-delà, la vidéo est
+  /// jugée illisible.
+  static const int _maxFailures = 3;
+  int _failures = 0;
+
+  /// Vidéo perdue hors de l'écran : rechargée au retour, plutôt que de reprendre le
+  /// décodeur à l'app qui s'en sert.
+  bool _lost = false;
+
+  late final AppLifecycleListener _lifecycle;
+
   @override
   void initState() {
     super.initState();
+    _lifecycle = AppLifecycleListener(onResume: _comeBack);
     _load(widget.videoPath);
   }
 
@@ -65,6 +82,12 @@ class _VibeVideoBackgroundState extends State<VibeVideoBackground> {
     if (visible == _visible) return;
     _visible = visible;
     _playOrPause();
+    if (visible) _comeBack();
+  }
+
+  void _comeBack() {
+    _failures = 0;
+    if (_lost && _visible) unawaited(_load(widget.videoPath));
   }
 
   void _playOrPause() {
@@ -76,11 +99,14 @@ class _VibeVideoBackgroundState extends State<VibeVideoBackground> {
   @override
   void didUpdateWidget(covariant VibeVideoBackground oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.videoPath != widget.videoPath) _load(widget.videoPath);
+    if (oldWidget.videoPath == widget.videoPath) return;
+    _failures = 0;
+    _load(widget.videoPath);
   }
 
   Future<void> _load(String path) async {
     final int token = ++_loadToken;
+    _lost = false;
     final VideoPlayerController? previous = _controller;
     _controller = null;
     await previous?.dispose();
@@ -92,28 +118,55 @@ class _VibeVideoBackgroundState extends State<VibeVideoBackground> {
     // interagir avec le focus audio de la musique.
     final VideoPlayerController controller = VideoPlayerController.file(
       File(path),
-      videoPlayerOptions: VideoPlayerOptions(mixWithOthers: true),
+      videoPlayerOptions: VideoPlayerOptions(
+        mixWithOthers: true,
+        // iPhone : un fond en boucle garderait l'écran allumé sans fin.
+        preventsDisplaySleepDuringVideoPlayback: false,
+      ),
     );
     try {
       await controller.initialize();
-      controller.addListener(() => _restartIfCompleted(controller));
       await controller.setLooping(true);
       await controller.setVolume(0);
     } catch (error, stack) {
+      await controller.dispose();
       // Remplacée pendant le chargement : rien à signaler.
-      if (mounted && token == _loadToken) recordError('Vibe', error, stack);
-      // Fichier absent/illisible (supprimé manuellement du stockage, format
-      // non supporté par la plateforme...) — dégradation silencieuse : le
-      // fond reste noir plutôt qu'un crash, comme FluidBackground le fait déjà
-      // pour ses propres assets optionnels.
+      if (mounted && token == _loadToken) _onFailure(error, stack);
+      return;
     }
     if (!mounted || token != _loadToken) {
       await controller.dispose();
       return;
     }
+    controller.addListener(() => _watch(controller));
     setState(() => _controller = controller);
     _playOrPause();
+    _watch(controller);
   }
+
+  void _watch(VideoPlayerController controller) {
+    if (controller != _controller) return;
+    final VideoPlayerValue value = controller.value;
+    value.hasError ? _onFailure(value.errorDescription!) : _restartIfCompleted(controller);
+  }
+
+  void _onFailure(Object error, [StackTrace? stack]) {
+    _failures++;
+    if (_failures >= _maxFailures) {
+      recordError('Vibe', error, stack);
+      widget.onUnreadable?.call();
+    } else if (_visible && _inForeground) {
+      unawaited(_load(widget.videoPath));
+    } else {
+      _lost = true;
+    }
+  }
+
+  /// `inactive` compte : l'app reste affichée.
+  static bool get _inForeground => switch (WidgetsBinding.instance.lifecycleState) {
+        null || AppLifecycleState.resumed || AppLifecycleState.inactive => true,
+        _ => false,
+      };
 
   /// Relance en cours : l'écouteur est rappelé à chaque mise à jour de
   /// position, une seule relance doit partir à la fois.
@@ -133,6 +186,7 @@ class _VibeVideoBackgroundState extends State<VibeVideoBackground> {
 
   @override
   void dispose() {
+    _lifecycle.dispose();
     _loadToken++;
     _controller?.dispose();
     super.dispose();

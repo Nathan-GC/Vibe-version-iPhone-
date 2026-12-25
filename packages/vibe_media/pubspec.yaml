@@ -1,0 +1,19 @@
+name: vibe_media
+description: Plugin local de Vibe Player — choix et conversion de la vidéo de fond (Android, Media3 Transformer).
+publish_to: "none"
+version: 1.0.0
+
+environment:
+  sdk: ">=3.4.0 <4.0.0"
+  flutter: ">=3.3.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+
+flutter:
+  plugin:
+    platforms:
+      android:
+        package: com.example.vibe_media
+        pluginClass: VibeMediaPlugin

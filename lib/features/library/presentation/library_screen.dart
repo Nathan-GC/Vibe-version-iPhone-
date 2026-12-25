@@ -9,6 +9,7 @@ import 'package:go_router/go_router.dart';
 import '../../../core/diagnostics/error_journal.dart';
 import '../../../core/platform/app_platform.dart';
 import '../../../core/shared/permission_retry.dart';
+import '../../../core/shared/text/clock.dart';
 import '../../../core/shared/text/french_count.dart';
 import '../../../core/shared/widgets/blacklisted_import_dialog.dart';
 import '../../../core/shared/widgets/enrichment_source_dialog.dart';
@@ -391,8 +392,8 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
       libraryEnrichmentSessionProvider.select((session) => !session.running && session.stoppedForNetwork),
       (previous, stopped) {
         if (!stopped) return;
-        ScaffoldMessenger.of(context)
-            .showSnackBar(const SnackBar(content: Text('Enrichissement arrêté : pas de connexion.')));
+        ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('Enrichissement arrêté : pas de réponse du catalogue en ligne.')));
       },
     );
     final bool enriching = ref.watch(libraryEnrichmentSessionProvider.select((session) => session.running));
@@ -634,8 +635,6 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
     final bool toRename = category == LibraryCategory.toRename;
     // Rien à faire sur un titre déjà enrichi : l'action passe dans l'appui long.
     final bool done = category == LibraryCategory.done;
-    final int minutes = track.durationSeconds ~/ 60;
-    final int seconds = track.durationSeconds % 60;
     return TrackRow.track(
       track,
       key: ValueKey(track.id),
@@ -644,7 +643,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
       trailing: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Text('$minutes:${seconds.toString().padLeft(2, '0')}'),
+          Text(clock(Duration(seconds: track.durationSeconds))),
           // Place gardée sans le bouton : les durées restent alignées.
           if (done)
             const SizedBox(width: kMinInteractiveDimension)

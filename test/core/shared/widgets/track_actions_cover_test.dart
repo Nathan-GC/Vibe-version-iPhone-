@@ -1,5 +1,6 @@
+import 'dart:io';
+
 import 'package:drift/native.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -8,15 +9,15 @@ import 'package:playlist_app/core/shared/widgets/track_actions_sheet.dart';
 import 'package:playlist_app/core/storage/database/app_database.dart';
 import 'package:playlist_app/core/storage/database/database_provider.dart';
 
+import '../../media/media_harness.dart';
 import 'track_fixture.dart';
 
 void main() {
   testWidgets('a cover that cannot be imported says so once the sheet is gone', (tester) async {
     final AppDatabase db = AppDatabase.forTesting(NativeDatabase.memory());
     addTearDown(db.close);
-    const MethodChannel picker = MethodChannel('plugins.flutter.io/image_picker');
-    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(picker, (_) async => '/nulle/part.jpg');
-    addTearDown(() => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(picker, null));
+    final MediaHarness media = MediaHarness(tester);
+    media.gallery = File('${media.root.path}/abimee.jpg')..writeAsStringSync('pas une image');
     tester.view.physicalSize = const Size(412, 1600);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
@@ -38,10 +39,7 @@ void main() {
     await tester.pumpAndSettle();
 
     await tester.tap(find.text('Éditer la pochette'));
-    for (int i = 0; i < 6; i++) {
-      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 40)));
-      await tester.pumpAndSettle();
-    }
+    await media.settle();
 
     expect(find.text('Impossible d\'importer l\'image'), findsOneWidget);
 

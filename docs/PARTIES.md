@@ -27,7 +27,7 @@ son rôle, et ce qui a été adapté pour iOS.
 | 3 | Recherche / Découverte | `lib/features/discovery/`, `lib/core/networking/` | Oui (feuille « album ») |
 | 4 | Importation & Stockage | `lib/core/storage/`, `lib/features/onboarding/`, `lib/core/purge/` | Oui (la plus touchée) |
 | 5 | Bibliothèque | `lib/features/library/`, widgets « morceau » de `lib/core/shared/widgets/` | Oui (synchro Fichiers) |
-| 6 | Playlists | `lib/features/playlists/`, `lib/features/diff/`, `lib/core/playlist_manifest/` | Oui (export, feuilles) |
+| 6 | Playlists | `lib/features/playlists/`, `lib/features/diff/`, `lib/core/playlist_manifest/`, `lib/core/media/` | Oui (export, feuilles, vidéo de fond) |
 | 7 | Réglages & Thème | `lib/features/settings/`, `lib/core/theme/global_theme/`, `lib/core/theme/design_system/` | Oui (APK -> Fichiers) |
 
 ---
@@ -43,7 +43,7 @@ mode Focus (écran maintenu allumé), pont natif, projet Xcode.
 | `lib/core/diagnostics/error_journal.dart` | Journal des erreurs, local (Paramètres › « Journal des erreurs ») : `recordError(lieu, erreur, pile)` |
 | `lib/app/app.dart` | Premier lancement / permissions / notifications |
 | `lib/app/router.dart` | `go_router`, coque `_TabShell`, mode système immersif |
-| `lib/core/platform/` *(nouveau)* | `app_platform.dart` (détection), `gallery_image_picker.dart` |
+| `lib/core/platform/` *(nouveau)* | `app_platform.dart` (détection) |
 | `lib/core/system/focus_keep_screen_on.dart` | Règle « écran allumé si Focus et hors économie d'énergie » |
 | `lib/core/navigation/`, `lib/core/shared/` (constantes, textes, stockage onboarding) | Utilitaires transverses |
 | `packages/vibe_power/` | Plugin local : Java (Android) + **Swift (iOS, nouveau)** |
@@ -169,8 +169,8 @@ métadonnées, actions sur un morceau (appui long).
 **Adaptations iOS**
 - Section « Actualiser depuis l'app Fichiers » (bouton, progression, rappel de
   l'emplacement), affichée uniquement sur iOS.
-- Choix de pochette via PHPicker **sans** demande d'accès à toute la photothèque
-  (`pickGalleryImage`, partagé avec les Parties 6 et 7).
+- Choix de pochette via PHPicker **sans** demande d'accès à toute la photothèque, puis page
+  « Recadrer » (`pickPhoto`, partagé avec la Partie 6) : même code que sur Android depuis l'étape 8.
 - Feuille d'actions bornée à la zone sûre (encoche / Dynamic Island).
 
 ## Partie 6 — Playlists
@@ -184,6 +184,7 @@ différences entre versions.
 | `lib/features/playlists/` | Espace perso, éditeur, Vibe Creator, export et import de playlists |
 | `lib/features/diff/` | Aperçu des différences, morceaux manquants |
 | `lib/core/playlist_manifest/` | Format JSON des playlists |
+| `lib/core/media/` | Photos et vidéos : choix, page « Recadrer », enregistrement à la taille utile (`pick_photo.dart`, `pick_video.dart`, `video_export.dart`) |
 | `lib/core/shared/widgets/playlist_card.dart`, `playlist_cover_image.dart`, `add_to_playlist_sheet.dart` | Widgets playlists |
 
 **Adaptations iOS**
@@ -191,8 +192,12 @@ différences entre versions.
   « Fichiers › Sur mon iPhone › Vibe › exports » et le message le dit. Android annonce
   « Export impossible » : son dossier interne n'est visible nulle part.
 - Feuilles « Ajouter par artiste » et « album » bornées à la zone sûre.
-- Pochettes / fonds image via `pickGalleryImage` (PHPicker) : page Vibe comprise
-  (`vibe_customizer_screen.dart` et `custom_vibe_editor.dart`).
+- Pochettes et fonds image : `pickPhoto` (PHPicker), code commun.
+- **Vidéo de fond** (`lib/core/media/video_export.dart`) : Android lit la vidéo sur place et la convertit avec
+  Media3 (`packages/vibe_media`, qui n'a pas de partie iOS) ; l'iPhone la copie avec `image_picker`, puis la
+  convertit avec FFmpeg et l'encodeur de sa puce (`h264_videotoolbox`). La copie du sélecteur, dans `tmp/`, est
+  supprimée à la fermeture de la page (`StorageManagerService.discardCachedFile`). **Jamais essayé sur un
+  iPhone** : ce qu'il faut contrôler, et quoi changer en cas d'échec, est écrit au-dessus de `_convertOnIphone`.
 
 ## Partie 7 — Réglages & Thème
 
@@ -206,7 +211,7 @@ différences entre versions.
 **Adaptations iOS** : « Mise à jour de l'application (APK) » remplacée par
 « Tes fichiers audio » (où déposer ses morceaux) — aucune installation hors
 App Store / TestFlight / Xcode n'est possible sur iPhone. Page Légal : textes iOS pour
-le stockage chiffré (trousseau), les autorisations et l'effacement des données.
+la sauvegarde iCloud, les autorisations, la conversion des vidéos et l'effacement des données.
 
 ---
 
@@ -221,4 +226,5 @@ le stockage chiffré (trousseau), les autorisations et l'effacement des données
 | `test/core/storage/scanner/documents_library_sync_test.dart` | Indexation puis enrichissement des seuls morceaux renommés |
 | `test/features/library/data/documents_sync_controller_test.dart` | Inactif sur Android, progression, anti-doublon, espacement ; enrichissement confié à la passe automatique |
 | `test/features/playlists/presentation/playlist_export_ios_test.dart` | Export refusé par le système : fichier dans l'app Fichiers, et message qui dit où |
+| `test/core/media/video_export_ios_test.dart` | Vidéo de fond : adresse donnée par le sélecteur, commande FFmpeg, copie de `tmp/` supprimée |
 | `test/features/settings/legal_screen_test.dart` | iOS : confidentialité et suppression décrivent iOS, jamais Android |

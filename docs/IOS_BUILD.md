@@ -136,13 +136,15 @@ TestFlight / App Store : il faut une archive signée par une Team payante.
 | 14 | Éditeur d'un morceau › onglet MusicBrainz | Suggestions et pochettes Cover Art Archive affichées |
 | 15 | Zap rapide : 5 × Suivant (Lecteur, puis Centre de contrôle) | Avance de 5 titres, un seul chargement audio, aucune cascade |
 | 16 | Import / Export : importer un `.csv`, exporter une playlist au format Tune My Music, puis « Ouvrir Tune My Music » | Playlist créée, titres absents grisés ; étapes du site affichées après l'export ; le site s'ouvre dans Safari (code Swift de `vibe_power` jamais compilé avant ce test) |
-| 17 | Paramètres › Légal | Textes iOS (trousseau, autorisations iOS, suppression de l'app) |
+| 17 | Paramètres › Légal | Textes iOS (sauvegarde iCloud, autorisations iOS, suppression de l'app) |
 | 18 | Démarrage : musique lancée depuis l'écran verrouillé ou un casque, app fermée | Lecture au premier appui (`AudioService.init` part maintenant après l'affichage de l'interface) |
 | 19 | Import d'un gros dossier (silences lus par FFmpeg, 4 fichiers à la fois) | Interface fluide, progression, titres présents même si l'app est quittée en cours de route |
 | 20 | Paramètres › Journal des erreurs, après un fichier abîmé déposé dans Fichiers | Une entrée « Import », sans nom de titre ni chemin complet ; « Copier » et « Effacer » fonctionnent |
 | 21 | Lecteur sous plusieurs Vibes (claire, sombre, vidéo), puis mode Focus | La Vibe va jusqu'aux bords, derrière la barre d'onglets ; heure et batterie lisibles ; rien sous la Dynamic Island ni l'indicateur d'accueil |
 | 22 | Page Vibe d'une playlist : changer de vignette, ouvrir « Personnalisé » | Six vignettes, seule celle choisie bouge, défilement fluide |
 | 23 | Choisir une pochette, importer un fichier, appui long dans un champ de texte | Fenêtres du système en français |
+| 24 | Page Vibe › « Personnalisé » › « Vidéo de fond » : vidéo filmée à l'iPhone (4K, HDR, tenue debout puis couchée), recadrée, « Valider » puis « Appliquer » | Clip créé (≤ 30 s, sans son), dans le bon sens, couleurs normales, lecture fluide derrière le Lecteur ; « Arrêter » interrompt la conversion. En cas d'échec : commentaire de `lib/core/media/video_export.dart` |
+| 25 | « Image de fond », pochette de playlist et de titre : photo HEIC de l'iPhone | Page « Recadrer », photo droite, même zone une fois enregistrée |
 
 Tester la tâche de purge en arrière-plan (app lancée depuis Xcode, mise en pause dans
 le débogueur), puis reprendre l'exécution :

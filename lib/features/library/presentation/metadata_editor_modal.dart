@@ -4,12 +4,12 @@ import 'dart:io';
 import 'package:dio/dio.dart' show CancelToken;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:image_picker/image_picker.dart';
 import 'package:path/path.dart' as p;
 
 import '../../../core/diagnostics/error_journal.dart';
+import '../../../core/media/pick_photo.dart';
 import '../../../core/networking/metadata_api_client/online_track_result.dart';
-import '../../../core/platform/gallery_image_picker.dart';
+import '../../../core/shared/widgets/choice_segments.dart';
 import '../../../core/shared/widgets/preview_button.dart';
 import '../../../core/shared/widgets/track_cover.dart';
 import '../../../core/shared/widgets/track_row.dart';
@@ -286,14 +286,20 @@ class _MetadataEditorModalState extends ConsumerState<MetadataEditorModal> {
   /// Pochette manuelle (Option 2) : son chemin remplace l'URL distante des
   /// suggestions dans `coverArtPath`, voir [_save].
   Future<void> _pickCoverManually() async {
-    final XFile? picked = await pickGalleryImage();
-    if (picked == null || !mounted) return;
+    final ScaffoldMessengerState messenger = ScaffoldMessenger.of(context);
+    try {
+      final String? picked = await pickPhoto(Navigator.of(context), PhotoUse.cover);
+      if (picked == null || !mounted) return;
 
-    setState(() {
-      _selectedCoverArtUrl = picked.path;
-      _coverPicked = true;
-      _coverChosenOnline = false;
-    });
+      setState(() {
+        _selectedCoverArtUrl = picked;
+        _coverPicked = true;
+        _coverChosenOnline = false;
+      });
+    } on Object catch (error, stack) {
+      recordError('Pochette', error, stack);
+      messenger.showSnackBar(const SnackBar(content: Text("Impossible d'importer l'image")));
+    }
   }
 
   Future<void> _save() async {
@@ -423,7 +429,7 @@ class _MetadataEditorModalState extends ConsumerState<MetadataEditorModal> {
                     const SizedBox(height: 8),
                     SizedBox(
                       width: double.infinity,
-                      child: SegmentedButton<EnrichmentSource>(
+                      child: ChoiceSegments<EnrichmentSource>(
                         segments: const [
                           ButtonSegment(
                               value: EnrichmentSource.itunes, label: Text('iTunes'), icon: Icon(Icons.apple, size: 16)),
@@ -433,10 +439,9 @@ class _MetadataEditorModalState extends ConsumerState<MetadataEditorModal> {
                             icon: Icon(Icons.library_music_outlined, size: 16),
                           ),
                         ],
-                        selected: {_searchSource},
-                        showSelectedIcon: false,
-                        onSelectionChanged: (selection) {
-                          setState(() => _searchSource = selection.first);
+                        selected: _searchSource,
+                        onChanged: (source) {
+                          setState(() => _searchSource = source);
                           _performSearch();
                         },
                       ),
@@ -498,7 +503,10 @@ class _MetadataEditorModalState extends ConsumerState<MetadataEditorModal> {
                     else if (_fetchFailed)
                       Row(
                         children: [
-                          const Expanded(child: Text('Connexion impossible.')),
+                          Expanded(
+                            child: Text('Pas de réponse '
+                                '${_suggestionsSource == EnrichmentSource.itunes ? 'd\'iTunes' : 'de MusicBrainz'}.'),
+                          ),
                           TextButton(onPressed: _performSearch, child: const Text('Réessayer')),
                         ],
                       )

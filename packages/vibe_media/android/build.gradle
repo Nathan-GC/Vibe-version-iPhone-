@@ -1,0 +1,31 @@
+group 'com.example.vibe_media'
+version '1.0'
+
+// Pas de bloc buildscript : l'Android Gradle Plugin est fourni par le
+// projet hôte (android/settings.gradle.kts), comme pour vibe_power.
+apply plugin: 'com.android.library'
+
+android {
+    namespace 'com.example.vibe_media'
+    compileSdk 36
+
+    defaultConfig {
+        minSdk 24
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+
+dependencies {
+    // La version de Media3 que video_player_android embarque déjà : à monter
+    // avec lui, sinon Gradle mélange deux versions de la même bibliothèque.
+    def media3 = '1.9.2'
+    implementation "androidx.media3:media3-common:$media3"
+    implementation "androidx.media3:media3-effect:$media3"
+    implementation "androidx.media3:media3-transformer:$media3"
+    // Sélecteur de photos et vidéos d'Android, même version qu'image_picker_android.
+    implementation 'androidx.activity:activity:1.13.0'
+}

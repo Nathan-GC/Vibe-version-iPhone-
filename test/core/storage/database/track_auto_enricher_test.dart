@@ -157,7 +157,7 @@ void main() {
       trackRepository: repository,
     );
 
-    final bool ok = await enricher.enrichTrack(trackId: 't1', title: 'One More Time', artists: ['Daft Punk']);
+    final bool? ok = await enricher.enrichTrack(trackId: 't1', title: 'One More Time', artists: ['Daft Punk']);
 
     expect(ok, isTrue);
     final track = await repository.findById('t1');
@@ -174,7 +174,7 @@ void main() {
       trackRepository: repository,
     );
 
-    final bool ok = await enricher.enrichTrack(trackId: 't1', title: 'Feel Good', artists: ['Charlotte Cardin']);
+    final bool? ok = await enricher.enrichTrack(trackId: 't1', title: 'Feel Good', artists: ['Charlotte Cardin']);
 
     expect(ok, isFalse);
     final track = await repository.findById('t1');
@@ -182,7 +182,7 @@ void main() {
   });
 
   group('garde-fou de durée (piste stockée : 180 s)', () {
-    Future<bool> enrichWith(OnlineTrackResult candidate) {
+    Future<bool?> enrichWith(OnlineTrackResult candidate) {
       final enricher =
           TrackAutoEnricher(metadataApiClient: _FakeMetadataApiClient([candidate]), trackRepository: repository);
       return enricher.enrichTrack(trackId: 't1', title: 'One More Time', artists: ['Daft Punk']);
@@ -250,7 +250,7 @@ void main() {
       trackRepository: repository,
     );
 
-    final bool ok = await enricher.enrichTrack(trackId: 't1', title: '', artists: const ['Unknown']);
+    final bool? ok = await enricher.enrichTrack(trackId: 't1', title: '', artists: const ['Unknown']);
 
     expect(ok, isFalse);
   });
@@ -266,7 +266,7 @@ void main() {
       trackRepository: repository,
     );
 
-    final bool ok = await enricher.enrichTrack(trackId: 't1', title: 'Beyoncé', artists: ['Halo']);
+    final bool? ok = await enricher.enrichTrack(trackId: 't1', title: 'Beyoncé', artists: ['Halo']);
 
     expect(ok, isTrue);
     final track = await repository.findById('t1');
@@ -288,7 +288,7 @@ void main() {
       trackRepository: repository,
     );
 
-    final bool ok = await enricher.enrichTrack(trackId: 't1', title: 'Beyoncé', artists: ['Halo']);
+    final bool? ok = await enricher.enrichTrack(trackId: 't1', title: 'Beyoncé', artists: ['Halo']);
 
     expect(ok, isFalse);
     final track = await repository.findById('t1');
@@ -308,7 +308,7 @@ void main() {
       trackRepository: repository,
     );
 
-    final bool ok = await enricher.enrichTrack(trackId: 't1', title: 'Ian Asher (Remix)', artists: ['Desire']);
+    final bool? ok = await enricher.enrichTrack(trackId: 't1', title: 'Ian Asher (Remix)', artists: ['Desire']);
 
     expect(ok, isFalse);
     final track = await repository.findById('t1');
@@ -323,7 +323,7 @@ void main() {
       trackRepository: repository,
     );
 
-    final bool ok = await enricher.enrichTrack(trackId: 't1', title: 'Ian Asher', artists: ['Desire']);
+    final bool? ok = await enricher.enrichTrack(trackId: 't1', title: 'Ian Asher', artists: ['Desire']);
 
     expect(ok, isTrue);
     final track = await repository.findById('t1');
@@ -351,7 +351,7 @@ void main() {
       'FR': const [OnlineTrackResult(trackId: 1, artist: 'Plastic Bertrand', title: 'Ça plane pour moi')],
     });
 
-    final bool ok = await TrackAutoEnricher(metadataApiClient: client, trackRepository: repository)
+    final bool? ok = await TrackAutoEnricher(metadataApiClient: client, trackRepository: repository)
         .enrichTrack(trackId: 't1', title: 'Ça plane pour moi', artists: ['Plastic Bertrand']);
 
     expect(ok, isTrue);
@@ -392,7 +392,7 @@ void main() {
       final enricher = TrackAutoEnricher(metadataApiClient: client, trackRepository: repository);
 
       for (int i = 0; i < TrackRepository.maxEnrichmentAttempts; i++) {
-        final bool ok = await enricher.enrichTrack(trackId: 't1', title: 'Feel Good', artists: ['Charlotte Cardin']);
+        final bool? ok = await enricher.enrichTrack(trackId: 't1', title: 'Feel Good', artists: ['Charlotte Cardin']);
         expect(ok, isFalse);
       }
       final track = await repository.findById('t1');
@@ -400,7 +400,7 @@ void main() {
       expect(track.enrichmentAttempts, TrackRepository.maxEnrichmentAttempts);
 
       final int callsBeforeExtraAttempt = client.callCount;
-      final bool okAfterBanned =
+      final bool? okAfterBanned =
           await enricher.enrichTrack(trackId: 't1', title: 'Feel Good', artists: ['Charlotte Cardin']);
       expect(okAfterBanned, isFalse);
       expect(client.callCount, callsBeforeExtraAttempt, reason: 'needsManualReview must not trigger another API call');
@@ -426,7 +426,7 @@ void main() {
       final client = _FakeMetadataApiClient(const [OnlineTrackResult(artist: 'Should Not', title: 'Be Used')]);
       final enricher = TrackAutoEnricher(metadataApiClient: client, trackRepository: repository);
 
-      final bool ok = await enricher.enrichTrack(trackId: 't1', title: 'Sounds', artists: ['Unknown']);
+      final bool? ok = await enricher.enrichTrack(trackId: 't1', title: 'Sounds', artists: ['Unknown']);
 
       expect(ok, isFalse);
       expect(client.callCount, 0);
@@ -436,9 +436,9 @@ void main() {
       await insertTrack(id: 't1', title: 'One More Time', artists: ['Daft Punk']);
       final enricher = TrackAutoEnricher(metadataApiClient: _ThrowingMetadataApiClient(), trackRepository: repository);
 
-      final bool ok = await enricher.enrichTrack(trackId: 't1', title: 'One More Time', artists: ['Daft Punk']);
+      final bool? ok = await enricher.enrichTrack(trackId: 't1', title: 'One More Time', artists: ['Daft Punk']);
 
-      expect(ok, isFalse);
+      expect(ok, isNull);
       final track = await repository.findById('t1');
       expect(track!.enrichmentStatus, EnrichmentStatus.pending);
       expect(track.enrichmentAttempts, 0);
@@ -459,7 +459,7 @@ void main() {
       album: 'Discovery (FR)',
     );
 
-    Future<bool> enrich(TrackAutoEnricher enricher) => enricher.enrichTrack(
+    Future<bool?> enrich(TrackAutoEnricher enricher) => enricher.enrichTrack(
           trackId: 't1',
           title: 'One More Time',
           artists: ['Daft Punk'],
@@ -472,7 +472,7 @@ void main() {
       }, gated: true);
       final enricher = TrackAutoEnricher(metadataApiClient: client, trackRepository: repository);
 
-      final Future<bool> result = enrich(enricher);
+      final Future<bool?> result = enrich(enricher);
 
       // Les deux requêtes doivent être parties AVANT qu'aucune n'ait répondu :
       // si elles étaient séquentielles, la 2e ne partirait jamais (la 1re est
@@ -548,7 +548,7 @@ void main() {
       });
       final enricher = TrackAutoEnricher(metadataApiClient: client, trackRepository: repository);
 
-      final bool ok = await enricher.enrichTrack(trackId: 't1', title: 'Beyoncé', artists: ['Halo']);
+      final bool? ok = await enricher.enrichTrack(trackId: 't1', title: 'Beyoncé', artists: ['Halo']);
 
       expect(ok, isTrue);
       expect(client.calls, hasLength(2)); // US + FR seulement, pas de requête d'ordre inversé.
@@ -579,7 +579,7 @@ void main() {
       final client = _CatalogMetadataApiClient(failingCountries: {'US', 'FR'});
       final enricher = TrackAutoEnricher(metadataApiClient: client, trackRepository: repository);
 
-      expect(await enrich(enricher), isFalse);
+      expect(await enrich(enricher), isNull);
 
       final track = await repository.findById('t1');
       expect(track!.enrichmentStatus, EnrichmentStatus.pending);
@@ -606,7 +606,7 @@ void main() {
       final client = _CatalogMetadataApiClient(errors: {'US': _httpError(429), 'FR': _httpError(429)});
       final enricher = TrackAutoEnricher(metadataApiClient: client, trackRepository: repository);
 
-      expect(await enrich(enricher), isFalse);
+      expect(await enrich(enricher), isNull);
 
       final track = await repository.findById('t1');
       expect(track!.enrichmentStatus, EnrichmentStatus.pending);
@@ -941,7 +941,7 @@ void main() {
       trackRepository: repository,
     );
 
-    final bool ok = await enricher.enrichTrack(
+    final bool? ok = await enricher.enrichTrack(
       trackId: 't1',
       title: "Lady Gaga(Feat.Colby O'Donis)",
       artists: ['Just Dance'],

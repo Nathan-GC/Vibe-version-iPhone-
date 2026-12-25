@@ -82,9 +82,9 @@ class LibraryEnrichmentRunner {
         // `enrichTrack` n'aboutit qu'une fois ses écritures en base (données
         // + statut du circuit-breaker) terminées — attendu ici avant de
         // passer au morceau suivant.
-        final bool ok;
+        final bool? found;
         try {
-          ok = await _enricher.enrichTrack(
+          found = await _enricher.enrichTrack(
             trackId: current.id,
             title: current.title,
             artists: current.artists,
@@ -94,8 +94,8 @@ class LibraryEnrichmentRunner {
           recordError('Enrichissement', error, stack);
           continue;
         }
-        if (ok) totalEnriched++;
-        if (ok || !await _nothingRecorded(current)) {
+        if (found != null) {
+          if (found) totalEnriched++;
           networkFailures = 0;
           continue;
         }
@@ -106,14 +106,5 @@ class LibraryEnrichmentRunner {
     }
 
     return result();
-  }
-
-  /// Un échec qui n'a rien consigné en base est une recherche qui n'a pas
-  /// abouti : les deux enrichisseurs ne comptent jamais une panne réseau.
-  Future<bool> _nothingRecorded(Track before) async {
-    final Track? after = await _repository.findById(before.id);
-    return after != null &&
-        after.enrichmentAttempts == before.enrichmentAttempts &&
-        after.enrichmentStatus == before.enrichmentStatus;
   }
 }

@@ -21,13 +21,13 @@ class MusicBrainzAutoEnricher implements TrackEnricher {
   final TrackRepository _trackRepository;
 
   @override
-  Future<bool> enrichTrack({required String trackId, required String title, required List<String> artists}) async {
+  Future<bool?> enrichTrack({required String trackId, required String title, required List<String> artists}) async {
     if (!await _trackRepository.shouldAttemptEnrichment(trackId)) return false;
 
     final bool? found = await tryMatch(trackId: trackId, title: title, artists: artists);
     // Erreur réseau (503 de limitation compris) : ne consomme pas de
     // tentative, comme pour l'iTunes.
-    if (found == null) return false;
+    if (found == null) return null;
     await _trackRepository.recordEnrichmentOutcome(trackId, success: found, source: EnrichmentSource.musicBrainz);
     return found;
   }

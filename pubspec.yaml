@@ -88,6 +88,12 @@ dependencies:
   vibe_power:
     path: packages/vibe_power
 
+  # Vidéo de fond (Android) : choix sans copie et conversion en un clip léger
+  # (Media3 Transformer). Plugin local, pour la même raison. Voir
+  # core/media/video_export.dart.
+  vibe_media:
+    path: packages/vibe_media
+
 dev_dependencies:
   flutter_test:
     sdk: flutter

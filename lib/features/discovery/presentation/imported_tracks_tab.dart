@@ -8,6 +8,7 @@ import '../../../core/audio_engine/player_controller.dart';
 import '../../../core/diagnostics/error_journal.dart';
 import '../../../core/identity/track_search.dart';
 import '../../../core/shared/text/french_count.dart';
+import '../../../core/shared/widgets/choice_segments.dart';
 import '../../../core/shared/widgets/fast_scrollbar.dart';
 import '../../../core/shared/widgets/list_search_field.dart';
 import '../../../core/shared/widgets/state_message.dart';
@@ -80,16 +81,15 @@ class _ImportedTracksTabState extends ConsumerState<ImportedTracksTab> with Auto
     final int blacklisted = ref.watch(blacklistedTracksProvider).value?.length ?? 0;
     final Widget selector = Padding(
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
-      child: SegmentedButton<ImportedTracksFilter>(
-        showSelectedIcon: false,
+      child: ChoiceSegments<ImportedTracksFilter>(
         segments: [
           const ButtonSegment(value: ImportedTracksFilter.all, label: Text('Tous')),
           const ButtonSegment(value: ImportedTracksFilter.recent, label: Text('Nouveaux')),
           ButtonSegment(value: ImportedTracksFilter.blacklist, label: Text('Liste noire ($blacklisted)')),
         ],
-        selected: {_filter},
-        onSelectionChanged: (selection) => setState(() {
-          _filter = selection.first;
+        selected: _filter,
+        onChanged: (filter) => setState(() {
+          _filter = filter;
           _selected.clear();
           _searchController.clear();
           _query = '';

@@ -5,9 +5,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../core/animation/tempo_sync/tempo_sync_controller.dart';
 import '../../../../core/diagnostics/error_journal.dart';
-import '../../../../core/platform/gallery_image_picker.dart';
+import '../../../../core/media/pick_photo.dart';
 import '../../../../core/shared/widgets/state_message.dart';
 import '../../../../core/storage/database/app_database.dart';
+import '../../../../core/storage/storage_manager/storage_manager_service.dart';
 import '../../../../core/theme/vibe_engine/playlist_vibe_resolver.dart';
 import '../../../../core/theme/design_system/app_spacing.dart';
 import '../../../../core/theme/vibe_engine/vibe_engine.dart';
@@ -27,8 +28,8 @@ class VibeCustomizerScreen extends ConsumerWidget {
 
   final String playlistId;
 
-  /// Remplaçable en test (et par le portage iOS) : renvoie le chemin de l'image
-  /// choisie, null si le sélecteur est annulé. Par défaut, la galerie.
+  /// Remplaçable en test : renvoie le chemin de l'image choisie, null si on y
+  /// renonce. Par défaut, la galerie puis la page « Recadrer ».
   final Future<String?> Function()? pickWindowImage;
 
   @override
@@ -40,7 +41,7 @@ class VibeCustomizerScreen extends ConsumerWidget {
       body: playlist.when(
         data: (data) {
           if (data == null) return const SizedBox.shrink();
-          return _VibePage(playlist: data, pickWindowImage: pickWindowImage ?? _pickWindowImageFromGallery);
+          return _VibePage(playlist: data, pickWindowImage: pickWindowImage);
         },
         loading: () => const Center(child: CircularProgressIndicator()),
         error: (_, __) => Center(
@@ -58,7 +59,7 @@ class _VibePage extends ConsumerStatefulWidget {
   const _VibePage({required this.playlist, required this.pickWindowImage});
 
   final Playlist playlist;
-  final Future<String?> Function() pickWindowImage;
+  final Future<String?> Function()? pickWindowImage;
 
   @override
   ConsumerState<_VibePage> createState() => _VibePageState();
@@ -187,11 +188,8 @@ class _VibePageState extends ConsumerState<_VibePage> with SingleTickerProviderS
   }
 }
 
-/// Seul appel au sélecteur de galerie de l'image "Behind the window" (même
-/// appel que `_pickImage` de la Vibe personnalisée).
-Future<String?> _pickWindowImageFromGallery() async => (await pickGalleryImage())?.path;
-
-/// Boutons "Choisir / Changer l'image" et "Retirer" de "Behind the window".
+/// Boutons "Choisir / Changer l'image", "Recadrer" et "Retirer" de "Behind the
+/// window".
 /// Écrit uniquement `windowBackgroundImagePath` : l'image de la Vibe
 /// personnalisée n'est jamais touchée.
 class _WindowImageControls extends ConsumerWidget {
@@ -199,20 +197,25 @@ class _WindowImageControls extends ConsumerWidget {
 
   final String playlistId;
   final String imagePath;
-  final Future<String?> Function() pickImage;
+  final Future<String?> Function()? pickImage;
 
-  Future<void> _choose(BuildContext context, WidgetRef ref) async {
+  /// Image choisie, ou [current] à recadrer : même enregistrement.
+  Future<void> _choose(BuildContext context, WidgetRef ref, {String? current}) async {
     final ScaffoldMessengerState messenger = ScaffoldMessenger.of(context);
-    final String? picked = await pickImage();
-    // Sélecteur annulé : rien ne change.
-    if (picked == null) return;
+    final NavigatorState navigator = Navigator.of(context);
+    final PlaylistRepository repository = ref.read(playlistRepositoryProvider);
+    final StorageManagerService storage = ref.read(storageManagerServiceProvider);
     try {
-      final PlaylistRepository repository = ref.read(playlistRepositoryProvider);
-      await ref.read(storageManagerServiceProvider).importWindowBackgroundImage(
-            File(picked),
-            playlistId,
-            save: (path) => repository.updateWindowBackgroundImagePath(playlistId, path),
-          );
+      final String? picked = current == null && pickImage != null
+          ? await pickImage!()
+          : await pickPhoto(navigator, PhotoUse.background, current: current);
+      // Sélecteur ou page quittés : rien ne change.
+      if (picked == null) return;
+      await storage.importWindowBackgroundImage(
+        File(picked),
+        playlistId,
+        save: (path) => repository.updateWindowBackgroundImagePath(playlistId, path),
+      );
     } on Object catch (error, stack) {
       // Copie impossible (disque plein, fichier disparu…) : la base garde
       // l'ancienne image.
@@ -240,7 +243,10 @@ class _WindowImageControls extends ConsumerWidget {
             icon: const Icon(Icons.image_outlined),
             label: Text(imagePath.isEmpty ? "Choisir l'image" : "Changer l'image"),
           ),
-          if (imagePath.isNotEmpty) TextButton(onPressed: () => _remove(ref), child: const Text('Retirer')),
+          if (imagePath.isNotEmpty) ...[
+            TextButton(onPressed: () => _choose(context, ref, current: imagePath), child: const Text('Recadrer')),
+            TextButton(onPressed: () => _remove(ref), child: const Text('Retirer')),
+          ],
         ],
       ),
     );

@@ -2,15 +2,14 @@ import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:image_picker/image_picker.dart';
 
 import '../../../features/library/data/library_providers.dart';
 import '../../../features/library/presentation/metadata_editor_modal.dart';
 import '../../../features/playlists/data/playlist_providers.dart';
 import '../../audio_engine/preview_player_controller.dart';
 import '../../diagnostics/error_journal.dart';
+import '../../media/pick_photo.dart';
 import '../../platform/app_platform.dart';
-import '../../platform/gallery_image_picker.dart';
 import '../../storage/database/app_database.dart';
 import '../../storage/database/library_category.dart';
 import '../../storage/database/track_repository.dart';
@@ -114,20 +113,21 @@ class TrackActionsSheet extends ConsumerWidget {
     onChanged?.call();
   }
 
-  /// Même précaution que [_editMetadata] : `pickGalleryImage` est un aller-
-  /// retour utilisateur potentiellement long (choix dans la galerie), donc le
-  /// `ref` de la feuille déjà démontée ne doit plus servir après cet `await`.
+  /// Même précaution que [_editMetadata] : choisir puis recadrer est un aller-
+  /// retour potentiellement long, donc ni le `ref` ni le contexte de la feuille
+  /// déjà démontée ne doivent servir après cet `await`.
   Future<void> _editCoverArt(BuildContext context, WidgetRef ref) async {
     final storageManager = ref.read(storageManagerServiceProvider);
     final TrackRepository trackRepository = ref.read(trackRepositoryProvider);
     final ScaffoldMessengerState messenger = ScaffoldMessenger.of(context);
-    Navigator.of(context).pop();
+    final NavigatorState navigator = Navigator.of(context);
+    navigator.pop();
     try {
-      final XFile? picked = await pickGalleryImage();
+      final String? picked = await pickPhoto(navigator, PhotoUse.cover);
       if (picked == null) return;
 
       await storageManager.importTrackCoverImage(
-        File(picked.path),
+        File(picked),
         track.id,
         save: (path) => trackRepository.updateCoverArtPath(track.id, path),
       );

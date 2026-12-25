@@ -18,10 +18,17 @@ void main() {
     expect(videoNeedsLoopRestart(const VideoPlayerValue.uninitialized()), isFalse);
   });
 
+  int givenUp = 0;
+  setUp(() => givenUp = 0);
+
   Widget background({required bool visible}) => MaterialApp(
         home: TickerMode(
           enabled: visible,
-          child: const VibeVideoBackground(videoPath: '/v/fond.mp4', child: SizedBox.expand()),
+          child: VibeVideoBackground(
+            videoPath: '/v/fond.mp4',
+            onUnreadable: () => givenUp++,
+            child: const SizedBox.expand(),
+          ),
         ),
       );
 
@@ -62,6 +69,88 @@ void main() {
     await settle(tester);
 
     expect(video.playing, isFalse);
+    await unmount(tester);
+  });
+
+  testWidgets('a video behind the buttons does not keep the screen on', (tester) async {
+    final FakeVideoPlayer video = FakeVideoPlayer.install();
+    await tester.pumpWidget(background(visible: true));
+    await settle(tester);
+
+    expect(video.keepsScreenOn, isFalse);
+    await unmount(tester);
+  });
+
+  testWidgets('a lost decoder is asked for again', (tester) async {
+    final FakeVideoPlayer video = FakeVideoPlayer.install();
+    await tester.pumpWidget(background(visible: true));
+    await settle(tester);
+
+    video.fail();
+    await settle(tester);
+
+    expect(video.opened, hasLength(2));
+    expect(video.disposed, 1);
+    expect(video.playing, isTrue);
+    expect(givenUp, 0);
+    await unmount(tester);
+  });
+
+  testWidgets('a video that cannot be read is given up after three tries', (tester) async {
+    final FakeVideoPlayer video = FakeVideoPlayer.install()..unreadable = true;
+    await tester.pumpWidget(background(visible: true));
+    await settle(tester);
+    await settle(tester);
+
+    expect(video.opened, hasLength(3));
+    expect(video.disposed, 3);
+    expect(givenUp, 1);
+    await unmount(tester);
+  });
+
+  testWidgets('a decoder lost on a hidden tab is asked for again when coming back', (tester) async {
+    final FakeVideoPlayer video = FakeVideoPlayer.install();
+    await tester.pumpWidget(background(visible: true));
+    await settle(tester);
+    await tester.pumpWidget(background(visible: false));
+
+    video.fail();
+    await settle(tester);
+    expect(video.opened, hasLength(1));
+
+    await tester.pumpWidget(background(visible: true));
+    await settle(tester);
+    expect(video.opened, hasLength(2));
+    expect(video.playing, isTrue);
+    await unmount(tester);
+  });
+
+  testWidgets('a decoder taken by another app is asked for again when Vibe is back, not before', (tester) async {
+    final FakeVideoPlayer video = FakeVideoPlayer.install();
+    await tester.pumpWidget(background(visible: true));
+    await settle(tester);
+    for (final AppLifecycleState state in [
+      AppLifecycleState.inactive,
+      AppLifecycleState.hidden,
+      AppLifecycleState.paused,
+    ]) {
+      tester.binding.handleAppLifecycleStateChanged(state);
+    }
+
+    video.fail();
+    await settle(tester);
+    expect(video.opened, hasLength(1));
+
+    for (final AppLifecycleState state in [
+      AppLifecycleState.hidden,
+      AppLifecycleState.inactive,
+      AppLifecycleState.resumed,
+    ]) {
+      tester.binding.handleAppLifecycleStateChanged(state);
+    }
+    await settle(tester);
+    expect(video.opened, hasLength(2));
+    expect(video.playing, isTrue);
     await unmount(tester);
   });
 }

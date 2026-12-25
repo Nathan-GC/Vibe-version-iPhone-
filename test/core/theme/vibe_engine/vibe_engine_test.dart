@@ -56,4 +56,22 @@ void main() {
     expect(VibePreset.newOled.accentColor, const Color(0xFFFFFFFF));
     expect(VibePreset.newOled.particleStyleIndex, isNull);
   });
+
+  test('without its video, a Vibe keeps everything else', () {
+    // Chaque réglage hors de sa valeur par défaut : un oubli se voit.
+    VibeVisual vibe({String? video}) => VibeVisual(
+          gradientColors: const [Color(0xFF112233), Color(0xFF445566)],
+          accentColor: const Color(0xFF778899),
+          backgroundImagePath: '/v/fond.jpg',
+          preset: VibePreset.custom,
+          effect: VibeCustomEffect.radiation,
+          customBackgroundVideoPath: video,
+          showCoverImage: false,
+          windowImagePath: '/v/vitre.jpg',
+          windowAnimation: WindowAnimation.values.last,
+          windowRain: false,
+        );
+
+    expect(vibe(video: '/v/fond.mp4').withoutVideo(), vibe());
+  });
 }

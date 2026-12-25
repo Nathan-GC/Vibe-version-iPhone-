@@ -69,6 +69,10 @@ class _MasterPlayerScreenState extends ConsumerState<MasterPlayerScreen> with Si
   // contrôleur de tempo quand seul l'état lecture/pause change.
   Duration _lastPosition = Duration.zero;
 
+  // Vidéo de fond que le téléphone n'arrive pas à lire (effacée, abîmée, format
+  // inconnu) : les couleurs de la Vibe la remplacent, au lieu d'un écran noir.
+  String? _unreadableVideo;
+
   // Dernier thème de Vibe calculé, avec la base et l'accent dont il vient.
   (ThemeData, Color, ThemeData)? _vibeTheme;
 
@@ -139,7 +143,9 @@ class _MasterPlayerScreenState extends ConsumerState<MasterPlayerScreen> with Si
     });
 
     final ThemeData app = Theme.of(context);
-    final VibeVisual vibe = ref.watch(activeVibeProvider) ?? neutralVibe(app.colorScheme);
+    final VibeVisual chosen = ref.watch(activeVibeProvider) ?? neutralVibe(app.colorScheme);
+    final bool videoLost = _unreadableVideo != null && chosen.customBackgroundVideoPath == _unreadableVideo;
+    final VibeVisual vibe = videoLost ? chosen.withoutVideo() : chosen;
 
     final Track? track = player.currentTrack;
 
@@ -235,6 +241,7 @@ class _MasterPlayerScreenState extends ConsumerState<MasterPlayerScreen> with Si
             if (videoPath != null) {
               return VibeVideoBackground(
                 videoPath: videoPath,
+                onUnreadable: () => setState(() => _unreadableVideo = videoPath),
                 // "Aucune couleur" : pas d'aplat noir sous la vidéo.
                 backgroundColor: animatedVibe.hasNoBackgroundColor ? Colors.transparent : Colors.black,
                 child: pageView,

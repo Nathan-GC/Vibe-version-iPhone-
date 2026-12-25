@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:disk_space_plus/disk_space_plus.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 import 'package:playlist_app/core/storage/storage_manager/imported_audio_file.dart';
@@ -161,6 +162,46 @@ void main() {
     );
 
     expect(old.parent.listSync().map((f) => p.basename(f.path)), [p.basename(old.path)]);
+  });
+
+  test('files left behind by a previous run go at startup, the rest of the cache stays', () async {
+    TestWidgetsFlutterBinding.ensureInitialized();
+    const MethodChannel paths = MethodChannel('plugins.flutter.io/path_provider');
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(paths, (_) async => root.path);
+    addTearDown(() => messenger.setMockMethodCallHandler(paths, null));
+    // Conversion coupée : le clip incomplet. Photo : les pixels bruts aussi.
+    final File clip = await StorageManagerService.newCropFile('.mp4');
+    final File raw = File('${(await StorageManagerService.newCropFile('.jpg')).path}.rgba');
+    // Copies laissées par `image_picker` jusqu'à la 1.6.1, et une analyse coupée avec l'app.
+    final Directory picked = Directory(p.join(root.path, 'be13d149-264f-4534-8cac-1a8e5111eb6e'))..createSync();
+    final List<File> old = [
+      clip,
+      raw,
+      for (final String name in ['scaled_82.jpg', 'bass_analysis_1798096363538702.txt', 'silence_17_0.txt'])
+        File(p.join(root.path, name)),
+    ];
+    final File other = File(p.join(root.path, 'autre.jpg'));
+    for (final File file in [...old, File(p.join(picked.path, '82.mp4')), other]) {
+      file.writeAsStringSync('x');
+      file.setLastModifiedSync(DateTime.now().subtract(const Duration(hours: 1)));
+    }
+    final File running = File(p.join(root.path, 'bass_analysis_1798096363538703.txt'))..createSync();
+    final File apk = File(p.join(root.path, 'file_picker', '1798212081358', 'vibe.apk'))..createSync(recursive: true);
+
+    await StorageManagerService.deleteAbandonedFiles();
+
+    expect(p.dirname(clip.path), root.path);
+    expect(old.where((file) => file.existsSync()), isEmpty);
+    expect(picked.existsSync(), isFalse);
+    expect(other.existsSync(), isTrue);
+    expect(running.existsSync(), isTrue, reason: 'an analysis started since the app opened');
+    expect(apk.existsSync(), isTrue, reason: 'Android may restart the app while the user allows the install');
+
+    await StorageManagerService.deleteAbandonedFiles(now: DateTime.now().add(const Duration(hours: 2)));
+
+    expect(apk.existsSync(), isFalse);
+    expect(other.existsSync(), isTrue);
   });
 
   test('deleting a playlist removes its cover and both backgrounds, not those of the others', () async {

@@ -36,11 +36,11 @@ class _StuckEnricher implements TrackAutoEnricher {
 
 /// Enrichissement qui avance d'un titre à la demande du test.
 class _StepEnricher implements TrackAutoEnricher {
-  final List<Completer<bool>> calls = [];
+  final List<Completer<bool?>> calls = [];
 
   @override
-  Future<bool> enrichTrack({required String trackId, required String title, required List<String> artists}) {
-    calls.add(Completer<bool>());
+  Future<bool?> enrichTrack({required String trackId, required String title, required List<String> artists}) {
+    calls.add(Completer<bool?>());
     return calls.last.future;
   }
 
@@ -393,13 +393,12 @@ void main() {
       await open(tester, enricher);
       await startAll(tester);
 
-      // Rien consigné en base : la recherche n'a pas abouti.
       for (int i = 0; i < 3; i++) {
-        enricher.calls[i].complete(false);
+        enricher.calls[i].complete(null);
         await settle(tester);
       }
 
-      expect(find.text('Enrichissement arrêté : pas de connexion.'), findsOneWidget);
+      expect(find.text('Enrichissement arrêté : pas de réponse du catalogue en ligne.'), findsOneWidget);
       expect(find.byType(LinearProgressIndicator), findsNothing);
       expect(find.byType(AlertDialog), findsNothing, reason: 'pas de fusion proposée après une panne');
       await unmount(tester);
@@ -417,9 +416,9 @@ void main() {
       await settle(tester);
       expect(enricher.calls, hasLength(1), reason: 'à la suite, pas en même temps');
 
-      // Passe en cours sans réponse (rien consigné) : ses reprises, puis la suivante.
+      // Passe en cours sans réponse : ses reprises, puis la suivante.
       for (int i = 0; i < 4; i++) {
-        enricher.calls[i].complete(false);
+        enricher.calls[i].complete(null);
         await settle(tester);
       }
       expect(enricher.calls.length, greaterThan(3));

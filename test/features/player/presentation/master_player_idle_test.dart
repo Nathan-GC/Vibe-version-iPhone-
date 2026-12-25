@@ -21,6 +21,7 @@ import 'package:playlist_app/features/library/data/library_rescan_providers.dart
 import 'package:playlist_app/features/library/data/library_rescan_service.dart';
 import 'package:playlist_app/features/player/presentation/master_player_screen.dart';
 import 'package:playlist_app/features/player/widgets/fluid_background.dart';
+import 'package:playlist_app/features/player/widgets/vibe_video_background.dart';
 import 'package:playlist_app/features/playlists/data/playlist_providers.dart';
 import 'package:playlist_app/features/settings/presentation/legal_screen.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -336,6 +337,18 @@ void main() {
       onScreen.value = true;
       await _settle(tester);
       expect(video.playing, isTrue);
+      await unmount(tester);
+    });
+
+    testWidgets('a video that cannot be read leaves room for the colours of the Vibe', (tester) async {
+      FakeVideoPlayer.install().unreadable = true;
+      await pumpPlayer(tester, _snapshot('video'));
+      await _settle(tester);
+      // Le fondu d'une Vibe à l'autre.
+      await tester.pump(const Duration(seconds: 1));
+
+      expect(find.byType(VibeVideoBackground), findsNothing);
+      expect(find.byType(FluidBackground), findsOneWidget);
       await unmount(tester);
     });
   });

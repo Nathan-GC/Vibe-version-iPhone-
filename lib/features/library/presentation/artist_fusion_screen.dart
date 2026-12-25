@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/diagnostics/error_journal.dart';
 import '../../../core/identity/track_search.dart';
 import '../../../core/shared/text/french_count.dart';
+import '../../../core/shared/widgets/choice_segments.dart';
 import '../../../core/shared/widgets/fast_scrollbar.dart';
 import '../../../core/shared/widgets/list_search_field.dart';
 import '../../../core/shared/widgets/state_message.dart';
@@ -204,7 +205,8 @@ class _ArtistFusionScreenState extends ConsumerState<ArtistFusionScreen> {
             padding: const EdgeInsets.fromLTRB(12, 12, 12, 4),
             child: SizedBox(
               width: double.infinity,
-              child: SegmentedButton<ArtistFusionMode>(
+              child: ChoiceSegments<ArtistFusionMode>(
+                showSelectedIcon: true,
                 segments: const [
                   ButtonSegment(
                     value: ArtistFusionMode.automatic,
@@ -217,8 +219,8 @@ class _ArtistFusionScreenState extends ConsumerState<ArtistFusionScreen> {
                     label: Text('Fusion manuelle'),
                   ),
                 ],
-                selected: {_mode},
-                onSelectionChanged: _busy ? null : (value) => setState(() => _mode = value.single),
+                selected: _mode,
+                onChanged: _busy ? null : (mode) => setState(() => _mode = mode),
               ),
             ),
           ),

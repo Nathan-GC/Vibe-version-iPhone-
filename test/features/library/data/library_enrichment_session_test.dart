@@ -23,12 +23,11 @@ class _Enricher implements TrackEnricher {
   final List<String> calls = [];
 
   @override
-  Future<bool> enrichTrack({required String trackId, required String title, required List<String> artists}) async {
+  Future<bool?> enrichTrack({required String trackId, required String title, required List<String> artists}) async {
     calls.add(trackId);
     await onEnrich?.call(trackId);
-    if (answers.contains(trackId)) {
-      await repository.recordEnrichmentOutcome(trackId, success: false, source: EnrichmentSource.itunes);
-    }
+    if (!answers.contains(trackId)) return null;
+    await repository.recordEnrichmentOutcome(trackId, success: false, source: EnrichmentSource.itunes);
     return false;
   }
 }

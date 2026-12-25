@@ -11,6 +11,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../core/diagnostics/error_journal.dart';
 import '../core/purge/purge_background_scheduler.dart';
+import '../core/storage/storage_manager/storage_manager_service.dart';
 
 /// Une étape du démarrage qui échoue est notée, sans arrêter les autres.
 Future<void> runStartupStep(String name, Future<void> Function() step) async {
@@ -63,6 +64,7 @@ void startServices({required Future<void> Function() audioService, required Futu
 Future<void> bootstrap() async {
   await PurgeBackgroundScheduler().initialize();
   if (Platform.isAndroid) await runStartupStep('anciens identifiants', forgetSpotifyCredentials);
+  await runStartupStep('fichiers temporaires', StorageManagerService.deleteAbandonedFiles);
 }
 
 /// L'import par lien Spotify n'existe plus : les identifiants développeur saisis

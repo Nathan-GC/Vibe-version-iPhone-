@@ -1,5 +1,5 @@
 import 'package:dio/dio.dart';
-import 'package:drift/drift.dart';
+import 'package:drift/drift.dart' hide isNull;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:playlist_app/core/networking/metadata_api_client/metadata_api_client.dart';
@@ -36,8 +36,9 @@ class _FakeMusicBrainzClient extends MusicBrainzClient {
 }
 
 class _FakeItunes extends MetadataApiClient {
-  _FakeItunes(this.results);
+  _FakeItunes(this.results, {this.fail = false});
   final List<OnlineTrackResult> results;
+  final bool fail;
   int callCount = 0;
 
   @override
@@ -49,6 +50,7 @@ class _FakeItunes extends MetadataApiClient {
     String? country,
   }) async {
     callCount++;
+    if (fail) throw DioException(requestOptions: RequestOptions(path: ''), type: DioExceptionType.connectionError);
     return results;
   }
 }
@@ -91,7 +93,7 @@ void main() {
     test('applies a confident match and records the MusicBrainz provenance', () async {
       await insertTrack();
 
-      final bool ok = await enricher(_FakeMusicBrainzClient(const [_mbMatch]))
+      final bool? ok = await enricher(_FakeMusicBrainzClient(const [_mbMatch]))
           .enrichTrack(trackId: 't1', title: 'Bootleg Mix', artists: const ['Some DJ']);
 
       expect(ok, isTrue);
@@ -105,7 +107,7 @@ void main() {
     test('keeps an existing cover and still succeeds (non-destructive, no false "Échec auto")', () async {
       await insertTrack(coverArtPath: 'local/existing.jpg');
 
-      final bool ok = await enricher(_FakeMusicBrainzClient(const [_mbMatch]))
+      final bool? ok = await enricher(_FakeMusicBrainzClient(const [_mbMatch]))
           .enrichTrack(trackId: 't1', title: 'Bootleg Mix', artists: const ['Some DJ']);
 
       expect(ok, isTrue);
@@ -123,7 +125,7 @@ void main() {
         overwriteOnEnrich: Value(true),
       ));
 
-      final bool ok = await enricher(_FakeMusicBrainzClient(const [_mbMatch]))
+      final bool? ok = await enricher(_FakeMusicBrainzClient(const [_mbMatch]))
           .enrichTrack(trackId: 't1', title: 'Bootleg Mix', artists: const ['Some DJ']);
 
       expect(ok, isTrue);
@@ -173,10 +175,10 @@ void main() {
     test('a network error (503 rate limit included) does not consume an attempt', () async {
       await insertTrack();
 
-      final bool ok = await enricher(_FakeMusicBrainzClient(const [], fail: true))
+      final bool? ok = await enricher(_FakeMusicBrainzClient(const [], fail: true))
           .enrichTrack(trackId: 't1', title: 'Bootleg Mix', artists: const ['Some DJ']);
 
-      expect(ok, isFalse);
+      expect(ok, isNull);
       final Track track = (await repository.findById('t1'))!;
       expect(track.enrichmentAttempts, 0);
       expect(track.enrichmentStatus, EnrichmentStatus.pending);
@@ -203,7 +205,7 @@ void main() {
       await insertTrack();
       final musicBrainz = _FakeMusicBrainzClient(const [_mbMatch]);
 
-      final bool ok = await chain(_FakeItunes(const []), musicBrainz)
+      final bool? ok = await chain(_FakeItunes(const []), musicBrainz)
           .enrichTrack(trackId: 't1', title: 'Bootleg Mix', artists: const ['Some DJ']);
 
       expect(ok, isTrue);
@@ -228,13 +230,40 @@ void main() {
     test('both sources find nothing: one single attempt is counted, not two', () async {
       await insertTrack();
 
-      final bool ok = await chain(_FakeItunes(const []), _FakeMusicBrainzClient(const []))
+      final bool? ok = await chain(_FakeItunes(const []), _FakeMusicBrainzClient(const []))
           .enrichTrack(trackId: 't1', title: 'Bootleg Mix', artists: const ['Some DJ']);
 
       expect(ok, isFalse);
       final Track track = (await repository.findById('t1'))!;
       expect(track.enrichmentAttempts, 1);
       expect(track.enrichmentStatus, EnrichmentStatus.pending);
+    });
+
+    test('one of the two is silent: no attempt is counted, the title may well be there', () async {
+      await insertTrack();
+      for (final TrackAutoEnricher enricher in [
+        chain(_FakeItunes(const []), _FakeMusicBrainzClient(const [], fail: true)),
+        chain(_FakeItunes(const [], fail: true), _FakeMusicBrainzClient(const [])),
+      ]) {
+        expect(await enricher.enrichTrack(trackId: 't1', title: 'Bootleg Mix', artists: const ['Some DJ']), isFalse,
+            reason: "l'autre a répondu : ce n'est pas une panne générale");
+        expect(await enricher.enrichTrackNow(trackId: 't1', title: 'Bootleg Mix', artists: const ['Some DJ']), isNull,
+            reason: 'à redemander');
+      }
+
+      final Track track = (await repository.findById('t1'))!;
+      expect(track.enrichmentAttempts, 0);
+      expect(track.enrichmentStatus, EnrichmentStatus.pending);
+    });
+
+    test('both are silent: no answer, no attempt', () async {
+      await insertTrack();
+      final TrackAutoEnricher enricher =
+          chain(_FakeItunes(const [], fail: true), _FakeMusicBrainzClient(const [], fail: true));
+
+      expect(await enricher.enrichTrack(trackId: 't1', title: 'Bootleg Mix', artists: const ['Some DJ']), isNull);
+      expect(await enricher.enrichTrackNow(trackId: 't1', title: 'Bootleg Mix', artists: const ['Some DJ']), isNull);
+      expect((await repository.findById('t1'))!.enrichmentAttempts, 0);
     });
   });
 }

@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/audio_engine/player_controller.dart';
+import '../../../core/shared/text/clock.dart';
 import '../../../core/theme/vibe_engine/vibe_haptic_service.dart';
 
 /// Barre de progression interactive (Étape 3), reliée à `just_audio` via
@@ -46,7 +47,7 @@ class _ProgressSliderState extends ConsumerState<ProgressSlider> {
             value: valueMs,
             max: maxMs,
             semanticFormatterCallback: (value) =>
-                '${_format(Duration(milliseconds: value.round()))} sur ${_format(duration)}',
+                '${clock(Duration(milliseconds: value.round()))} sur ${clock(duration)}',
             onChanged: (value) => setState(() => _dragValueMs = value),
             onChangeEnd: (value) {
               VibeHapticService.trigger(context, VibeInteraction.seek);
@@ -68,21 +69,15 @@ class _ProgressSliderState extends ConsumerState<ProgressSlider> {
                 // New OLED) dont le thème Material de base n'a pas de rapport
                 // avec la palette de la Vibe active.
                 Text(
-                  _format(Duration(milliseconds: valueMs.round())),
+                  clock(Duration(milliseconds: valueMs.round())),
                   style: Theme.of(context).textTheme.bodySmall?.copyWith(color: widget.color),
                 ),
-                Text(_format(duration), style: Theme.of(context).textTheme.bodySmall?.copyWith(color: widget.color)),
+                Text(clock(duration), style: Theme.of(context).textTheme.bodySmall?.copyWith(color: widget.color)),
               ],
             ),
           ),
         ),
       ],
     );
-  }
-
-  String _format(Duration d) {
-    final int minutes = d.inMinutes;
-    final int seconds = d.inSeconds % 60;
-    return '$minutes:${seconds.toString().padLeft(2, '0')}';
   }
 }

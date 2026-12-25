@@ -21,6 +21,13 @@ void main() {
       await tester.tap(find.text(title));
       await tester.pumpAndSettle();
       expect(find.byType(SelectableText), findsWidgets, reason: '$title should reveal its text');
+      if (title == LegalScreen.privacy) {
+        // Les services que l'app contacte vraiment, et eux seuls.
+        for (final String service in const ['iTunes Search API', 'MusicBrainz', 'Tune My Music']) {
+          expect(find.textContaining(service), findsOneWidget);
+        }
+        expect(find.textContaining('Spotify'), findsNothing);
+      }
       await tester.tap(find.text(title)); // referme pour garder la liste courte
       await tester.pumpAndSettle();
     }
@@ -41,7 +48,8 @@ void main() {
       await tester.pumpAndSettle();
       final String body = tester.widget<SelectableText>(find.byType(SelectableText)).data!;
       expect(body, isNot(contains('Android')), reason: title);
-      expect(body, contains('iOS'), reason: title);
+      expect(body, contains('iPhone'), reason: title);
+      expect(body, contains('iCloud'), reason: title);
       await tester.tap(find.text(title));
       await tester.pumpAndSettle();
     }

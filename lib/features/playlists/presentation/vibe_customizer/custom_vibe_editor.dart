@@ -2,11 +2,12 @@ import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:image_picker/image_picker.dart';
 
 import '../../../../core/animation/tempo_sync/tempo_sync_controller.dart';
 import '../../../../core/diagnostics/error_journal.dart';
-import '../../../../core/platform/gallery_image_picker.dart';
+import '../../../../core/media/pick_photo.dart';
+import '../../../../core/media/pick_video.dart';
+import '../../../../core/shared/widgets/choice_segments.dart';
 import '../../../../core/shared/widgets/color_choice.dart';
 import '../../../../core/storage/database/app_database.dart';
 import '../../../../core/storage/storage_manager/storage_manager_service.dart';
@@ -19,6 +20,7 @@ import '../../../../core/theme/vibe_engine/vibe_readability.dart';
 import '../../../library/data/library_providers.dart';
 import '../../../player/widgets/fluid_background.dart';
 import '../../../player/widgets/vibe_background_image.dart';
+import '../../../player/widgets/vibe_video_background.dart';
 import '../../data/custom_color_history.dart';
 import '../../data/playlist_providers.dart';
 import '../../data/playlist_repository.dart';
@@ -75,6 +77,10 @@ class _CustomVibeEditorState extends ConsumerState<CustomVibeEditor> {
   bool _clearVideo = false;
   bool _isSaving = false;
 
+  /// Vidéo que le téléphone n'arrive pas à lire : l'aperçu montre alors les
+  /// couleurs, comme le Lecteur.
+  String? _unreadableVideo;
+
   final TextEditingController _gradientHexController = TextEditingController();
   final TextEditingController _accentHexController = TextEditingController();
 
@@ -92,6 +98,8 @@ class _CustomVibeEditorState extends ConsumerState<CustomVibeEditor> {
 
   @override
   void dispose() {
+    _discard(_pendingImagePath);
+    _discard(_pendingVideoPath);
     _gradientHexController.dispose();
     _accentHexController.dispose();
     super.dispose();
@@ -158,24 +166,42 @@ class _CustomVibeEditorState extends ConsumerState<CustomVibeEditor> {
     });
   }
 
-  Future<void> _pickImage() async {
-    final XFile? picked = await pickGalleryImage();
-    if (picked == null) return;
+  /// Photo ou vidéo de la galerie, ou [current] à recadrer ; rien n'est écrit
+  /// avant « Appliquer ».
+  Future<void> _pick({required bool video, String? current}) async {
+    final ScaffoldMessengerState messenger = ScaffoldMessenger.of(context);
+    final NavigatorState navigator = Navigator.of(context);
+    try {
+      final String? picked = video
+          ? await pickVideo(navigator, current: current)
+          : await pickPhoto(navigator, PhotoUse.background, current: current);
+      if (picked == null) return;
+      if (!mounted) return await StorageManagerService.discardCachedFile(File(picked));
+      _setBackground(picked, video: video);
+    } on Object catch (error, stack) {
+      recordError('Vibe', error, stack);
+      messenger.showSnackBar(SnackBar(content: Text("Impossible d'importer ${video ? 'la vidéo' : "l'image"}")));
+    }
+  }
+
+  /// [pending] : le fichier recadré, en attente ; null : fond retiré.
+  void _setBackground(String? pending, {required bool video}) {
+    _discard(video ? _pendingVideoPath : _pendingImagePath);
     setState(() {
-      _pendingImagePath = picked.path;
-      _clearImage = false;
+      if (video) {
+        _pendingVideoPath = pending;
+        _clearVideo = pending == null;
+      } else {
+        _pendingImagePath = pending;
+        _clearImage = pending == null;
+      }
     });
   }
 
-  /// Section 4.3 : vidéo verticale courte jouée en boucle à la place des
-  /// shaders — voir MasterPlayerScreen/VibeVideoBackground.
-  Future<void> _pickVideo() async {
-    final XFile? picked = await ImagePicker().pickVideo(source: ImageSource.gallery);
-    if (picked == null) return;
-    setState(() {
-      _pendingVideoPath = picked.path;
-      _clearVideo = false;
-    });
+  /// Le fichier recadré qui attendait « Appliquer » ne servira plus. Pendant
+  /// l'enregistrement il est encore lu : l'import le supprimera lui-même.
+  void _discard(String? pending) {
+    if (pending != null && !_isSaving) StorageManagerService.discardCachedFile(File(pending));
   }
 
   Future<void> _save() async {
@@ -223,12 +249,15 @@ class _CustomVibeEditorState extends ConsumerState<CustomVibeEditor> {
 
   @override
   Widget build(BuildContext context) {
-    final bool hasExistingImage =
-        !_clearImage && _pendingImagePath == null && widget.playlist.customBackgroundImagePath.isNotEmpty;
-    final bool hasExistingVideo =
-        !_clearVideo && _pendingVideoPath == null && widget.playlist.customBackgroundVideoPath.isNotEmpty;
+    String? shown(String? pending, String stored, {required bool removed}) =>
+        pending ?? (removed || stored.isEmpty ? null : stored);
+    final String? image = shown(_pendingImagePath, widget.playlist.customBackgroundImagePath, removed: _clearImage);
+    final String? video = shown(_pendingVideoPath, widget.playlist.customBackgroundVideoPath, removed: _clearVideo);
+    // Avant la 1.7, la vidéo était copiée telle quelle : des centaines de Mo parfois.
+    final int videoMegabytes = video == null ? 0 : File(video).statSync().size ~/ 1000000;
     final List<Color> swatches = {...kVibeSwatches, ...ref.watch(customColorHistoryProvider)}.toList();
-    // Le brouillon, tel que le Lecteur le montrerait. Sans la vidéo : pas d'aperçu.
+    // Le brouillon, tel que le Lecteur le montrerait.
+    final String? playedVideo = video == _unreadableVideo ? null : video;
     final VibeVisual draft = VibeVisual(
       gradientColors: switch (_selectedColors.length) {
         0 => const [kNoVibeColor, kNoVibeColor],
@@ -236,17 +265,29 @@ class _CustomVibeEditorState extends ConsumerState<CustomVibeEditor> {
         _ => _selectedColors,
       },
       accentColor: _selectedAccentColor,
-      backgroundImagePath: _pendingImagePath ?? (hasExistingImage ? widget.playlist.customBackgroundImagePath : null),
+      backgroundImagePath: image,
+      customBackgroundVideoPath: playedVideo,
       preset: VibePreset.custom,
       effect: _selectedEffect,
       showCoverImage: widget.playlist.showCoverImage,
     );
-    // Comme le Lecteur : pas d'horloge pour un fond où rien ne bouge.
-    if (isStillBackground(draft) || MediaQuery.disableAnimationsOf(context)) {
+    // Comme le Lecteur : pas d'horloge pour un fond qui n'en suit pas.
+    if (playedVideo != null || isStillBackground(draft) || MediaQuery.disableAnimationsOf(context)) {
       widget.tempo.stop();
     } else {
       widget.tempo.start();
     }
+
+    // Bouton factice : pour juger la couleur d'accentuation.
+    final Widget button = ExcludeSemantics(
+      child: Center(
+        child: Icon(
+          Icons.play_circle_filled,
+          size: 40,
+          color: playerColors(draft, Theme.of(context).colorScheme.surface).text,
+        ),
+      ),
+    );
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -256,25 +297,20 @@ class _CustomVibeEditorState extends ConsumerState<CustomVibeEditor> {
           child: SizedBox(
             height: 140,
             width: double.infinity,
-            child: FluidBackground(
-              key: const Key('vibe-preview'),
-              tempoController: widget.tempo,
-              vibe: draft,
-              coverArtPath: null,
-              child: VibeBackgroundImage(
-                backgroundImagePath: draft.backgroundImagePath,
-                // Bouton factice : pour juger la couleur d'accentuation.
-                child: ExcludeSemantics(
-                  child: Center(
-                    child: Icon(
-                      Icons.play_circle_filled,
-                      size: 40,
-                      color: playerColors(draft, Theme.of(context).colorScheme.surface).text,
-                    ),
+            child: playedVideo != null
+                ? VibeVideoBackground(
+                    videoPath: playedVideo,
+                    onUnreadable: () => setState(() => _unreadableVideo = playedVideo),
+                    backgroundColor: draft.hasNoBackgroundColor ? Colors.transparent : Colors.black,
+                    child: button,
+                  )
+                : FluidBackground(
+                    key: const Key('vibe-preview'),
+                    tempoController: widget.tempo,
+                    vibe: draft,
+                    coverArtPath: null,
+                    child: VibeBackgroundImage(backgroundImagePath: draft.backgroundImagePath, child: button),
                   ),
-                ),
-              ),
-            ),
           ),
         ),
         const SizedBox(height: 12),
@@ -365,68 +401,24 @@ class _CustomVibeEditorState extends ConsumerState<CustomVibeEditor> {
         const SizedBox(height: 16),
         Text('Effet de fond', style: Theme.of(context).textTheme.bodySmall),
         const SizedBox(height: 8),
-        SegmentedButton<VibeCustomEffect>(
+        ChoiceSegments<VibeCustomEffect>(
           segments: const [
             ButtonSegment(value: VibeCustomEffect.fluid, label: Text('Fluide')),
             ButtonSegment(value: VibeCustomEffect.animatedGradient, label: Text('Dégradé animé')),
             ButtonSegment(value: VibeCustomEffect.radiation, label: Text('Radiation')),
           ],
-          selected: {_selectedEffect},
-          showSelectedIcon: false,
-          onSelectionChanged: (selection) => setState(() => _selectedEffect = selection.first),
+          selected: _selectedEffect,
+          onChanged: (effect) => setState(() => _selectedEffect = effect),
         ),
         const SizedBox(height: 16),
-        Row(
-          children: [
-            // Flexible : le libellé passe à la ligne en grande taille de texte.
-            Flexible(
-              child: OutlinedButton.icon(
-                onPressed: _pickImage,
-                icon: const Icon(Icons.image_outlined),
-                label: const Text('Image de fond'),
-              ),
-            ),
-            if (hasExistingImage || _pendingImagePath != null) ...[
-              const SizedBox(width: 8),
-              IconButton(
-                tooltip: 'Retirer l\'image',
-                icon: const Icon(Icons.close),
-                onPressed: () => setState(() {
-                  _pendingImagePath = null;
-                  _clearImage = true;
-                }),
-              ),
-            ],
-          ],
-        ),
+        _backgroundRow(image, video: false),
         const SizedBox(height: 12),
-        Row(
-          children: [
-            // Flexible : le libellé passe à la ligne en grande taille de texte.
-            Flexible(
-              child: OutlinedButton.icon(
-                onPressed: _pickVideo,
-                icon: const Icon(Icons.videocam_outlined),
-                label: const Text('Ajouter une vidéo'),
-              ),
-            ),
-            if (hasExistingVideo || _pendingVideoPath != null) ...[
-              const SizedBox(width: 8),
-              IconButton(
-                tooltip: 'Retirer la vidéo',
-                icon: const Icon(Icons.close),
-                onPressed: () => setState(() {
-                  _pendingVideoPath = null;
-                  _clearVideo = true;
-                }),
-              ),
-            ],
-          ],
-        ),
-        if (hasExistingVideo || _pendingVideoPath != null) ...[
+        _backgroundRow(video, video: true),
+        if (video != null) ...[
           const SizedBox(height: 4),
           Text(
-            'Une vidéo de fond remplace l\'effet/l\'image ci-dessus dans le Lecteur tant qu\'elle reste définie.',
+            'Une vidéo de fond remplace l\'effet/l\'image ci-dessus dans le Lecteur tant qu\'elle reste définie.'
+            '${videoMegabytes > 40 ? ' Celle-ci pèse $videoMegabytes Mo : recadre-la pour l\'alléger.' : ''}',
             style: Theme.of(context).textTheme.bodySmall,
           ),
         ],
@@ -444,6 +436,37 @@ class _CustomVibeEditorState extends ConsumerState<CustomVibeEditor> {
                 : const Text('Appliquer la Vibe personnalisée'),
           ),
         ),
+      ],
+    );
+  }
+
+  /// Choisir une image ou une vidéo de fond, puis la recadrer ou la retirer.
+  /// [path] : celle que l'aperçu montre.
+  Widget _backgroundRow(String? path, {required bool video}) {
+    final String name = video ? 'la vidéo' : "l'image";
+    return Row(
+      children: [
+        // Flexible : le libellé passe à la ligne en grande taille de texte.
+        Flexible(
+          child: OutlinedButton.icon(
+            onPressed: _isSaving ? null : () => _pick(video: video),
+            icon: Icon(video ? Icons.videocam_outlined : Icons.image_outlined),
+            label: Text(video ? 'Vidéo de fond' : 'Image de fond'),
+          ),
+        ),
+        if (path != null) ...[
+          const SizedBox(width: AppSpacing.s),
+          IconButton(
+            tooltip: 'Recadrer $name',
+            icon: const Icon(Icons.crop),
+            onPressed: _isSaving ? null : () => _pick(video: video, current: path),
+          ),
+          IconButton(
+            tooltip: 'Retirer $name',
+            icon: const Icon(Icons.close),
+            onPressed: _isSaving ? null : () => _setBackground(null, video: video),
+          ),
+        ],
       ],
     );
   }

@@ -3,9 +3,11 @@ import 'dart:io';
 
 import 'package:crypto/crypto.dart';
 import 'package:disk_space_plus/disk_space_plus.dart';
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
+import '../../platform/app_platform.dart';
 import '../filename_sanitizer/filename_sanitizer.dart';
 import '../music_folder_resolver.dart';
 import 'imported_audio_file.dart';
@@ -159,9 +161,9 @@ class StorageManagerService {
   /// n'est pas un fichier de l'id `artiste_titre`.
   static final RegExp _stampSuffix = RegExp(r'_\d{13}$');
 
-  static Future<void> _deleteQuietly(File file) async {
+  static Future<void> _deleteQuietly(FileSystemEntity entity) async {
     try {
-      if (await file.exists()) await file.delete();
+      if (await entity.exists()) await entity.delete(recursive: entity is Directory);
     } on FileSystemException {
       // Fichier verrouillé ou déjà parti : le prochain import réessaiera.
     }
@@ -194,17 +196,56 @@ class StorageManagerService {
       rethrow;
     }
     await deleteOtherOwnedFiles(folderName, {id: copy.path}, onlyExtension: sameKind);
-    await _discardPickerCopy(sourceFile);
+    await discardCachedFile(sourceFile);
   }
 
   /// `image_picker` copie ce qui est choisi dans le cache de l'app et l'y laisse :
-  /// une vidéo de fond y restait en double. Jamais un fichier hors du cache.
-  Future<void> _discardPickerCopy(File sourceFile) async {
+  /// une vidéo de fond y restait en double. Sert aussi aux fichiers en attente
+  /// qu'on abandonne. Jamais un fichier hors du cache.
+  static Future<void> discardCachedFile(File file) async {
     try {
       final Directory cache = await getTemporaryDirectory();
-      if (p.isWithin(cache.path, sourceFile.path)) await _deleteQuietly(sourceFile);
+      // iOS : `image_picker` copie dans tmp/, à côté du cache.
+      final bool pickedOnIphone = AppPlatform.isIOS && p.basename(file.path).startsWith('image_picker_');
+      if (pickedOnIphone || p.isWithin(cache.path, file.path)) await _deleteQuietly(file);
     } catch (_) {
       // Plateforme sans cache : Android videra le sien au besoin.
+    }
+  }
+
+  static const String _cropPrefix = 'recadrage_';
+
+  /// Fichier neuf du cache où écrire une photo ou une vidéo recadrée.
+  static Future<File> newCropFile(String extension) async {
+    final Directory cache = await getTemporaryDirectory();
+    return File(p.join(cache.path, '$_cropPrefix${DateTime.now().millisecondsSinceEpoch}$extension'));
+  }
+
+  /// Recadrages non enregistrés, analyses audio coupées avec l'app (voir
+  /// `BassAnalysisService` et `SilenceTrimmer`), photos réduites par `image_picker`.
+  static final RegExp _abandonedFile = RegExp('^($_cropPrefix|bass_analysis_|silence_|scaled_)');
+
+  /// `image_picker` range chaque copie dans un dossier au nom aléatoire.
+  static final RegExp _pickerFolder = RegExp(r'^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$');
+
+  /// Au démarrage : vide du cache ce que plus personne n'attend. Jusqu'à la 1.6.1,
+  /// chaque vidéo de fond choisie y laissait une copie entière.
+  static Future<void> deleteAbandonedFiles({@visibleForTesting DateTime? now}) async {
+    final Directory cache = await getTemporaryDirectory();
+    await for (final FileSystemEntity entry in cache.list()) {
+      final String name = p.basename(entry.path);
+      final Duration? delay = switch (entry) {
+        Directory() when _pickerFolder.hasMatch(name) => Duration.zero,
+        // Copie de l'APK choisi dans Paramètres : Android peut relancer l'app
+        // pendant que l'utilisateur autorise l'installation, qui la lit ensuite.
+        Directory() when name == 'file_picker' => const Duration(hours: 1),
+        // Une analyse a pu commencer dès l'ouverture : son fichier est tout récent.
+        File() when _abandonedFile.hasMatch(name) => const Duration(minutes: 1),
+        _ => null,
+      };
+      if (delay == null) continue;
+      final Duration age = (now ?? DateTime.now()).difference((await entry.stat()).modified);
+      if (age >= delay) await _deleteQuietly(entry);
     }
   }
 

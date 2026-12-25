@@ -106,20 +106,33 @@ class TrackAutoEnricher implements TrackEnricher {
   /// Titre/Artiste. Dans le pire cas où l'ordre inversé ne trouve rien de
   /// fiable non plus, rien n'est appliqué.
   @override
-  Future<bool> enrichTrack({required String trackId, required String title, required List<String> artists}) async =>
-      await _enrich(trackId, title, artists, retryOnFailure: true) ?? false;
+  Future<bool?> enrichTrack({required String trackId, required String title, required List<String> artists}) async =>
+      switch (await _enrich(trackId, title, artists, retryOnFailure: true)) {
+        _Outcome.enriched => true,
+        _Outcome.notFound || _Outcome.incomplete => false,
+        _Outcome.unanswered => null,
+      };
 
   /// [enrichTrack] pour un bouton sous le doigt : aucune reprise de
-  /// [MetadataApiClient]. `null` : aucun catalogue n'a répondu.
-  Future<bool?> enrichTrackNow({required String trackId, required String title, required List<String> artists}) =>
-      _enrich(trackId, title, artists, retryOnFailure: false);
+  /// [MetadataApiClient]. `null` : pas trouvé, mais un catalogue au moins n'a
+  /// pas répondu.
+  Future<bool?> enrichTrackNow({
+    required String trackId,
+    required String title,
+    required List<String> artists,
+  }) async =>
+      switch (await _enrich(trackId, title, artists, retryOnFailure: false)) {
+        _Outcome.enriched => true,
+        _Outcome.notFound => false,
+        _Outcome.incomplete || _Outcome.unanswered => null,
+      };
 
-  Future<bool?> _enrich(String trackId, String title, List<String> artists, {required bool retryOnFailure}) async {
+  Future<_Outcome> _enrich(String trackId, String title, List<String> artists, {required bool retryOnFailure}) async {
     // Circuit-breaker (voir TrackRepository.shouldAttemptEnrichment) : un
     // morceau `failedPermanently` (tentatives épuisées) ou `requiresReview`
     // (nom de fichier trop ambigu) ne doit plus jamais déclencher de requête
     // API tant qu'une correction manuelle ne l'a pas réinitialisé.
-    if (!await _trackRepository.shouldAttemptEnrichment(trackId)) return false;
+    if (!await _trackRepository.shouldAttemptEnrichment(trackId)) return _Outcome.notFound;
 
     // Durée du fichier (ffprobe) et nom de fichier d'origine : garde-fou de
     // durée de TrackMatchConfidence. Piste introuvable : aucun contrôle de durée.
@@ -139,7 +152,7 @@ class TrackAutoEnricher implements TrackEnricher {
       // catalogue ait répondu : ne compte pas comme une tentative épuisée, sans
       // quoi un simple blocage temporaire iTunes (403) finirait par bannir des
       // morceaux parfaitement enrichissables une fois la limitation levée.
-      return _fallbackOrFail(trackId, title, artists, attemptConsumed: false);
+      return _fallbackOrFail(trackId, title, artists, itunesAnswered: false);
     }
 
     final EnrichmentMatch? match = lookup.match;
@@ -156,7 +169,7 @@ class TrackAutoEnricher implements TrackEnricher {
       // (400/404, réponse illisible…, voir [lookupMatch]) : réessayer échouerait
       // identiquement, donc l'échec consomme une tentative comme une absence de
       // correspondance — le titre finit en revue manuelle au lieu de boucler.
-      return _fallbackOrFail(trackId, title, artists, attemptConsumed: true);
+      return _fallbackOrFail(trackId, title, artists, itunesAnswered: true);
     }
 
     // Correspondance directe : jamais destructif pour Titre/Artiste. Inversée :
@@ -165,7 +178,7 @@ class TrackAutoEnricher implements TrackEnricher {
         ? await _trackRepository.correctReversedTitleArtist(trackId, match.result)
         : await _trackRepository.enrichFromOnlineMetadata(trackId, match.result);
     await _trackRepository.recordEnrichmentOutcome(trackId, success: ok, source: EnrichmentSource.itunes);
-    return ok;
+    return ok ? _Outcome.enriched : _Outcome.notFound;
   }
 
   /// Recherche iTunes (US + FR, voir [_searchCandidates]) puis décision
@@ -263,25 +276,25 @@ class TrackAutoEnricher implements TrackEnricher {
 
   /// iTunes n'a rien donné : repli MusicBrainz s'il est configuré. Une seule
   /// tentative est comptée pour l'ensemble iTunes + MusicBrainz, et
-  /// seulement si une recherche a réellement abouti ([attemptConsumed] côté
-  /// iTunes, ou réponse MusicBrainz sans correspondance) — une erreur réseau
-  /// des deux côtés ne consomme rien, et rend `null`.
-  Future<bool?> _fallbackOrFail(
+  /// seulement si les deux ont répondu.
+  Future<_Outcome> _fallbackOrFail(
     String trackId,
     String title,
     List<String> artists, {
-    required bool attemptConsumed,
+    required bool itunesAnswered,
   }) async {
-    final bool? found = await _fallback?.tryMatch(trackId: trackId, title: title, artists: artists);
+    final MusicBrainzAutoEnricher? fallback = _fallback;
+    final bool? found = await fallback?.tryMatch(trackId: trackId, title: title, artists: artists);
     if (found == true) {
       await _trackRepository.recordEnrichmentOutcome(trackId, success: true, source: EnrichmentSource.musicBrainz);
-      return true;
+      return _Outcome.enriched;
     }
-    if (attemptConsumed || found == false) {
-      await _trackRepository.recordEnrichmentOutcome(trackId, success: false, source: EnrichmentSource.itunes);
-      return false;
-    }
-    return null;
+    if (!itunesAnswered && found == null) return _Outcome.unanswered;
+    // Le titre est peut-être dans le catalogue muet : rien n'est compté, ou deux pannes de
+    // MusicBrainz suffiraient à l'écarter pour de bon.
+    if (!itunesAnswered || (fallback != null && found == null)) return _Outcome.incomplete;
+    await _trackRepository.recordEnrichmentOutcome(trackId, success: false, source: EnrichmentSource.itunes);
+    return _Outcome.notFound;
   }
 
   /// Interroge en parallèle les catalogues de [_catalogCountries] (même
@@ -409,6 +422,20 @@ class TrackAutoEnricher implements TrackEnricher {
       : 'key:${result.title}|${result.artist}|${result.album ?? ''}'.toLowerCase();
 
   static String _searchTitleFor(String title) => title.replaceFirst(_trailingFeatureClauseForQuery, '').trim();
+}
+
+/// Ce qu'a donné la recherche d'un titre dans iTunes puis MusicBrainz.
+enum _Outcome {
+  enriched,
+
+  /// Tous les catalogues ont répondu, aucun ne l'a : une tentative comptée.
+  notFound,
+
+  /// L'un ne l'a pas, l'autre est muet : rien n'est compté.
+  incomplete,
+
+  /// Aucun n'a répondu : rien n'est compté.
+  unanswered,
 }
 
 /// Correspondance retenue par [TrackAutoEnricher.decide] : le candidat iTunes

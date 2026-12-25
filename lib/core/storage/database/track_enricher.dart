@@ -7,5 +7,7 @@ enum EnrichmentSource { itunes, musicBrainz }
 /// — permet à LibraryScreen de traiter un lot de morceaux sans connaître la
 /// source choisie par l'utilisateur.
 abstract class TrackEnricher {
-  Future<bool> enrichTrack({required String trackId, required String title, required List<String> artists});
+  /// `true` : enrichi. `false` : pas trouvé, par les catalogues qui ont répondu. `null` : aucun
+  /// n'a répondu.
+  Future<bool?> enrichTrack({required String trackId, required String title, required List<String> artists});
 }

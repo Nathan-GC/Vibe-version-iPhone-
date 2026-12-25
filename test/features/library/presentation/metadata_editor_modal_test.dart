@@ -1,10 +1,10 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:dio/dio.dart' show CancelToken;
 import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:flutter/services.dart' show MethodChannel;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:playlist_app/core/audio_engine/preview_player_controller.dart';
@@ -19,6 +19,8 @@ import 'package:playlist_app/core/storage/scanner/scanned_track.dart';
 import 'package:playlist_app/features/library/data/library_providers.dart';
 import 'package:playlist_app/features/library/presentation/metadata_editor_modal.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+import '../../../core/media/media_harness.dart';
 
 /// Client iTunes factice : compte les recherches, aucun réseau.
 class _FakeApi extends MetadataApiClient {
@@ -391,15 +393,18 @@ void main() {
 
   testWidgets('an online cover replaces the image picked just before', (tester) async {
     SharedPreferences.setMockInitialValues({'privacy.auto_enrich_on_import': false});
-    const MethodChannel picker = MethodChannel('plugins.flutter.io/image_picker');
-    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(picker, (_) async => '/nulle/part.jpg');
-    addTearDown(() => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(picker, null));
+    final MediaHarness h = MediaHarness(tester);
+    await h.photo(40, 40);
     api.results = const [
       OnlineTrackResult(title: 'Some Title', artist: 'Some Artist', coverArtUrl: 'https://example.com/new.jpg'),
     ];
     await open(tester, await insertTrack(tester));
     await tester.tap(find.byIcon(Icons.add_photo_alternate_outlined));
-    await tester.pump();
+    await h.settle();
+    await tester.tap(find.text('Valider'));
+    await h.settle();
+    final ImageProvider picked = (tester.widget<Image>(find.byType(Image)).image as ResizeImage).imageProvider;
+    expect((picked as FileImage).file.path, contains('recadrage_'));
     await tester.tap(find.text('Rechercher sur iTunes'));
     await tester.pump();
     await tester.pump();
@@ -411,6 +416,20 @@ void main() {
 
     expect(find.textContaining('Enregistrement impossible'), findsNothing);
     expect((await stored(tester)).coverArtPath, 'https://example.com/new.jpg');
+  });
+
+  testWidgets('a picked photo that cannot be read says so and keeps the cover', (tester) async {
+    SharedPreferences.setMockInitialValues({'privacy.auto_enrich_on_import': false});
+    final MediaHarness h = MediaHarness(tester);
+    h.gallery = File('${h.root.path}/broken.png')..writeAsStringSync('pas une image');
+    await open(tester, await insertTrack(tester, cover: '/covers/x.jpg'));
+
+    await tester.tap(find.byType(Image));
+    await h.settle();
+
+    expect(find.text('Impossible d\'importer l\'image'), findsOneWidget);
+    final ImageProvider shown = (tester.widget<Image>(find.byType(Image)).image as ResizeImage).imageProvider;
+    expect((shown as FileImage).file.path, '/covers/x.jpg');
   });
 
   testWidgets('a suggestion without a cover keeps showing the one that stays', (tester) async {

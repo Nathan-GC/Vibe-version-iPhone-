@@ -10,22 +10,31 @@ import 'package:playlist_app/features/library/data/library_enrichment_runner.dar
 /// Enricher scripté : réussit pour les ids de [succeeds], échoue sinon, et
 /// écrit son résultat en base comme les vrais (circuit-breaker compris).
 class _ScriptedEnricher implements TrackEnricher {
-  _ScriptedEnricher(this.repository, {this.succeeds = const {}, this.onEnrich, Set<String> offlineOnce = const {}})
-      : _offline = {...offlineOnce};
+  _ScriptedEnricher(
+    this.repository, {
+    this.succeeds = const {},
+    this.halfAnswered = const {},
+    this.onEnrich,
+    Set<String> offlineOnce = const {},
+  }) : _offline = {...offlineOnce};
 
   /// Au premier essai de ces ids : pas de réseau, rien n'est consigné.
   final Set<String> _offline;
 
   final TrackRepository repository;
   final Set<String> succeeds;
+
+  /// Un catalogue sur deux est muet, l'autre ne connaît pas ces titres : rien n'est consigné.
+  final Set<String> halfAnswered;
   final Future<void> Function(String trackId)? onEnrich;
   final Map<String, int> calls = {};
 
   @override
-  Future<bool> enrichTrack({required String trackId, required String title, required List<String> artists}) async {
+  Future<bool?> enrichTrack({required String trackId, required String title, required List<String> artists}) async {
     calls.update(trackId, (count) => count + 1, ifAbsent: () => 1);
     await onEnrich?.call(trackId);
-    if (_offline.remove(trackId)) return false;
+    if (_offline.remove(trackId)) return null;
+    if (halfAnswered.contains(trackId)) return false;
     final bool ok = succeeds.contains(trackId);
     await repository.recordEnrichmentOutcome(trackId, success: ok, source: EnrichmentSource.itunes);
     return ok;
@@ -80,6 +89,20 @@ void main() {
 
     expect(enricher.calls, {'lost': 2, 'missing': 1});
     expect((result.enriched, result.targets), (1, 2));
+  });
+
+  test('while one catalog is silent, the other one still serves every title, once', () async {
+    final List<String> ids = [for (int i = 0; i < 6; i++) 't$i'];
+    for (final String id in ids) {
+      await insert(id);
+    }
+    final enricher = _ScriptedEnricher(repository, halfAnswered: {...ids.take(5)}, succeeds: {ids.last});
+
+    final LibraryEnrichmentResult result =
+        await LibraryEnrichmentRunner(repository: repository, enricher: enricher).run();
+
+    expect((result.enriched, result.stoppedForNetwork), (1, false));
+    expect(enricher.calls, {for (final String id in ids) id: 1});
   });
 
   test('a track that left "À enrichir" before its turn is skipped', () async {
