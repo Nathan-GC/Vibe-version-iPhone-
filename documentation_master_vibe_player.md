@@ -1,156 +1,149 @@
 # Documentation Master & Guide Utilisateur — Vibe Player
 
----
-
-## Part 1 — Cahier des Charges Synthétisé & Architecture
-
-### CONTEXTE ET ARCHITECTURE DU PROJET
-
-Ce document sert de référence contextuelle et technique pour l'application mobile Android **Vibe Player**, une solution de lecture musicale *local-first*, haute performance, développée avec Flutter.
-
-#### Stack Technique & Dépendances
-* **Framework :** Flutter (Canal Stable), ciblant Android (optimisé 60/120 Hz).
-* **Navigation :** GoRouter avec `StatefulShellRoute.indexedStack` (maintien permanent des 3 onglets principaux en mémoire via `IndexedStack`).
-* **State Management :** Riverpod 2.x (`Notifier` / `AsyncNotifier` / Code generation).
-* **Base de données Locale :** Drift (SQLite) v7 avec migrations gérées (`coverImagePath`, `enrichmentAttempts`, `enrichmentStatus`).
-* **Moteur Audio :** `just_audio` couplé à `audio_service` (ExoPlayer natif pour Android avec gestion automatique du focus audio et reprise après appel).
-* **Réseau / Enrichissement :** Dio / http (API iTunes) + `youtube_explode_dart` (Enrichissement YouTube sans clé d'API).
-* **Moteur Graphique (Vibe Engine) :** Shaders GLSL natifs (`vibe_particles.frag`) combinés à des architectures en `Stack` Flutter 3 couches, sélecteurs d'effets dynamiques et lecteur vidéo local en arrière-plan avec conservation d'éléments via `GlobalKey`.
-* **UI / Design System :** Directives adaptées de Spotify (`vibe_design_system.dart`, `app_spacing.dart`, typographie Google Fonts *Outfit*, coins arrondis 12-16px, pill buttons 30px, `SafeArea` système).
+À jour de la version 1.7.0.
 
 ---
 
-### ARCHITECTURE DU VIBE ENGINE (PRESETS SHADERS & STACK)
+## Partie 1 — Architecture
 
-1. **Preset Behind the window (vitre pluvieuse, valeur stockée `neon`) :**
-   * **Structure Stack :**
-     * *Couche 1 (Fond) :* Image importée par l'utilisateur depuis sa galerie (par playlist), décodée à la taille de l'écran ; aplat nuit sans image.
-     * *Couche 2 (Overlay GLSL) :* Shader `vibe_particles.frag` en semi-transparence.
-     * *Couche 3 (UI) :* Contrôles du lecteur intégrés dans un `PageView` doté d'une `GlobalKey` pour préserver le sous-arbre visuel lors des bascules d'arrière-plan et d'onglets.
-   * **Physique de la pluie :** Gouttes elliptiques à réfraction convexe (échantillonnage décalé de la texture `uBackdrop`), reflet spéculaire supérieur et ombre portée basse.
-   * **Néons dans le brouillard :** Zones colorées détectées hors ligne (`window_color_zones.dart`) dont le centre respire et les contours diffusent la couleur ; intensité = basses du morceau (analyse FFmpeg hors ligne), vitesse ∝ BPM (tag ou estimé).
-   * **Buée des bords :** Flou léger (miniature 48 px) qui avance vers le centre puis se retire, période ~11 s.
+Vibe Player lit la musique enregistrée sur le téléphone, sans compte ni serveur. Tout vit en
+local ; internet ne sert qu'à compléter les informations des titres et à la recherche.
 
-2. **Effets et Personnalisation Vibe Personnalisée :**
-   * **Saisie Hexadécimale (`#HEX`) :** Champ de saisie directe pour appliquer n'importe quelle teinte personnalisée.
-   * **Nouveaux Effets Dynamiques :** Mode *Fluide*, *Dégradé animé*, et *Radiation* (diffusion dynamique des couleurs extraites de la pochette).
-   * **Vidéo d'Arrière-Plan :** Option "Ajouter une vidéo" permettant de charger une vidéo courte locale en boucle.
+### Briques techniques
 
----
+| Domaine | Choix |
+| :--- | :--- |
+| Interface | Flutter, `material_ui`, police Outfit embarquée |
+| Navigation | `go_router`, `StatefulShellRoute.indexedStack` (trois onglets gardés en mémoire) |
+| État | Riverpod 3 |
+| Données | Drift (SQLite), schéma 23, migrations testées et base copiée avant chacune |
+| Lecture | `just_audio` + `audio_service` (ExoPlayer / Media3), `audio_session` pour les interruptions |
+| Analyse audio | FFmpeg (variante LGPL « min ») : tags, silences, basses, tempo |
+| Photos de fond | Décodage Flutter à la taille utile, JPEG écrit par FFmpeg |
+| Vidéos de fond | `video_player` pour la lecture, Media3 Transformer (`packages/vibe_media`) pour la conversion |
+| Réseau | `dio` : iTunes Search API, puis MusicBrainz et Cover Art Archive en repli |
 
-### RÈGLES MÉTIER, LOGIQUE DE BASE DE DONNÉES & STABILITÉ
+### Dossiers
 
-1. **Enrichissement Hybride & Anti-Bouclage (*Circuit Breaker*) :**
-   * **Scan Onboarding (1 Passe Stricte) :** Exécution d'une seule tentative de renommage et d'enrichissement par titre lors du premier scan, sans boucle infinie.
-   * Modale de sélection de source uniquement lors du clic sur le bouton global `✨` (iTunes par défaut vs YouTube).
-   * Nettoyage automatique des bruits de titres YouTube (`(Official Video)`, `[Clip Officiel]`, `(Lyrics)`).
-   * **Verrou d'Enrichissement :** Limite stricte à 2 tentatives échouées (`enrichmentAttempts`) avant passage en `failed_permanently`.
+| Dossier | Contenu |
+| :--- | :--- |
+| `lib/app/` | Démarrage, routes, barre d'onglets, retour |
+| `lib/core/audio_engine/` | Lecteur, file d'attente, extraits en ligne, règle des interruptions |
+| `lib/core/storage/` | Base, scan, import, tags, silences, fichiers de l'app |
+| `lib/core/media/` | Photos et vidéos : choix, page « Recadrer », enregistrement |
+| `lib/core/theme/` | Thème, espacements, Vibes, lisibilité, barres du système |
+| `lib/core/shared/` | Widgets et textes communs (`TrackRow`, `FastScrollbar`, `StateMessage`…) |
+| `lib/core/playlist_manifest/` | Fichier `.json` d'une playlist, CSV et autres listes de titres |
+| `lib/core/diagnostics/` | Journal des erreurs |
+| `lib/features/` | Un dossier par écran : découverte, carrousels, lecteur, playlists, bibliothèque, paramètres, premier lancement |
 
-2. **Parsing & Séparation Multi-Artistes :**
-   * Déduplication explicite des artistes à l'écriture en base (résout les contraintes `UNIQUE` sur les titres type *"Hunter X Hunter"*).
-   * Découpage intelligent sur les séparateurs (`,`, `&`, `x`, `vs`, `feat.`, `ft.`) pour isoler l'Artiste Principal des Collaborateurs.
+### Vibes
 
-3. **Gestion des Erreurs de Lecture & Robustesse :**
-   * **Fichiers manquants/supprimés :** Fallback automatique sautant la piste absente pour enchaîner sur le morceau suivant dans la file d'attente.
-   * **Focus Audio :** Reprise automatique officielle de la musique après la fin d'une interruption prioritaire (ex: appel téléphonique entrant).
+Chaque playlist a la sienne ; une nouvelle playlist reçoit OLED.
 
----
+| Vibe | Rendu |
+| :--- | :--- |
+| Behind the window (`neon`) | Image choisie par l'utilisateur derrière une vitre. Ses deux couleurs vives dominantes sont détectées sur l'appareil et crépitent comme des néons, au rythme des basses et du tempo. Quatre animations (Discret, Néon, Intense, Night City), pluie au choix, trois flashs par seconde au plus |
+| Retro, Organic, Space (`oled`) | Fonds animés par shader |
+| OLED (`newOled`) | Noir pur, sans animation |
+| Personnalisé (`custom`) | Dégradé de couleurs (Fluide, Dégradé animé, Radiation), ou photo, ou vidéo |
 
-## Part 2 — Guide Fonctionnel Exhaustif de l'Application
+La Vibe couvre tout l'écran, derrière la barre d'onglets. Les couleurs des boutons, des textes et
+des icônes du système s'en déduisent et restent lisibles (`vibe_readability.dart`). Les fonds
+s'arrêtent quand ils ne se voient pas : autre onglet, écran éteint, app en arrière-plan.
 
-### BARRE DE NAVIGATION & ERGONOMIE ANDROID
+### Photos et vidéos de fond
 
-```
-+-------------------------------------------------------+
-|                       CONTENU                          |
-|                     DE L'ONGLET                         |
-|                                                         |
-+-------------------------------------------------------+
-| [Play] Title - Artist (Mini-Player)                    |
-+-------------------------------------------------------+
-| [1] Accueil | [2] Découverte | [3] Réglages            |
-+-------------------------------------------------------+
-| [ SafeArea (Bottom Insets) ]                           |
-+-------------------------------------------------------+
-```
+1. Le sélecteur du système ne donne que le fichier choisi : aucune autorisation demandée.
+2. La page « Recadrer » montre un cadre aux proportions de l'écran (carré pour une pochette) ; on
+   déplace, on pince ou on utilise le curseur de zoom. Pour une vidéo, on choisit aussi l'extrait.
+3. Une photo est décodée à la taille utile et enregistrée une seule fois en JPEG de haute qualité,
+   à la taille de l'écran (1 200 px de côté pour une pochette). Une vidéo devient un clip H.264
+   muet de 30 secondes au plus, 1 080 px de large et 30 images par seconde au plus, en couleurs
+   ordinaires si l'original est en HDR. Rien n'est jamais agrandi.
+4. Le lieu, l'appareil et la date de la prise de vue ne sont pas repris. L'original n'est pas
+   modifié, et aucune copie n'en reste dans l'app.
+5. Quitter la page ne change rien ; un fond n'est remplacé qu'à l'enregistrement.
 
-* **Protection des Insets (`SafeArea`) :** La barre de navigation et le Mini-Player sont surélevés dynamiquement par rapport à la barre système d'Android (navigation à 3 boutons ou gestuelle).
-* **Gestion Hiérarchique du Bouton Retour (`PopScope`) :**
-  1. Ferme la modale, l'éditeur de métadonnées ou le filtre actif.
-  2. Réduit le lecteur plein écran / Mode Immersif (`immersiveSticky`).
-  3. Redirige depuis *Découverte* ou *Réglages* vers l'onglet *Lecteur*.
-  4. Quitte l'application via `SystemNavigator.pop()` uniquement depuis la racine du *Lecteur*.
+Si une vidéo devient illisible, le Lecteur affiche les couleurs de la Vibe à sa place.
 
----
+### Règles à respecter
 
-### ONGLET 1 : ACCUEIL / MA BIBLIOTHÈQUE ("Mon Espace")
-
-* **Gestion des Playlists Personnelles :** Création, édition du nom, réordonnancement et attribution de couverture personnalisée.
-* **Lecture Directe :** Un appui simple sur la pochette d'une playlist lance immédiatement sa lecture.
-* **Filtres d'État ("À vérifier" / "À enrichir") :** Tri instantané des morceaux nécessitant une révision manuelle ou un enrichissement.
-
----
-
-### ONGLET 2 : DÉCOUVERTE
-
-* **Carrousel "Suggestions d'Artistes" (Top 7) :**
-  * Calculé en direct à partir des 7 artistes les plus présents dans les fichiers téléchargés.
-  * Les cartes utilisent la pochette du morceau le plus écouté de l'artiste sans polluer "Mon Espace".
-* **Page de Playlist Découverte :**
-  * Liste les titres locaux de l'artiste accompagnés de suggestions d'extraits en ligne de 30 secondes.
-  * **Règle Audio Stricte :** Les extraits de 30s ne sont joués que sur clic direct et sont automatiquement ignorés lors de la lecture continue d'une playlist.
-
----
-
-### ONGLET 3 : RÉGLAGES & PERSONNALISATION
-
-* **Sélecteur Vibe & Palette Couleurs :** Gestion du nuancier, saisie du code Hexadécimal et sélection des effets (*Fluide*, *Dégradé*, *Radiation*).
-* **Importation de Vidéo Vibe :** Sélection du fichier vidéo vertical pour l'arrière-plan du lecteur.
-* **Maintenance :** Nettoyeur d'orphelins et fusion manuelle d'artistes.
+- **Enrichissement** : iTunes d'abord, MusicBrainz ensuite. Deux échecs au plus par titre, puis il
+  attend une action de l'utilisateur ; un échec ne compte que si tous les catalogues ont répondu.
+  Le réglage « Enrichissement automatique » coupé, aucune connexion automatique.
+- **MusicBrainz** : son service de recherche refuse environ une demande sur deux (erreur 503) ; on
+  redemande jusqu'à cinq fois, à 1,1 s d'écart au moins. L'album d'origine passe devant les
+  compilations et les concerts (`musicbrainz_client.dart`).
+- **Artistes** : « A feat. B », « A & B »… donnent plusieurs artistes, sauf les noms qui contiennent
+  eux-mêmes une virgule ou un « & » (`ProtectedArtistNames`).
+- **Lecture** : un fichier absent ou illisible est sauté, sans arrêter la file.
+- **Import** : FFmpeg et FFprobe ont 30 s par fichier (`execute_ffmpeg.dart`) ; sans réponse, le titre
+  est importé sans découpage des silences. Une app gelée en arrière-plan n'y perd rien
+  (`awake_timeout.dart`).
+- **Interruptions** : appel, assistant vocal, alarme mettent la lecture en attente ; elle reprend
+  seule si elle était en cours (`audio_interruption_policy.dart`).
+- **Fichiers** : une image ou une vidéo n'est supprimée qu'après l'enregistrement de celle qui la
+  remplace.
 
 ---
 
-### LECTEUR FULLSCREEN (MASTER PLAYER) & MODE FOCUS
+## Partie 2 — L'application, écran par écran
 
-* **Fallback de Pochette :** Si un morceau ne possède pas de visuel propre, la pochette de la playlist en cours est affichée automatiquement.
-* **Bouclage Automatique (Loop) :** La lecture repart au titre n°1 (index 0) dès que le dernier morceau de la playlist se termine.
-* **Persistance du Fond Vibe :** Le fond animé/shader/vidéo reste visible en arrière-plan lors du balayage latéral vers la file d'attente (Queue) grâce à la conservation d'élément par `GlobalKey`.
-* **Mode Focus (Immersif) :** Fondu progressif des éléments d'interface après 7 secondes d'inactivité avec masquage système `immersiveSticky`.
+Trois onglets : **Découverte**, **Lecteur**, **Espace**. Le bouton Retour refait le chemin
+parcouru en sens inverse, jusqu'au Lecteur ; un retour de plus quitte l'application. Le
+mini-lecteur reste en bas des autres pages (réglable).
+
+### Découverte
+
+- Recherche dans la bibliothèque et en ligne ; extraits de 30 secondes, jamais joués seuls.
+- Carrousels d'artistes créés par l'utilisateur (« Créer un carrousel », puis le carré « + ») :
+  artistes rangés par nombre de titres, carrousels dans l'ordre choisi.
+- Appui simple sur un artiste : lecture de ses titres, dans l'ordre de parution. Appui long :
+  page d'édition, avec la page de l'artiste (titres connus, discographie) à côté.
+- Import / Export (voir plus bas).
+
+### Lecteur
+
+- Pochette, progression, aléatoire, file de lecture, Titres likés, ajout à une playlist.
+- Mode Focus : l'interface s'efface après quelques secondes sans toucher l'écran ; un appui la
+  ramène.
+- Liste de lecture : recherche, et lecture à partir d'un titre par simple appui.
+
+### Espace
+
+- Carrousels de playlists, « Mes playlists » d'abord ; une playlist peut être dans plusieurs.
+  L'engrenage d'un carrousel en change le nom et le contenu.
+- Appui simple : lecture. Appui long : page d'édition (ordre, titres masqués, nom, pochette, Vibe,
+  export, suppression). Un titre masqué est sauté dans cette playlist seulement.
+- **Bibliothèque** : titres à renommer, à enrichir, prêts ; import de fichiers, doublons, fusion
+  d'artistes. **Nettoyage** : titres sans playlist.
+
+### Import / Export
+
+- Import : fichier Vibe (`.json`), `.spotdl`, `.csv` (Tune My Music, tableurs), `.m3u`, `.m3u8`,
+  `.txt`. Les titres absents du téléphone restent grisés et se complètent quand leur fichier
+  arrive.
+- Export : fichier Vibe (`.json`, avec la Vibe) ou CSV pour Tune My Music, coupé tous les
+  500 titres.
+
+### Paramètres
+
+Thème et couleur principale, délai du bouton « précédent », mini-lecteur, enrichissement
+automatique, mise à jour par fichier APK, journal des erreurs, textes légaux.
 
 ---
 
-## Part 3 — Guide Utilisateur Pas à Pas
+## Partie 3 — Avant de modifier l'application
 
-### Étape 1 : Importer et Gérer la Bibliothèque
-1. Lancer l'application : le premier scan s'exécute en une passe rapide et silencieuse via l'API iTunes.
-2. Pour traiter les titres à réviser, aller dans la **Bibliothèque** et sélectionner le filtre **"À vérifier"** ou **"À enrichir"**.
-3. Cliquer sur un titre pour ouvrir l'éditeur : modifier manuellement ou utiliser l'onglet de recherche réseau (iTunes par défaut / YouTube).
-
----
-
-### Étape 2 : Lancer un Enrichissement Automatique Global
-1. Sur l'écran Bibliothèque, cliquer sur le bouton **Enrichir tout (icône ✨)** en haut à droite.
-2. Dans la boîte de dialogue, choisir la source d'enrichissement (**API iTunes** par défaut ou **API YouTube**).
-3. À la fin de la passe, valider la proposition de fusion automatique des doublons d'artistes si elle est présentée.
-
----
-
-### Étape 3 : Configurer une Vibe Personnalisée
-1. Ouvrir le **Master Player** ou aller dans les **Réglages**.
-2. Choisir un effet visuel (*Fluide*, *Dégradé animé*, ou *Radiation*).
-3. Entrer un code couleur spécifique (ex: `#FF0055`) ou cliquer sur **"Ajouter une vidéo"** pour charger un fichier vidéo vertical `.mp4`.
-
----
-
-### Étape 4 : Utiliser la Navigation & le Mode Immersif
-1. Balayer l'écran du lecteur vers la gauche pour consulter la file d'attente (Queue) sans interrompre le fond visuel Vibe.
-2. Utiliser le bouton **Retour** physique du téléphone à tout moment : il fermera les modales, quittera le mode plein écran ou vous ramènera vers le lecteur avant de quitter l'application.
-
----
-
-## Consignes pour la prochaine intervention
-
-Si une nouvelle fonctionnalité ou un refactoring doit être ajouté :
-* Conserver la règle d'or : `flutter analyze` doit rester strictement à 0 avertissement / 0 erreur.
-* Ne pas modifier la logique du `PopScope` ou du `SafeArea(bottom: true)` sans tester l'ergonomie sur émulateur.
-* Conserver l'utilisation de `IndexedStack` et des `GlobalKey` stables pour toutes les vues en arrière-plan du Master Player afin de préserver l'état visuel.
+- `flutter analyze` à 0 issue et tous les tests verts, dans les deux dépôts (Android et iPhone).
+- Un comportement nouveau ou corrigé a son test, écrit d'abord.
+- Un gain de performance se mesure avant et après ; sans gain mesuré, le code ne change pas.
+- Réutiliser les composants communs (`TrackRow`, `FastScrollbar`, `ListSearchField`,
+  `StateMessage`, `pickPhoto`, `pickVideo`, `recordError`) plutôt que d'en créer de semblables.
+- Vérifier à l'écran : petit téléphone, texte à 200 %, thème sombre, animations du système
+  coupées.
+- `MediaQuery.viewPadding` vaut zéro sous la barre d'onglets : lire `View.of(context).viewPadding`.
+  La taille d'écran donnée par Flutter peut valoir -1 × -1 au démarrage : voir `screenTarget`.
+- Ne jamais lancer `flutter clean` sur le poste de build : les archives des versions livrées sont
+  dans `build/`.

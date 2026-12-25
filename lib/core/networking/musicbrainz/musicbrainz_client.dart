@@ -21,7 +21,7 @@ class MusicBrainzClient {
 
   final Dio _dio;
 
-  static const String userAgent = 'Vibe/1.6.1 ( ${AppConstants.contactEmail} )';
+  static const String userAgent = 'Vibe/1.7.0 ( ${AppConstants.contactEmail} )';
   static const Duration minInterval = Duration(milliseconds: 1100);
 
   /// Résultats montrés à l'écran.

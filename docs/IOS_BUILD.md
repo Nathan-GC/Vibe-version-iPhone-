@@ -8,8 +8,8 @@
 
 | Outil | Version |
 |---|---|
-| macOS + Xcode | Version d'Xcode exigée par Flutter 3.47.3 (contrôlée par `flutter doctor`) |
-| Flutter | **3.47.3** (stable) — même version que Vibe Android |
+| macOS + Xcode | Version d'Xcode exigée par Flutter 3.50.2 (contrôlée par `flutter doctor`) |
+| Flutter | **3.50.2** (stable) — même version que Vibe Android |
 | CocoaPods | `sudo gem install cocoapods` (ou `brew install cocoapods`) |
 | Compte Apple | Gratuit pour un iPhone perso (profil valable 7 jours), payant pour TestFlight/App Store |
 
@@ -102,7 +102,7 @@ flutter build ipa --release
 
 L'archive est dans `build/ios/archive/`, l'IPA dans `build/ios/ipa/` ; l'envoyer avec
 Xcode (Organizer › Distribute App) ou Transporter. Numéro de version : `version:` du
-`pubspec.yaml` (`1.4.0+4016`), incrémenter le `+N` à chaque envoi.
+`pubspec.yaml` (`1.7.0+4020`), incrémenter le `+N` à chaque envoi.
 
 ### IPA non signée (installation hors Xcode)
 

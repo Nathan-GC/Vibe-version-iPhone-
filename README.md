@@ -1,42 +1,42 @@
 # Vibe Player
 
 Lecteur de musique Android **local-first** développé en Flutter : bibliothèque
-100 % locale (Drift/SQLite), modes visuels immersifs (« Vibes » : shaders GLSL,
-nébuleuse, fonds vidéo) et interface pensée pour les dalles OLED.
+100 % locale (Drift/SQLite), ambiances visuelles plein écran (« Vibes » : shaders GLSL,
+nébuleuse, photos et vidéos de fond) et interface pensée pour les dalles OLED.
 
-Référence fonctionnelle et architecture détaillée :
+Fonctions, écrans et architecture détaillée :
 [`documentation_master_vibe_player.md`](documentation_master_vibe_player.md).
 
 ---
 
 ## Version iPhone (ce dossier : `Vibe iPhone`)
 
-Déclinaison iOS du même code Flutter (v1.4.0+4016, synchronisée avec Vibe Android 1.4.0+4016 ;
-IPA de cette version archivée dans `Vibe/build/release-1.4.0+4016/ios/`), le dossier `Vibe` (Android) restant
-intact. Toutes les divergences passent par `AppPlatform.isIOS`
-(`lib/core/platform/app_platform.dart`) : sur Android, ce code se comporte
-exactement comme Vibe.
+Déclinaison iOS du même code Flutter (v1.7.0+4020, synchronisée avec Vibe Android 1.7.0+4020), le
+dossier `Vibe` (Android) restant intact. Toutes les divergences passent par `AppPlatform.isIOS`
+(`lib/core/platform/app_platform.dart`) : sur Android, ce code se comporte exactement comme Vibe.
 
 - Découpage du code en 7 parties et adaptations iOS de chacune :
   [`docs/PARTIES.md`](docs/PARTIES.md).
-- Compiler / exécuter sur simulateur ou iPhone, recette iOS :
+- Compiler / exécuter sur simulateur ou iPhone, recette iOS et points à vérifier :
   [`docs/IOS_BUILD.md`](docs/IOS_BUILD.md).
-- `flutter analyze` : **0 issue** ; `flutter test` : **216 / 216 verts**
-  (187 d'origine + 29 tests des adaptations iOS).
-- Le dossier `ios/` est versionné ici (voir `.gitignore`) ; `android/` est ignoré ici et
-  versionné dans le dépôt Vibe (Android) depuis 1.4.0+4016.
+- `flutter analyze` : **0 issue** ; `flutter test` : **1 964 / 1 964 verts**.
+- **La 1.7.0 n'a pas encore été compilée pour iPhone** : il faut un Mac avec Xcode. La dernière
+  version compilée est la 1.4.0+4016.
+- Le dossier `ios/` est versionné ici (voir `.gitignore`) ; `android/` est ignoré ici et versionné
+  dans le dépôt Vibe (Android).
 
 ---
 
-## Passation — v1.1.0
+## État — v1.7.0
 
 | Élément | Valeur |
 | :--- | :--- |
-| Version (`pubspec.yaml`) | `1.1.0+3` (release précédente : tag `v1.0.0`) |
-| Schéma de base Drift | **12** (migration 11 → 12 : table `playlist_missing_tracks`) |
-| `flutter analyze` | **0 issue** (0 erreur / 0 warning / 0 lint) |
-| Tests (`flutter test --concurrency=1`) | **128 / 128 verts** |
-| Formatage | `dart format .` — largeur 120 colonnes (`analysis_options.yaml`) |
+| Version (`pubspec.yaml`) | `1.7.0+4020` |
+| Schéma de base Drift | **23** ; copie automatique de la base avant chaque migration (`database_backup.dart`) |
+| `flutter analyze` | **0 issue** |
+| Tests | **1 964 / 1 964 verts** |
+| Formatage | `dart format --line-length 120` sur les fichiers touchés |
+| Android | `minSdk 24`, `targetSdk 36`, `compileSdk 37` |
 | Binaire de référence | `build/app/outputs/flutter-apk/app-arm64-v8a-release.apk` |
 
 ### Branding Android
@@ -45,9 +45,10 @@ exactement comme Vibe.
 - Icône adaptative `mipmap-anydpi-v26/ic_launcher.xml` + `ic_launcher_round.xml` :
   fond vectoriel noir pur `#000000` plein cadre 108×108 dp, 5 barres néon `#6A0DAD`
   dans la zone de sécurité de 66 dp, calque `<monochrome>` pour les icônes à thème.
-- Le dossier `android/` est **ignoré dans ce dépôt** : Manifest, icônes et code natif Android
-  sont versionnés dans le dépôt Vibe (Android) depuis 1.4.0+4016.
-  Le pont natif du mode Focus vit dans un **plugin local** (`packages/`), voir ci-dessous.
+- Icône des notifications : `drawable/ic_stat_vibe`. Elle est appelée par son nom depuis Dart :
+  `res/raw/keep.xml` empêche la version release de la retirer.
+- Le dossier `android/` est **ignoré dans ce dépôt** : Manifest, icônes et code natif Android sont
+  versionnés dans le dépôt Vibe (Android).
 
 ### Identifiants à ne jamais renommer
 
@@ -57,20 +58,19 @@ exactement comme Vibe.
   iOS `PRODUCT_BUNDLE_IDENTIFIER`, depuis 1.4.0+4016 ; avant : `com.example.playlist_app`)
   et canal de notification `com.vibeplayer.app.channel.audio` : les changer casserait la
   mise à jour en place.
-- Valeurs de `VibePreset` stockées en base (`oled` = « Space », `newOled` = « OLED ») :
-  rétrocompatibilité des playlists existantes.
+- Valeurs de `VibePreset` stockées en base (`neon` = « Behind the window », `oled` = « Space »,
+  `newOled` = « OLED ») : rétrocompatibilité des playlists et des fichiers `.json` existants.
+- Clés du fichier `.json` d'une playlist : il s'échange entre utilisateurs de versions différentes.
 
-### Plugin local `packages/vibe_power`
+### Plugins locaux (`packages/`)
 
-Pont natif Java (versionné, contrairement à `android/`) du mode Focus :
-`FLAG_KEEP_SCREEN_ON` et état/bascules du mode économie d'énergie
-(`ACTION_POWER_SAVE_MODE_CHANGED`). Préféré à `wakelock_plus`/`battery_plus`, qui
-exigeaient le téléchargement de l'AGP 8.12.1 : sur ce poste, Gradle échoue sur toute
-nouvelle dépendance Maven (`PKIX path validation failed` — le certificat intercepté par
-le réseau local n'est pas reconnu par le JDK d'Android Studio). Tant que ce point n'est
-pas réglé côté poste, éviter les plugins qui ajoutent des artefacts Maven non déjà en cache.
+| Plugin | Rôle |
+| :--- | :--- |
+| `vibe_power` | Écran maintenu allumé en mode Focus, état du mode économie d'énergie, ouverture d'une page dans le navigateur |
+| `vibe_media` | Vidéo de fond : choix dans la galerie sans copie ni autorisation, puis conversion en un clip léger (AndroidX Media3 Transformer) ; sur iPhone, la conversion passe par FFmpeg (`video_export.dart`) |
 
----
+`vibe_media` reprend la version de Media3 embarquée par `video_player_android` (1.9.2) : monter
+les deux ensemble, sinon Gradle mélange deux versions de la même bibliothèque.
 
 ## Commandes
 
@@ -78,83 +78,90 @@ pas réglé côté poste, éviter les plugins qui ajoutent des artefacts Maven n
 flutter pub get
 dart run build_runner build --delete-conflicting-outputs
 flutter analyze
-flutter test --concurrency=1
+flutter test --concurrency=6
 flutter build apk --release --split-per-abi
 ```
 
 Les fichiers générés (`*.g.dart`) sont **gitignorés** : un clone neuf doit lancer
-`build_runner` avant toute compilation, et après chaque modification d'une classe
-annotée (Riverpod) ou d'une table Drift.
+`build_runner` avant toute compilation, et après chaque modification d'une table Drift.
 
-`flutter test` **sans** `--concurrency=1` n'exécute silencieusement qu'un seul fichier
-de test sur ce poste : toujours passer le flag pour obtenir la suite complète.
+Un seul `flutter test` à la fois dans ce dossier : deux lancements simultanés se disputent
+`build/unit_test_assets` et `sqlite3.dll`, et finissent bloqués.
 
 ---
 
 ## Conventions du projet
 
-- **Qualité** : `flutter analyze` à 0 issue et suite de tests entièrement verte avant tout commit.
-- **Gestes** : appui simple = action principale immédiate (lecture d'une playlist/artiste) ;
-  appui long = vue détaillée (éditeur, fiche artiste, actions de morceau). Exception : listes
-  réordonnables (file d'attente, éditeur), où l'appui long sert au glisser-déposer.
-- **Mode Focus** : jamais déclenché sans interaction utilisateur sur le Lecteur ; annulé dès
-  que le Lecteur n'est plus au premier plan (onglet, sous-page, arrière-plan) —
-  voir `ShellRouteVisibility` et `_PlayerPageState`. Conservé lors d'un changement de
-  piste (seuls Titre/Artiste se mettent à jour). Écran maintenu allumé pendant le Focus,
-  sauf en économie d'énergie (`FocusKeepScreenOnController`).
-- **Playlists importées (JSON)** : un titre sans morceau local est une ligne de
-  `playlist_missing_tracks` (grisée, à sa position, jamais lue — `fetchOrderedTracks`
-  ne renvoie que les morceaux lisibles), dégrisée automatiquement par
-  `TrackRepository.upsertTrack` dès qu'un morceau correspondant entre en bibliothèque.
-  Les positions sont communes aux deux tables d'une même playlist.
-- **OLED** : les bords d'écran des Vibes sombres restent strictement `#000000`
-  (nébuleuse Space bornée par une ellipse à 85 % de la distance aux bords).
-- **Barre d'état** : icônes claires sur Vibe sombre, sombres sur Vibe claire
-  (`AnnotatedRegion` du `MasterPlayerScreen`).
-- **Logs** : aucun `print`/`log` dans `lib/` ; tout futur log de diagnostic doit être
-  encapsulé dans `if (kDebugMode)`.
+- **Qualité** : `flutter analyze` à 0 issue et suite de tests entièrement verte avant tout commit ;
+  un gain de performance se mesure, sinon le code ne change pas.
+- **Gestes** : appui simple = lire (playlist, artiste, titre) ; appui long = modifier (page
+  d'édition, actions d'un titre). Exception : listes réordonnables, où l'appui long sert au
+  glisser-déposer.
+- **Retour** : chemin réellement parcouru, jusqu'au Lecteur, qui est la racine
+  (`lib/core/navigation/`).
+- **Une ligne de titre, partout la même** : `TrackRow` (pochette, titre, artiste · album). Mêmes
+  règles pour les listes longues (`FastScrollbar`), la recherche dans une liste
+  (`ListSearchField`, dès 12 titres) et les états vides ou en erreur (`StateMessage`).
+- **Mode Focus** : jamais déclenché sans interaction sur le Lecteur ; annulé dès que le Lecteur
+  n'est plus au premier plan ; écran maintenu allumé pendant le Focus, sauf en économie
+  d'énergie (`FocusKeepScreenOnController`).
+- **Playlists importées** : un titre sans fichier local est une ligne de `playlist_missing_tracks`
+  (grisée, à sa position, jamais lue), dégrisée par `TrackRepository.upsertTrack` dès qu'un
+  fichier correspondant entre en bibliothèque.
+- **Vibes** : elles couvrent tout l'écran, derrière la barre d'onglets ; couleurs des boutons et
+  des textes calculées pour rester lisibles sur chacune (`vibe_readability.dart`, contraste
+  4,5:1) ; trois flashs par seconde au plus.
+- **Réseau** : rien ne part sans action de l'utilisateur, sauf l'enrichissement automatique qu'il
+  peut couper. Les adresses d'images en ligne ne servent qu'à la recherche : la bibliothèque
+  n'affiche que des fichiers locaux.
+- **Erreurs** : `recordError(lieu, erreur, pile)` les note dans le journal local (Paramètres ›
+  « Journal des erreurs »), sans titre ni nom de fichier. Aucun `print` dans `lib/`.
+- **Photos et vidéos** : toujours par `pickPhoto` et `pickVideo` (`lib/core/media/`), qui recadrent
+  et allègent ; jamais une copie de l'original.
 
 ---
 
-## Journal v1.1.0
+## Journal v1.7.0
 
-- **Focus** : plus de sortie du Focus à chaque changement de piste ; écran maintenu
-  allumé pendant le Focus hors économie d'énergie (plugin local `vibe_power`).
-- **Export JSON** : réservé aux playlists de l'utilisateur (pas « Titres likés » ni
-  « Tous les titres importés ») ; fenêtre « Nom de l'auteur de la playlist » (dernier nom
-  mémorisé) ; clé `author` dans le JSON ; enregistrement via le sélecteur système.
-- **Import JSON** (Découverte → Import, ou Mon espace → « + ») : matching automatique par
-  nom de titre (accents, casse, « (Remastered) », « feat. X » ignorés ; associé d'office
-  seulement sans ambiguïté), puis fenêtre de matching manuel (suggestions, recherche dans
-  la bibliothèque, import d'un fichier, ou « Laisser grisé »). La playlist apparaît dans
-  « Tes playlists » (Découverte et Mon espace).
-- **Titres grisés** : affichés atténués à leur place dans l'éditeur (associer / retirer),
-  sautés à la lecture, dégrisés automatiquement à l'import du fichier correspondant ou à
-  la correction manuelle de ses métadonnées.
+**Playlists et artistes** — Carrousels de playlists (Espace) et d'artistes (Découverte) créés,
+nommés et rangés par l'utilisateur ; playlists d'artiste dans l'ordre de parution ; titres
+masqués dans une seule playlist ; page d'édition par appui long, avec la page de l'artiste à
+côté.
 
-## Journal v1.0.0 (nettoyage de release)
+**Navigation** — Retour sur la page précédente jusqu'au Lecteur, mini-lecteur sur toutes les
+pages utiles, barre de défilement à saisir, recherche dans les listes, même ligne de titre
+partout.
 
-- Barre d'état du Lecteur lisible sur les Vibes sombres/OLED (icônes blanches).
-- Branding « Vibe » dans À propos et le titre de tâche Android.
-- Nébuleuse Space : repli indigo sans pochette rehaussé (gain ×1,4, teintes de la charte
-  conservées), bords toujours `#000000`.
-- Calque `<monochrome>` réintégré à l'icône adaptative.
-- Dépendances inutilisées retirées : `json_annotation`, `json_serializable`, `collection`,
-  `cupertino_icons`, et la déclaration directe redondante de `sqlite3_flutter_libs`
-  (toujours fournie par `drift_flutter`).
-- `dart format .` appliqué à tout le projet (120 colonnes).
+**Import / Export** — Fichiers `.json`, `.spotdl`, `.csv`, `.m3u`, `.m3u8` et `.txt` ; export CSV
+pour Tune My Music, par lots de 500 titres. L'import par lien Spotify est retiré.
+
+**Vibes** — « Behind the window » détecte les couleurs vives de l'image (quatre animations, pluie
+au choix) ; Minimaliste et Glassmorphism retirées ; page Vibe avec aperçus animés ; vibes en
+plein écran, derrière la barre d'onglets.
+
+**Photos et vidéos de fond** — Page « Recadrer », zoom et choix de l'extrait ; vidéo convertie en
+un clip de 30 secondes au plus, à la taille de l'écran ; photo enregistrée à la taille utile,
+sans le lieu ni l'appareil.
+
+**Enrichissement** — Année, numéros de piste et de disque lus dans les fichiers ; MusicBrainz
+propose d'abord l'album d'origine et redemande quand son service refuse.
+
+**Lecture** — Reprise fiable après un appel ou l'assistant vocal ; délai réglable du bouton
+« Titre précédent » ; mini-lecteur aux couleurs de la playlist, que l'on peut couper.
+
+**Performance et stabilité** — Premier import environ huit fois plus rapide, changement de titre
+et ouverture des onglets environ deux à trois fois plus rapides (mesures sur émulateur), fonds
+arrêtés quand ils ne se voient pas, journal local des erreurs, base copiée avant sa mise à jour ;
+un import ne reste plus bloqué sur un fichier, et n'en perd aucun quand l'app passe en arrière-plan.
+
+Versions précédentes : étiquettes Git (`v1.6.1+4019` et avant).
 
 ### Points ouverts
 
-- Poste de build : Gradle ne peut télécharger aucun nouvel artefact Maven (TLS intercepté,
-  voir « Plugin local » ci-dessus).
 - Paquet transitif `js` signalé *discontinued* par `pub` (dépendance web indirecte, sans
-  impact Android) ; 28 paquets ont des versions majeures plus récentes non adoptées.
-- `riverpod_lint` est déclaré mais pas branché dans `analysis_options.yaml` (inactif).
-- `google_fonts` (police Outfit) télécharge la police au premier lancement : à embarquer
-  dans `assets/fonts/` pour une autonomie zéro-réseau stricte.
-- « Tes playlists » suit l'ordre de création : une playlist importée arrive en fin de
-  carrousel (le message de confirmation propose « Ouvrir »).
-- Mise à jour d'une playlist importée (même manifeste, version supérieure) : le matching
-  est refait sur le nouveau manifeste — une association manuelle vers un morceau au nom
-  sans rapport (ni titre ni artiste communs) est à refaire, faute d'origine mémorisée.
+  impact Android).
+- Mise à jour d'une playlist importée (même fichier, version supérieure) : le rapprochement est
+  refait — une association manuelle vers un titre au nom sans rapport est à refaire, faute
+  d'origine mémorisée.
+- Vidéo HDR : convertie en couleurs ordinaires par la carte graphique (Android 10 ou plus) ; non
+  vérifiable sur émulateur, dont le décodeur ne lit pas le 10 bits.
