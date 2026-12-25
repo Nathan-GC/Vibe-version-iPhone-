@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import '../../diagnostics/error_journal.dart';
+import '../../shared/awake_timeout.dart';
 import '../database/track_repository.dart';
 import '../file_scanner/device_root_resolver.dart';
 import '../file_scanner/file_scanner.dart';
@@ -99,7 +100,7 @@ class FullDeviceScanService {
       while (next < candidates.length) {
         final File file = candidates[next++];
         try {
-          final ScannedTrack? track = await _processOneFile(file, trackRepository).timeout(_fileTimeout);
+          final ScannedTrack? track = await _processOneFile(file, trackRepository).timeoutAwake(_fileTimeout);
           if (track != null) {
             await onTrack?.call(track);
             tracks.add(track);

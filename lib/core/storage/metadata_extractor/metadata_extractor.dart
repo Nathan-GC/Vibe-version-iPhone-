@@ -5,7 +5,9 @@ import 'package:ffmpeg_kit_flutter_new_min/media_information.dart';
 import 'package:ffmpeg_kit_flutter_new_min/media_information_session.dart';
 import 'package:flutter/foundation.dart';
 
+import '../../audio_analysis/execute_ffmpeg.dart';
 import '../../audio_analysis/ffmpeg_statistics.dart';
+import '../../shared/awake_timeout.dart';
 import '../../shared/text/title_cleaner.dart';
 import '../database/release_date.dart';
 import '../protected_artist_names.dart';
@@ -19,6 +21,11 @@ import 'raw_track_metadata.dart';
 /// Un tag Artist combiné ("Daft Punk feat. Justice") est éclaté en artists[],
 /// jamais conservé aplati (voir core/identity/track_key.dart).
 class MetadataExtractor {
+  MetadataExtractor({this.limit = ffmpegLimit});
+
+  /// Au-delà, le fichier compte comme illisible : [extract] lève une exception.
+  final Duration limit;
+
   // \b avant feat/ft : sans frontière de mot, "ft" matchait aussi à
   // l'intérieur de "Daft" et coupait "Daft Punk" en ["Da", "Punk"] même sans
   // featuring — bug réel découvert en testant avec de vrais morceaux Daft Punk.
@@ -98,7 +105,7 @@ class MetadataExtractor {
 
   Future<RawTrackMetadata> extract(File file) async {
     await ensureFfmpegStatisticsDisabled();
-    final MediaInformationSession session = await FFprobeKit.getMediaInformation(file.path);
+    final MediaInformationSession session = await FFprobeKit.getMediaInformation(file.path).timeoutAwake(limit);
     final MediaInformation? info = session.getMediaInformation();
     if (info == null) return const RawTrackMetadata();
 

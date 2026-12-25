@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -163,14 +164,21 @@ void main() {
     expect(dir.listSync(), isEmpty);
   });
 
-  test('never throws when FFmpeg is unavailable', () async {
-    final SilenceTrimmerService service = SilenceTrimmerService(
-      runFfmpeg: (_) async => throw StateError('no plugin'),
-      temporaryDirectory: () async => dir,
-    );
+  for (final Object error in [StateError('no plugin'), TimeoutException('FFmpeg ne répond plus')]) {
+    test('gives up at the first ${error.runtimeType}, without throwing: the track is kept whole', () async {
+      int commands = 0;
+      final SilenceTrimmerService service = SilenceTrimmerService(
+        runFfmpeg: (_) async {
+          commands++;
+          throw error;
+        },
+        temporaryDirectory: () async => dir,
+      );
 
-    final TrimResult result = await service.detect('/music/a.mp3', durationMs: 200000);
+      final TrimResult result = await service.detect('/music/a.mp3', durationMs: 200000);
 
-    expect((result.trimStartMs, result.trimEndMs), (0, 0));
-  });
+      expect((result.trimStartMs, result.trimEndMs), (0, 0));
+      expect(commands, 1);
+    });
+  }
 }

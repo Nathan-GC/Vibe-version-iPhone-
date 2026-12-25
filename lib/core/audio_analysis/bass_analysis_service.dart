@@ -1,26 +1,20 @@
 import 'dart:io';
 import 'dart:isolate';
 
-import 'package:ffmpeg_kit_flutter_new_min/ffmpeg_kit.dart';
+import 'package:ffmpeg_kit_flutter_new_min/ffmpeg_kit_config.dart';
 import 'package:flutter/foundation.dart';
-import 'package:ffmpeg_kit_flutter_new_min/return_code.dart';
 import 'package:path_provider/path_provider.dart';
 
 import 'bass_analysis.dart';
 import '../diagnostics/error_journal.dart';
-import 'ffmpeg_statistics.dart';
+import 'execute_ffmpeg.dart';
 
 /// Lance une commande FFmpeg et dit si elle a réussi. Injectable pour tester le
 /// service sans FFmpeg (indisponible hors device).
 typedef FfmpegRunner = Future<bool> Function(String command);
 
-Future<bool> _runWithFfmpegKit(String command) async {
-  // Avant toute exécution réelle : évite le flot de statistiques vers l'UI.
-  await ensureFfmpegStatisticsDisabled();
-  final session = await FFmpegKit.execute(command);
-  final returnCode = await session.getReturnCode();
-  return returnCode != null && ReturnCode.isSuccess(returnCode);
-}
+Future<bool> _runWithFfmpegKit(String command) =>
+    executeFfmpeg(FFmpegKitConfig.parseArguments(command), limit: BassAnalysisService._maxWait);
 
 /// Lecture de la sortie, enveloppe et tempo : des millions d'opérations, hors du
 /// fil d'affichage. Fonction à part, pour que l'isolate n'emporte que [path].

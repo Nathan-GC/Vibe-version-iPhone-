@@ -1,11 +1,9 @@
 import 'dart:io';
 
-import 'package:ffmpeg_kit_flutter_new_min/ffmpeg_kit.dart';
-import 'package:ffmpeg_kit_flutter_new_min/return_code.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart' show MissingPluginException;
 
-import '../../audio_analysis/ffmpeg_statistics.dart';
+import '../../audio_analysis/execute_ffmpeg.dart';
 import '../../diagnostics/error_journal.dart';
 import '../storage_manager/storage_manager_service.dart';
 
@@ -33,8 +31,7 @@ class EmbeddedCoverExtractor {
     String? outputPath;
     try {
       outputPath = await _storage.newOwnedFilePath('track_covers', trackId, extensionForCodec(codec));
-      await ensureFfmpegStatisticsDisabled();
-      final session = await FFmpegKit.executeWithArguments([
+      final bool written = await executeFfmpeg([
         '-y',
         '-i',
         audio.path,
@@ -48,9 +45,8 @@ class EmbeddedCoverExtractor {
         '1',
         outputPath,
       ]);
-      final ReturnCode? returnCode = await session.getReturnCode();
       final File output = File(outputPath);
-      if (ReturnCode.isSuccess(returnCode) && await output.exists() && await output.length() > 0) {
+      if (written && await output.exists() && await output.length() > 0) {
         return outputPath;
       }
     } catch (error, stack) {

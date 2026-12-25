@@ -1,11 +1,9 @@
 import 'dart:io';
 
-import 'package:ffmpeg_kit_flutter_new_min/ffmpeg_kit.dart';
-import 'package:ffmpeg_kit_flutter_new_min/return_code.dart';
 import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
 
-import '../../audio_analysis/ffmpeg_statistics.dart';
+import '../../audio_analysis/execute_ffmpeg.dart';
 import '../../diagnostics/error_journal.dart';
 
 class TrimResult {
@@ -23,12 +21,6 @@ typedef Silence = ({double start, double? end});
 /// le service sans FFmpeg (indisponible hors appareil).
 typedef FfmpegArgumentsRunner = Future<bool> Function(List<String> arguments);
 
-Future<bool> _runWithFfmpegKit(List<String> arguments) async {
-  await ensureFfmpegStatisticsDisabled();
-  final session = await FFmpegKit.executeWithArguments(arguments);
-  return ReturnCode.isSuccess(await session.getReturnCode());
-}
-
 /// Détecte le silence en tête/fin de piste (dB < seuil pendant > durée min) via
 /// le filtre `silencedetect` de FFmpeg, pour peupler `trim_start_ms`/`trim_end_ms`.
 ///
@@ -40,7 +32,7 @@ Future<bool> _runWithFfmpegKit(List<String> arguments) async {
 /// fichier entier si l'une d'elles n'est que silence.
 class SilenceTrimmerService {
   SilenceTrimmerService({FfmpegArgumentsRunner? runFfmpeg, Future<Directory> Function()? temporaryDirectory})
-      : _runFfmpeg = runFfmpeg ?? _runWithFfmpegKit,
+      : _runFfmpeg = runFfmpeg ?? executeFfmpeg,
         _temporaryDirectory = temporaryDirectory ?? getTemporaryDirectory;
 
   static const double silenceThresholdDb = -45.0;

@@ -6,10 +6,7 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
-import 'package:ffmpeg_kit_flutter_new_min/ffmpeg_kit.dart';
-import 'package:ffmpeg_kit_flutter_new_min/return_code.dart';
-
-import '../audio_analysis/ffmpeg_statistics.dart';
+import '../audio_analysis/execute_ffmpeg.dart';
 import 'crop_geometry.dart';
 
 /// Grand côté de l'aperçu de la page « Recadrer ».
@@ -130,8 +127,7 @@ Future<void> writeJpeg(Uint8List rgba, int width, int height, String path) async
   final File output = File(path);
   try {
     await raw.writeAsBytes(rgba);
-    await ensureFfmpegStatisticsDisabled();
-    final session = await FFmpegKit.executeWithArguments([
+    final bool written = await executeFfmpeg([
       '-y',
       '-f',
       'rawvideo',
@@ -151,7 +147,7 @@ Future<void> writeJpeg(Uint8List rgba, int width, int height, String path) async
       '2',
       path,
     ]);
-    if (!ReturnCode.isSuccess(await session.getReturnCode()) || !await output.exists() || await output.length() == 0) {
+    if (!written || !await output.exists() || await output.length() == 0) {
       throw FileSystemException('JPEG non écrit par FFmpeg', path);
     }
   } catch (_) {
